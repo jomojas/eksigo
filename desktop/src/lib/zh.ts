@@ -969,4 +969,7 @@ export const zh: Record<string, string> = {
   "Full screen (F)": "全屏（F）",
   "Exit full screen (F)": "退出全屏（F）",
   "Subtitles file": "字幕文件",
+  "From an AI answer": "从 AI 的回答中",
+  "Read by your computer's voice: from an AI answer": "由电脑语音朗读：来自 AI 的回答",
+  "Double-click an English word in an answer, or drag across a phrase, to see its meaning and save it to My words.": "双击回答中的英文单词，或拖选一个短语，即可查看意思并加入我的单词。",
 };

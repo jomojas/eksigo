@@ -28,6 +28,8 @@ export type Selection = {
   /** The whole sentence, for explaining the words in it. */
   sentence: string;
   rect: DOMRect;
+  /** Picked in an AI answer about sentence `idx`: `sentence` is the answer's, and no audio has the words. */
+  fromAi?: boolean;
 };
 
 const WIDTH = 360;
@@ -120,11 +122,11 @@ export function LookupCard({
       (e) => live && setError(String(e)),
     );
     backend.wordSaved(sel.text).then((id) => live && setSavedId(id));
-    backend.wordTimes(sel.itemId, sel.idx).then((t) => live && setTimes(t), () => {});
+    if (!sel.fromAi) backend.wordTimes(sel.itemId, sel.idx).then((t) => live && setTimes(t), () => {});
     return () => {
       live = false;
     };
-  }, [lang, sel.text, sel.itemId, sel.idx]);
+  }, [lang, sel.text, sel.itemId, sel.idx, sel.fromAi]);
 
   // Several words get one translation, read in their sentence; the learner doesn't need to know where it came
   // from. If the translator isn't here yet it starts downloading (normally it came when the app first opened),
@@ -137,7 +139,7 @@ export function LookupCard({
     if (!wantsMachine) return setMachine(null);
     let live = true;
     setMachine({ state: "loading" });
-    backend.translate(lang, sel.itemId, sel.idx, sel.text).then(
+    backend.translate(lang, sel.itemId, sel.idx, sel.text, sel.fromAi ? sel.sentence : undefined).then(
       (t) => {
         if (!live) return;
         if (t.missing) {
@@ -153,7 +155,7 @@ export function LookupCard({
     return () => {
       live = false;
     };
-  }, [wantsMachine, lang, sel.text, sel.itemId, sel.idx, translatorReady]);
+  }, [wantsMachine, lang, sel.text, sel.itemId, sel.idx, sel.fromAi, sel.sentence, translatorReady]);
 
   // Below the selection, or above it when there's no room; always inside the window.
   useLayoutEffect(() => {
@@ -187,6 +189,7 @@ export function LookupCard({
         from: sel.from,
         to: sel.to,
         typed: sel.typed,
+        aiSentence: sel.fromAi ? sel.sentence : "",
       });
       setSavedId(w.id);
       onSaved?.(w.text);
@@ -260,10 +263,12 @@ export function LookupCard({
         {dictionary && result && !result.whole && !single && <div className="lookup-sub">{t("Not in the dictionary as a phrase · each word")}</div>}
       </div>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-        <button type="button" className="btn btn-sm" onClick={asSaid} disabled={!path || times.length === 0}>
-          <Icon name="play" size={11} />
-          {t(isVideoPath(path) ? "As said in the video" : "As said in the episode")}
-        </button>
+        {!sel.fromAi && (
+          <button type="button" className="btn btn-sm" onClick={asSaid} disabled={!path || times.length === 0}>
+            <Icon name="play" size={11} />
+            {t(isVideoPath(path) ? "As said in the video" : "As said in the episode")}
+          </button>
+        )}
         <button type="button" className="btn btn-sm btn-ghost" onClick={() => speak(sel.text)} title={t("Read by your computer's voice")}>
           <Icon name="speaker" size={14} />
           {t("Slow voice")}

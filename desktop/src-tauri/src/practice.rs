@@ -358,6 +358,7 @@ mod tests {
                         from: 3,
                         to: 4,
                         typed: String::new(),
+                        ai_sentence: String::new(),
                     },
                 )
                 .unwrap();

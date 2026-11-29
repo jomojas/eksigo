@@ -280,6 +280,8 @@ export type WordContext = {
   sentenceStartMs: number;
   sentenceEndMs: number;
   addedAt: number;
+  /** The sentence is from an AI answer about the episode's sentence: no audio has it (`path` is null). */
+  fromAi?: boolean;
 };
 export type Level = "new" | "learning" | "familiar" | "known";
 export type SavedWord = {
@@ -368,6 +370,8 @@ export type NewWord = {
   from: number;
   to: number;
   typed: string;
+  /** The sentence of an AI answer the word was picked from, kept as its example instead of the episode's. */
+  aiSentence?: string;
 };
 
 /** The latest dictation of an item, for the Practice column. */
@@ -499,8 +503,9 @@ export const backend = {
 
   translationModel: () => call<TranslationModel>("translation_model", {}, () => sample.translationModel()),
   downloadTranslation: () => call<void>("translation_download", {}, () => sample.downloadTranslation()),
-  translate: (lang: string, itemId: number, idx: number, text: string) =>
-    call<Translation>("phrase_translate", { lang, itemId, idx, text }, () => sample.translate(text)),
+  /** `sentence`: the words are read in this one (an AI answer's) rather than the episode's. */
+  translate: (lang: string, itemId: number, idx: number, text: string, sentence?: string) =>
+    call<Translation>("phrase_translate", { lang, itemId, idx, text, sentence: sentence ?? null }, () => sample.translate(text)),
   transcribe: (itemId: number) => call<void>("transcribe", { itemId }, () => sample.transcribe(itemId)),
   cancelTranscript: (itemId: number) => call<void>("transcribe_cancel", { itemId }, () => undefined),
   transcriptStatus: (itemId: number) => call<TranscriptStatus>("transcript_status", { itemId }, () => sample.transcriptStatus(itemId)),

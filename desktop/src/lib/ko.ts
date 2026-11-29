@@ -882,4 +882,7 @@ export const ko: Record<string, string> = {
   "Full screen (F)": "전체 화면(F)",
   "Exit full screen (F)": "전체 화면 끝내기(F)",
   "Subtitles file": "자막 파일",
+  "From an AI answer": "AI 답변에서",
+  "Read by your computer's voice: from an AI answer": "컴퓨터 음성으로 읽기: AI 답변에서",
+  "Double-click an English word in an answer, or drag across a phrase, to see its meaning and save it to My words.": "답변의 영어 단어를 두 번 클릭하거나 구절을 드래그하면 뜻을 보고 내 단어에 추가할 수 있어요.",
 };

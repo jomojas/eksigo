@@ -224,9 +224,9 @@ function Context({ c, text }: { c: WordContext; text: string }) {
           className="btn flag-btn"
           style={{ borderRadius: 9999, color: "var(--ink-muted)", flexShrink: 0 }}
           aria-label={t("Play the sentence")}
-          title={t(c.path ? "Play the sentence" : "The episode is no longer in your library")}
-          disabled={!c.path}
-          onClick={() => (player.playing ? player.stop() : player.play(c.sentenceStartMs, c.sentenceEndMs, 1))}
+          title={t(c.fromAi ? "Read by your computer's voice" : c.path ? "Play the sentence" : "The episode is no longer in your library")}
+          disabled={!c.path && !c.fromAi}
+          onClick={() => (c.fromAi ? speak(c.sentence, 0.9) : player.playing ? player.stop() : player.play(c.sentenceStartMs, c.sentenceEndMs, 1))}
         >
           <Icon name={player.playing ? "pause" : "play"} size={11} />
         </button>
@@ -243,6 +243,12 @@ function Context({ c, text }: { c: WordContext; text: string }) {
         </span>
       </div>
       <div style={{ fontSize: 12, color: "var(--ink-subtle)", paddingLeft: 36, display: "flex", gap: 6, flexWrap: "wrap" }}>
+        {c.fromAi && (
+          <>
+            <span>{t("From an AI answer")}</span>
+            <span>·</span>
+          </>
+        )}
         {c.itemTitle && c.itemId ? (
           <button
             type="button"
@@ -255,9 +261,11 @@ function Context({ c, text }: { c: WordContext; text: string }) {
         ) : (
           <span>{t("From an episode no longer in your library")}</span>
         )}
-        <span className="mono">
-          {clock(c.sentenceStartMs / 1000)}–{clock(c.sentenceEndMs / 1000)}
-        </span>
+        {!c.fromAi && (
+          <span className="mono">
+            {clock(c.sentenceStartMs / 1000)}–{clock(c.sentenceEndMs / 1000)}
+          </span>
+        )}
       </div>
     </div>
   );

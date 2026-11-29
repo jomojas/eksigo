@@ -2,12 +2,14 @@
 // questions, answered as they're written. The conversation is kept with the sentence: per attempt on Results, per
 // episode on Listen. Also the pieces other AI places share: the reason tags and the line for a problem.
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router";
 import { problemText, saveWordFrom, SETTINGS_AI, useAi } from "../lib/ai";
 import { aiProblem, backend, type AiMessage, type AiProblem, type AiStatus, type Reason, type WhyItem } from "../lib/backend";
 import { useMeaningLanguage } from "../lib/words";
 import { Icon, type IconName } from "./Icon";
+import { LookupCard, type Selection } from "./LookupCard";
 import { Kbd } from "./Shell";
 import { t } from "../lib/i18n";
 
@@ -76,6 +78,70 @@ export function AiProblemLine({ problem, onRetry, onLeave }: { problem: AiProble
   );
 }
 
+/** English words picked in an AI answer (a double-click, or a drag), and the sentence of the answer they're in. */
+export type AnswerPick = { text: string; sentence: string; rect: DOMRect };
+
+const WORD_CHAR = /[\p{L}\p{N}'’-]/u;
+/** English only: answers often mix in the learner's own language, which stays plain text to copy. */
+const ENGLISH = /^[A-Za-z][A-Za-z'’-]*(?: [A-Za-z][A-Za-z'’-]*){0,7}$/;
+const SENTENCE_END = /[.!?。！？\n]/;
+
+/** The whole English words a selection inside `root` touches, or null for anything else (Chinese, a paragraph). */
+export function pickInAnswer(root: HTMLElement): AnswerPick | null {
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
+  const range = sel.getRangeAt(0);
+  if (!root.contains(range.commonAncestorContainer)) return null;
+  const full = root.textContent ?? "";
+  const before = document.createRange();
+  before.selectNodeContents(root);
+  before.setEnd(range.startContainer, range.startOffset);
+  let a = before.toString().length;
+  let b = Math.min(full.length, a + range.toString().length);
+  // Out to whole words, then in past spaces and punctuation at the ends.
+  while (a > 0 && WORD_CHAR.test(full[a - 1])) a--;
+  while (b < full.length && WORD_CHAR.test(full[b])) b++;
+  while (a < b && !/[A-Za-z]/.test(full[a])) a++;
+  while (b > a && !/[A-Za-z]/.test(full[b - 1])) b--;
+  const text = full.slice(a, b).replace(/\s+/g, " ");
+  if (!ENGLISH.test(text)) return null;
+  let s = a;
+  while (s > 0 && !SENTENCE_END.test(full[s - 1])) s--;
+  let e = b;
+  while (e < full.length && !SENTENCE_END.test(full[e])) e++;
+  if (e < full.length && full[e] !== "\n") e++;
+  const sentence = full.slice(s, e).replace(/\s+/g, " ").trim().slice(0, 400);
+  return { text, sentence, rect: range.getBoundingClientRect() };
+}
+
+/** An AI answer whose English words look up like a sentence's: a double-click, or a drag across a phrase. */
+export function AnswerText({ text, onPick, style }: { text: string; onPick: (p: AnswerPick) => void; style?: CSSProperties }) {
+  return (
+    <div
+      className="ai-text selectable"
+      style={{ cursor: "text", ...style }}
+      onMouseUp={(e) => {
+        const root = e.currentTarget;
+        window.setTimeout(() => {
+          const p = pickInAnswer(root);
+          if (p) onPick(p);
+        }, 0);
+      }}
+    >
+      {text}
+    </div>
+  );
+}
+
+const PICK_HINT = "eksigo.answerPickHint";
+const hintSeen = () => {
+  try {
+    return localStorage.getItem(PICK_HINT) === "1";
+  } catch {
+    return false;
+  }
+};
+
 export const WHY = "Why did I miss this?";
 const MEANING = "What does it mean?";
 const GRAMMAR = "Explain the grammar";
@@ -114,6 +180,24 @@ export function AskPanel({
   const [input, setInput] = useState("");
   const field = useRef<HTMLInputElement>(null);
   const thread = useRef<HTMLDivElement>(null);
+  // Words looked up in an answer: the card floats over the conversation, which stays as it was.
+  const [pick, setPick] = useState<Selection | null>(null);
+  const [hint, setHint] = useState(() => !hintSeen());
+  const onPick = (p: AnswerPick) => {
+    setPick({ itemId, idx, from: 0, to: 0, text: p.text, typed: "", sentence: p.sentence, rect: p.rect, fromAi: true });
+    if (hint) {
+      setHint(false);
+      try {
+        localStorage.setItem(PICK_HINT, "1");
+      } catch {
+        /* only a hint */
+      }
+    }
+  };
+  const closePick = () => {
+    setPick(null);
+    window.getSelection()?.removeAllRanges();
+  };
 
   useEffect(() => {
     let live = true;
@@ -194,13 +278,18 @@ export function AskPanel({
           <Exchange key={m.id} question={m.question}>
             {m.why ? (
               m.why.items.map((w, k) => (
-                <ReasonCard key={k} item={w} onPlaySlowly={onPlaySlowly} save={(explanation) => saveWordFrom(lang, { itemId, idx, sentence, typed, text: w.original, meaning: w.meaning, explanation })} />
+                <ReasonCard key={k} item={w} onPlaySlowly={onPlaySlowly} onPick={onPick} save={(explanation) => saveWordFrom(lang, { itemId, idx, sentence, typed, text: w.original, meaning: w.meaning, explanation })} />
               ))
             ) : (
-              <div className="ai-text">{m.answer}</div>
+              <AnswerText text={m.answer} onPick={onPick} />
             )}
           </Exchange>
         ))}
+        {hint && !pending && (messages?.length ?? 0) > 0 && (
+          <div className="lookup-sub" style={{ fontSize: 12 }}>
+            {t("Double-click an English word in an answer, or drag across a phrase, to see its meaning and save it to My words.")}
+          </div>
+        )}
         {pending && (
           <Exchange question={pending.question}>
             {pending.problem ? (
@@ -258,6 +347,7 @@ export function AskPanel({
           </button>
         </form>
       </div>
+      {pick && createPortal(<LookupCard key={`${pick.sentence}|${pick.text}`} sel={pick} path={null} onClose={closePick} />, document.body)}
     </div>
   );
 }
@@ -272,7 +362,17 @@ function Exchange({ question, children }: { question: string; children: ReactNod
 }
 
 /** One reason a mistake happened, with what helps: a new word goes to My words, a sound is played slowly. */
-function ReasonCard({ item: w, onPlaySlowly, save }: { item: WhyItem; onPlaySlowly: (() => void) | null; save: (explanation: string) => Promise<unknown> }) {
+function ReasonCard({
+  item: w,
+  onPlaySlowly,
+  onPick,
+  save,
+}: {
+  item: WhyItem;
+  onPlaySlowly: (() => void) | null;
+  onPick: (p: AnswerPick) => void;
+  save: (explanation: string) => Promise<unknown>;
+}) {
   const [saved, setSaved] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -295,9 +395,7 @@ function ReasonCard({ item: w, onPlaySlowly, save }: { item: WhyItem; onPlaySlow
           </>
         )}
         {(w.said || w.meaning) && <div className="why-said">{[w.said, w.meaning].filter(Boolean).join(" · ")}</div>}
-        <div className="ai-text" style={{ marginTop: 6 }}>
-          {w.why}
-        </div>
+        <AnswerText text={w.why} onPick={onPick} style={{ marginTop: 6 }} />
         {error && (
           <div className="lookup-sub" role="alert" style={{ color: "var(--semantic-error)" }}>
             {error}

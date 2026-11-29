@@ -45,6 +45,9 @@ pub struct NewWord {
     pub from: usize,
     pub to: usize,
     pub typed: String,
+    /// The sentence of an AI answer about sentence `idx` the word was picked from: kept as its example instead.
+    #[serde(default)]
+    pub ai_sentence: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -63,6 +66,8 @@ pub struct Context {
     pub sentence_start_ms: i64,
     pub sentence_end_ms: i64,
     pub added_at: i64,
+    /// The sentence is from an AI answer about the episode's sentence: there's no audio of it (`path` is None).
+    pub from_ai: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -96,8 +101,12 @@ pub fn add(conn: &Connection, w: &NewWord) -> Result<SavedWord> {
             (s, e)
         }
     };
-    let (sentence, s_start, s_end): (String, i64, i64) =
+    let (mut sentence, s_start, s_end): (String, i64, i64) =
         conn.query_row("SELECT text, start_ms, end_ms FROM sentences WHERE item_id = ?1 AND idx = ?2", params![w.item_id, w.idx], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    let from_ai = !w.ai_sentence.trim().is_empty();
+    if from_ai {
+        sentence = w.ai_sentence.trim().to_string();
+    }
     let t = now();
     conn.execute(
         "INSERT INTO saved_words (text, headword, ipa, meaning, note, explanation, added_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?7, ?6, ?6)
@@ -108,9 +117,9 @@ pub fn add(conn: &Connection, w: &NewWord) -> Result<SavedWord> {
     )?;
     let id: i64 = conn.query_row("SELECT id FROM saved_words WHERE text = ?1", [w.text.trim()], |r| r.get(0))?;
     conn.execute(
-        "INSERT OR IGNORE INTO word_contexts (word_id, item_id, idx, sentence, typed, start_ms, end_ms, sentence_start_ms, sentence_end_ms, added_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        params![id, w.item_id, w.idx, sentence, w.typed, start_ms, end_ms, s_start, s_end, t],
+        "INSERT OR IGNORE INTO word_contexts (word_id, item_id, idx, sentence, typed, start_ms, end_ms, sentence_start_ms, sentence_end_ms, added_at, from_ai)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![id, w.item_id, w.idx, sentence, w.typed, start_ms, end_ms, s_start, s_end, t, from_ai],
     )?;
     get(conn, id)
 }
@@ -127,15 +136,16 @@ pub fn remove(conn: &Connection, id: i64) -> Result<()> {
 
 fn contexts(conn: &Connection, id: i64) -> Result<Vec<Context>> {
     let mut st = conn.prepare(
-        "SELECT c.item_id, i.title, i.path, c.idx, c.sentence, c.typed, c.start_ms, c.end_ms, c.sentence_start_ms, c.sentence_end_ms, c.added_at
+        "SELECT c.item_id, i.title, i.path, c.idx, c.sentence, c.typed, c.start_ms, c.end_ms, c.sentence_start_ms, c.sentence_end_ms, c.added_at, c.from_ai
          FROM word_contexts c LEFT JOIN items i ON i.id = c.item_id WHERE c.word_id = ?1 ORDER BY c.added_at DESC",
     )?;
     let rows = st
         .query_map([id], |r| {
+            let from_ai: bool = r.get(11)?;
             Ok(Context {
                 item_id: r.get(0)?,
                 item_title: r.get(1)?,
-                path: r.get(2)?,
+                path: if from_ai { None } else { r.get(2)? },
                 idx: r.get(3)?,
                 sentence: r.get(4)?,
                 typed: r.get(5)?,
@@ -144,6 +154,7 @@ fn contexts(conn: &Connection, id: i64) -> Result<Vec<Context>> {
                 sentence_start_ms: r.get(8)?,
                 sentence_end_ms: r.get(9)?,
                 added_at: r.get(10)?,
+                from_ai,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -221,6 +232,7 @@ mod tests {
             from,
             to,
             typed: "You have to follow true.".into(),
+            ai_sentence: String::new(),
         }
     }
 
@@ -242,5 +254,18 @@ mod tests {
         assert_eq!(list(&c).unwrap()[0].note, "finish it");
         remove(&c, w.id).unwrap();
         assert!(list(&c).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_word_from_an_ai_answer_keeps_the_ais_sentence_without_audio() {
+        let db = setup();
+        let c = db.conn();
+        let w = NewWord { ai_sentence: " It means you keep going until it's done, with real perseverance. ".into(), ..new("perseverance", 0, 0, "") };
+        let w = add(&c, &w).unwrap();
+        let ctx = &w.contexts[0];
+        assert_eq!(ctx.sentence, "It means you keep going until it's done, with real perseverance.");
+        // Still about the episode's sentence, but nothing to play: the word isn't in its audio.
+        assert_eq!((ctx.item_id, ctx.idx, ctx.from_ai, ctx.path.as_deref()), (Some(1), 0, true, None));
+        assert_eq!((ctx.sentence_start_ms, ctx.sentence_end_ms), (900, 4100));
     }
 }

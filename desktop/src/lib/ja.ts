@@ -882,4 +882,7 @@ export const ja: Record<string, string> = {
   "Full screen (F)": "全画面（F）",
   "Exit full screen (F)": "全画面を終了（F）",
   "Subtitles file": "字幕ファイル",
+  "From an AI answer": "AI の回答から",
+  "Read by your computer's voice: from an AI answer": "コンピュータの音声で読み上げ：AI の回答から",
+  "Double-click an English word in an answer, or drag across a phrase, to see its meaning and save it to My words.": "回答の英単語をダブルクリックするか、フレーズをドラッグすると、意味を確認してマイ単語に追加できます。",
 };
