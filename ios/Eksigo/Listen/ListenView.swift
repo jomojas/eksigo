@@ -1,10 +1,12 @@
 import SwiftData
 import SwiftUI
 
-/// The Listen tab (design P26): the episode to continue, Up Next, new episodes. The missed sentences are in Review.
+/// The Listen tab (design A): the episode to continue on its cover's colour, Up Next as covers, new episodes from the
+/// shows you follow. Me and settings are the round button at the top.
 struct ListenView: View {
     @Environment(PlaybackCenter.self) private var center
     @Environment(AppUI.self) private var ui
+    @Environment(Account.self) private var account
     @Query(filter: #Predicate<EpisodeRecord> { $0.lastPlayedAt != nil }, sort: \EpisodeRecord.lastPlayedAt, order: .reverse)
     private var recent: [EpisodeRecord]
     @Query(sort: \Subscription.subscribedAt) private var subscriptions: [Subscription]
@@ -25,7 +27,16 @@ struct ListenView: View {
         .navigationTitle("Listen")
         // The title in the bar's own row, not a row below it: less empty space at the top.
         .toolbarTitleDisplayMode(.inlineLarge)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { SyncBadge() } }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { SyncBadge() }
+            if #available(iOS 26.0, *) { ToolbarSpacer(.fixed, placement: .topBarTrailing) }
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink(value: Route.me) {
+                    Avatar(letter: account.isSignedIn ? account.initial : nil, size: 32)
+                }
+                .accessibilityLabel("Me and settings")
+            }
+        }
         .refreshable {
             await feeds.load(subscriptions.compactMap { URL(string: $0.feedUrl) })
         }
@@ -42,15 +53,14 @@ struct ListenView: View {
         }
     }
 
-    /// The next three in Up Next; the rest on its page.
+    /// Up Next as big covers; all of it on its page.
     @ViewBuilder private var upNext: some View {
         if !center.queue.isEmpty {
             Block("Up Next", trailing: { NavigationLink("See All", value: Route.upNext) }) {
                 Shelf(spacing: 12) {
                     ForEach(center.queue) { e in
                         NavigationLink(value: e) {
-                            CoverTile(episode: e, size: 150,
-                                      subtitle: [e.showTitle, e.duration.map(Stats.length)].compactMap { $0 }.joined(separator: " · "))
+                            CoverTile(episode: e, size: 140, subtitle: e.duration.map(Stats.length) ?? e.showTitle)
                         }
                         .buttonStyle(.plain)
                     }
@@ -62,21 +72,16 @@ struct ListenView: View {
     @ViewBuilder private var newEpisodes: some View {
         let urls = subscriptions.compactMap { URL(string: $0.feedUrl) }
         if urls.isEmpty {
-            Block("Shows for learners", trailing: { Button("Discover") { ui.tab = .discover } }) {
-                RowGroup {
-                    ForEach(Directory.forLearners().prefix(3)) { l in
-                        if let show = l.show {
-                            NavigationLink(value: show) {
-                                Row(title: l.title, subtitle: l.note ?? l.author, chevron: true, leading: { Artwork(url: l.artworkUrl, size: 44) }, trailing: { EmptyView() })
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+            Block("Shows for learners", trailing: { Button("Find shows") { ui.tab = .search } }) {
+                PlainRows {
+                    ForEach(Directory.forLearners().prefix(4)) { ListingRow(listing: $0) }
                 }
+                .padding(.horizontal, -16)
+                Note("Follow a show and its new episodes come here.")
             }
         } else {
-            let episodes = feeds.newest(urls, limit: 5)
-            Block("New from your shows", trailing: { Button("Discover") { ui.tab = .discover } }) {
+            let episodes = feeds.newest(urls, limit: 6)
+            Block("New from your shows", trailing: { Button("All") { ui.tab = .library } }) {
                 if episodes.isEmpty {
                     HStack { Spacer(); ProgressView(); Spacer() }.padding(.vertical, 20)
                 } else {
@@ -98,58 +103,90 @@ struct SyncBadge: View {
 
     var body: some View {
         if account.isSignedIn {
-            Badge {
+            Group {
                 switch syncer.shown {
                 case .syncing:
-                    ProgressView().controlSize(.mini)
-                    Text("Syncing")
+                    ProgressView().controlSize(.small)
                 case .failed:
-                    Dot(color: Theme.error)
-                    Text("Not synced")
+                    Image(systemName: "exclamationmark.icloud").foregroundStyle(Theme.error)
                 default:
-                    Dot(color: Theme.success)
-                    Text("Synced")
+                    Image(systemName: "checkmark.icloud").foregroundStyle(Theme.success)
                 }
             }
-            .accessibilityElement(children: .combine)
+            .font(.system(size: 17, weight: .semibold))
+            .frame(width: 32, height: 32)
+            .accessibilityElement()
+            .accessibilityLabel(L(syncer.shown == .syncing ? "Syncing" : syncer.shown.isFailed ? "Not synced" : "Synced"))
         }
     }
 }
 
-/// The episode left in the middle: a big cover, its title, and how much is left.
+/// The episode left in the middle, on its cover's colour: the cover, its title, play, and how much is left.
 private struct ContinueCard: View {
     let record: EpisodeRecord
     let episode: PodcastEpisode
     @Environment(PlaybackCenter.self) private var center
+    @Environment(RecordStore.self) private var store
+    @State private var tint: UIColor?
 
     var body: some View {
         let current = center.episode?.key == record.key
         let position = current ? center.position : record.position
         let left = Stats.length(max(60, record.duration - position))
         let playing = current && center.isPlaying
-        NavigationLink(value: episode) {
-            HStack(spacing: 14) {
-                Artwork(episode: episode, size: 96, radius: 12)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(episode.showTitle.uppercased()).font(Theme.text(12, .semibold)).tracking(0.2)
-                        .foregroundStyle(Theme.inkSubtle).lineLimit(1)
-                    Text(episode.title).font(Theme.text(17, .semibold)).foregroundStyle(Theme.ink).lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    HStack(spacing: 10) {
-                        Button { current ? center.togglePlayPause() : center.play(episode) } label: {
-                            Label(L("%@ left", left), systemImage: playing ? "pause.fill" : "play.fill").font(Theme.text(14, .semibold))
-                        }
-                        .buttonStyle(.eks(.secondary, small: true, height: 32))
-                        .accessibilityLabel(L(playing ? "Pause, %@ left" : "Resume, %@ left", left))
-                        Track(value: record.duration > 0 ? min(1, position / record.duration) : 0)
+        let missed = store.missed.filter { $0.ref.key == episode.key }.count
+        let fill = CoverBackdrop.shade(tint ?? UIColor(Theme.primary), 0.42)
+        VStack(alignment: .leading, spacing: 14) {
+            NavigationLink(value: episode) {
+                HStack(spacing: 14) {
+                    Artwork(episode: episode, size: 76, radius: 14)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(episode.showTitle.uppercased()).font(Theme.text(13, .semibold)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+                        Text(episode.title).font(Theme.text(17, .bold)).foregroundStyle(.white).lineLimit(2)
+                            .multilineTextAlignment(.leading)
                     }
-                    .padding(.top, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            HStack(spacing: 12) {
+                Button { current ? center.togglePlayPause() : center.play(episode) } label: {
+                    Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 19))
+                        .foregroundStyle(fill)
+                        .frame(width: 48, height: 48)
+                        .background(.white, in: Circle())
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L(playing ? "Pause, %@ left" : "Resume, %@ left", left))
+                VStack(spacing: 6) {
+                    GeometryReader { g in
+                        let value = record.duration > 0 ? min(1, position / record.duration) : 0
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(.white.opacity(0.25))
+                            Capsule().fill(.white).frame(width: g.size.width * value)
+                        }
+                    }
+                    .frame(height: 5)
+                    HStack {
+                        Text(L("%@ left", left))
+                        Spacer(minLength: 8)
+                        if missed > 0 { Text(L(missed, "%lld sentence missed", "%lld sentences missed")) }
+                    }
+                    .font(Theme.text(13)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                }
+                .accessibilityElement(children: .combine)
+            }
         }
-        .buttonStyle(.plain)
+        .padding(16)
+        .background(fill, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .environment(\.colorScheme, .dark)
+        .task(id: episode.key) {
+            let urls = [episode.artworkUrl, episode.showArtworkUrl].compactMap { $0 }
+            let t = await CoverCache.shared.tint(urls)
+            withAnimation(.easeOut(duration: 0.3)) { tint = t }
+        }
     }
 }
 

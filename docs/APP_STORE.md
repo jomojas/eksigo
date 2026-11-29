@@ -104,9 +104,9 @@ The app links to the privacy policy, terms and support page from Me → Settings
 
 **Notes for the reviewer** (paste as is):
 
-> Eksigo is the iPhone companion of a free desktop dictation app (Mac and Windows, eksigo.com). Every feature on the phone works without an account: tap "Not now, just listen" on the first screen, then use Discover to find and play podcasts, subscribe, download and change speed.
+> Eksigo is the iPhone companion of a free desktop dictation app (Mac and Windows, eksigo.com). Every feature on the phone works without an account: tap "Not now, just listen" on the first screen, then use Search to find and play podcasts, follow, download and change speed.
 >
-> An account is optional and only syncs text between the computer and the phone (saved words, sentences missed in dictation, listening history). You can sign in with your own Apple ID via Sign in with Apple to see the account screen. A new account has no words or missed sentences yet, because those are created in the desktop app, so the Review tab shows its empty state.
+> An account is optional and only syncs text between the computer and the phone (saved words, sentences missed in dictation, listening history). You can sign in with your own Apple ID via Sign in with Apple to see the account screen. A new account has no words or missed sentences yet, because those are created in the desktop app, so the Words tab shows its empty state.
 >
 > Account deletion: Me → your account → Delete account. It removes the account and its synced data from our server.
 >

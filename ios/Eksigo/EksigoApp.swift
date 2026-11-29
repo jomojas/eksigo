@@ -74,15 +74,16 @@ struct EksigoApp: App {
 final class AppUI {
     var tab: Tab = .listen
     var showPlayer = false
+    /// The word practice, over everything.
     var showReview = false
-    /// The next review practises ahead of time (nothing was due).
+    /// The next practice goes ahead of time (nothing was due).
     var reviewAhead = false
     /// The Welcome page, on first launch only.
     var welcomed = UserDefaults.standard.bool(forKey: "welcomed") {
         didSet { UserDefaults.standard.set(welcomed, forKey: "welcomed") }
     }
 
-    enum Tab: Hashable { case listen, discover, review, me }
+    enum Tab: Hashable { case listen, library, words, search }
 
     /// A short message at the bottom ("Added to Up Next · 4th"), with Undo when it can be taken back.
     struct Toast: Identifiable {
@@ -124,7 +125,7 @@ extension Int {
 
 #if DEBUG
 /// Simulator shortcuts: `-sample YES` fills the phone with made-up words and missed sentences, as if synced from the
-/// computer, to try the screens without an account; `-tab review|discover|me` opens a tab.
+/// computer, to try the screens without an account; `-tab library|words|search` opens a tab.
 enum DebugLaunch {
     static func run(store: RecordStore, ui: AppUI) async {
         let d = UserDefaults.standard
@@ -133,9 +134,9 @@ enum DebugLaunch {
             Sample.fill(store)
         }
         switch d.string(forKey: "tab") {
-        case "discover": ui.tab = .discover
-        case "review": ui.tab = .review
-        case "me": ui.tab = .me
+        case "library": ui.tab = .library
+        case "words": ui.tab = .words
+        case "search": ui.tab = .search
         default: break
         }
         if d.bool(forKey: "openReview") { ui.showReview = true }

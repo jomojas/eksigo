@@ -17,6 +17,11 @@ nonisolated struct WordContext: Codable, Hashable, Sendable {
     var practisedAt: Int?
     /// The size of the computer's file of the episode: the sentence plays only from that same file.
     var bytes: Int64?
+    /// The sentence is an AI answer's, not one heard in audio.
+    var fromAi: Bool?
+
+    /// The sentence was heard in an episode (or the learner's own audio) on the computer, not read in an AI answer.
+    var fromEpisode: Bool { fromAi != true && !sentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     /// The sentence can be played: it comes from a podcast episode, with times.
     var playable: Bool { audioUrl.flatMap(URL.init(string:)) != nil && sentenceEndMs > sentenceStartMs }
@@ -63,6 +68,10 @@ nonisolated struct Word: Codable, Hashable, Identifiable, Sendable {
         for line in lines.dropFirst() { guard let q = part(line) else { break }; out.append(q) }
         return out.joined(separator: " · ")
     }
+
+    /// The sentence the word was last saved from in an episode; nil when it wasn't saved from one (an AI answer, a
+    /// word looked up on its own): then only the word is shown.
+    var episodeContext: WordContext? { contexts.filter(\.fromEpisode).max { $0.addedAt < $1.addedAt } }
 
     var firstMeaning: String { meaning.split(separator: "\n").first.map(String.init) ?? "" }
     var otherMeanings: String { meaning.split(separator: "\n").dropFirst().joined(separator: "\n") }
@@ -121,6 +130,10 @@ nonisolated struct Missed: Codable, Hashable, Identifiable, Sendable {
     var flagged: Bool = false
 
     var id: String { "\(audioUrl)|\(idx)" }
+    /// As a word's sentence, to ask the clip player whether this phone's file is the computer's.
+    var context: WordContext {
+        WordContext(audioUrl: audioUrl, title: episode, idx: idx, sentence: text, sentenceStartMs: startMs, sentenceEndMs: endMs, bytes: bytes)
+    }
     var ref: EpisodeRef { EpisodeRef(audioUrl: audioUrl, feedUrl: feedUrl, guid: guid, episode: episode, show: show, artworkUrl: artworkUrl, bytes: bytes) }
     var seconds: Double { Double(max(0, endMs - startMs)) / 1000 }
 }
@@ -197,7 +210,8 @@ extension WordContext: LenientDecodable {
         WordContext(audioUrl: J.os(j, "audioUrl"), title: J.os(j, "title"), source: J.os(j, "source"), idx: J.i(j, "idx"),
                     sentence: J.s(j, "sentence"), typed: J.s(j, "typed"), startMs: J.i(j, "startMs"), endMs: J.i(j, "endMs"),
                     sentenceStartMs: J.i(j, "sentenceStartMs"), sentenceEndMs: J.i(j, "sentenceEndMs"),
-                    addedAt: J.i(j, "addedAt"), practisedAt: J.oi(j, "practisedAt"), bytes: J.i64(j, "bytes"))
+                    addedAt: J.i(j, "addedAt"), practisedAt: J.oi(j, "practisedAt"), bytes: J.i64(j, "bytes"),
+                    fromAi: J.ob(j, "fromAi"))
     }
 }
 

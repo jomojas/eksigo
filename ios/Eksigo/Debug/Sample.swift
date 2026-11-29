@@ -50,6 +50,11 @@ enum Sample {
                                              "sentence": sentence, "typed": "", "startMs": 280_000, "endMs": 281_000,
                                              "sentenceStartMs": 279_000, "sentenceEndMs": 283_200, "addedAt": now - (10 - i) * 86400]]])
         }
+        // Looked up in an AI answer, not heard in an episode: the Words cards show only the word.
+        add("word", "come across", ["text": "come across", "headword": "come across", "ipa": "", "meaning": "偶然遇到；偶然发现", "note": "",
+                                    "explanation": "", "card": NSNull(), "dueAt": NSNull(), "level": "new", "addedAt": now - 3600,
+                                    "contexts": [["title": "Ask AI", "idx": 0, "sentence": "I came across an old photo.", "typed": "",
+                                                  "addedAt": now - 3600, "fromAi": true]]])
         for back in 0..<6 {
             let day = Stats.key(Date.now.addingTimeInterval(TimeInterval(-back * 86400)))
             add("day", "\(day)|dictation|desktop-sample", ["day": day, "kind": "dictation", "seconds": [2460, 1800, 0, 3000, 1200, 2400][back],

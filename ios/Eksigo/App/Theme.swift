@@ -12,6 +12,8 @@ enum Theme {
     /// Groups of rows and cards on the canvas: a soft grey, no outline.
     static let surface1 = Color(uiColor: .secondarySystemBackground)
     static let surface2 = Color(uiColor: .tertiarySystemFill)
+    /// A card on a grouped grey page (the practice cards): white in light, raised grey in dark.
+    static let surfaceCard = Color(uiColor: .secondarySystemGroupedBackground)
     static let surface3 = Color(uiColor: .secondarySystemFill)
     static let hairline = Color(uiColor: .separator)
     static let hairlineStrong = Color(uiColor: .separator)
@@ -26,6 +28,8 @@ enum Theme {
     /// The missed words in a sentence: a highlighter yellow.
     static let missFill = Color(light: 0xFFD60A, dark: 0xFFD60A, opacity: (0.45, 0.32))
     static let warm = Color(uiColor: .systemOrange)
+    /// The marks of missed sentences on the player's time bar.
+    static let missYellow = Color(hex: 0xFFD60A)
     /// Missed sentences have their own colour: the card on Listen, the missed player.
     static let missedGradient = LinearGradient(colors: [Color(hex: 0x6D5CF0), Color(hex: 0xA35CF0), Color(hex: 0xE070C4)],
                                                startPoint: .topLeading, endPoint: .bottomTrailing)

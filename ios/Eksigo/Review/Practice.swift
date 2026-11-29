@@ -71,7 +71,9 @@ nonisolated enum PracticeRules {
 
     static func item(_ word: Word, all: [Word], now: Int, random: inout some RandomNumberGenerator) -> Item? {
         // The sentence practised longest ago (or never), the newest first among those.
-        guard let context = word.contexts.min(by: { a, b in
+        // A sentence heard in an episode before one from an AI answer.
+        let heard = word.contexts.filter(\.fromEpisode)
+        guard let context = (heard.isEmpty ? word.contexts : heard).min(by: { a, b in
             ((a.practisedAt ?? 0), -a.addedAt) < ((b.practisedAt ?? 0), -b.addedAt)
         }) else { return nil }
         let answer = word.answer
