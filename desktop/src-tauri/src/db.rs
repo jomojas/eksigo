@@ -233,6 +233,9 @@ const MIGRATIONS: &[&str] = &[
     // 17: where Listen or Watch was left, to carry on from there; a video's thumbnail, as a small JPEG data URL.
     "ALTER TABLE items ADD COLUMN listen_ms INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE items ADD COLUMN thumbnail TEXT;",
+    // 18: a word saved from an AI answer keeps the AI's sentence as its example; the episode it was about is kept,
+    // but its audio doesn't have the word in it, so that sentence is read aloud instead of played.
+    "ALTER TABLE word_contexts ADD COLUMN from_ai INTEGER NOT NULL DEFAULT 0;",
 ];
 
 pub struct Db(pub Mutex<Connection>);

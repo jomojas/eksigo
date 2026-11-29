@@ -98,9 +98,9 @@ fn words(conn: &Connection) -> Result<Vec<Record>> {
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut ctx = conn.prepare(
-        "SELECT COALESCE(e.audio_url, c.audio_url), COALESCE(i.title, c.title), COALESCE(i.source, c.source), c.idx, c.sentence,
-                c.typed, c.start_ms, c.end_ms, c.sentence_start_ms, c.sentence_end_ms, c.added_at, c.practised_at,
-                CASE WHEN e.id IS NOT NULL THEN i.bytes END
+        "SELECT CASE WHEN c.from_ai THEN NULL ELSE COALESCE(e.audio_url, c.audio_url) END, COALESCE(i.title, c.title),
+                COALESCE(i.source, c.source), c.idx, c.sentence, c.typed, c.start_ms, c.end_ms, c.sentence_start_ms, c.sentence_end_ms,
+                c.added_at, c.practised_at, CASE WHEN e.id IS NOT NULL AND NOT c.from_ai THEN i.bytes END, c.from_ai
          FROM word_contexts c LEFT JOIN items i ON i.id = c.item_id LEFT JOIN episodes e ON e.id = i.episode_id
          WHERE c.word_id = ?1 ORDER BY c.added_at, c.idx, c.sentence",
     )?;
@@ -122,6 +122,10 @@ fn words(conn: &Connection) -> Result<Vec<Record>> {
                     "addedAt": r.get::<_, i64>(10)?,
                     "practisedAt": r.get::<_, Option<i64>>(11)?,
                 });
+                // From an AI answer: no audio has it, so the phone reads it aloud.
+                if r.get::<_, bool>(13)? {
+                    c["fromAi"] = json!(true);
+                }
                 // The size of the file this computer has: the phone plays the sentence only from the same file.
                 // Left out when unknown, so a word from elsewhere comes back unchanged.
                 if let Some(b) = r.get::<_, Option<i64>>(12)? {
@@ -459,8 +463,8 @@ fn apply_word(conn: &Connection, d: &Value, changed_at: i64) -> Result<()> {
             None => {
                 conn.execute(
                     "INSERT OR IGNORE INTO word_contexts (word_id, item_id, idx, sentence, typed, start_ms, end_ms, sentence_start_ms,
-                       sentence_end_ms, added_at, practised_at, audio_url, title, source)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                       sentence_end_ms, added_at, practised_at, audio_url, title, source, from_ai)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
                     params![
                         id,
                         item,
@@ -476,6 +480,7 @@ fn apply_word(conn: &Connection, d: &Value, changed_at: i64) -> Result<()> {
                         audio,
                         c["title"].as_str(),
                         c["source"].as_str(),
+                        c["fromAi"].as_bool().unwrap_or(false),
                     ],
                 )?;
             }

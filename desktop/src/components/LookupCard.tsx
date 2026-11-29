@@ -11,7 +11,7 @@ import { SETTINGS_AI, useAi } from "../lib/ai";
 import { usePlayer } from "../lib/playback";
 import { useActivity } from "../lib/transcripts";
 import { firstLine, speak, useMeaningLanguage } from "../lib/words";
-import { AiProblemLine, AiSource } from "./Ask";
+import { AiProblemLine, AiSource, AnswerText, type AnswerPick } from "./Ask";
 import { Icon } from "./Icon";
 import { Kbd } from "./Shell";
 import { t } from "../lib/i18n";
@@ -28,6 +28,8 @@ export type Selection = {
   /** The whole sentence, for explaining the words in it. */
   sentence: string;
   rect: DOMRect;
+  /** Picked in an AI answer about sentence `idx`: `sentence` is the answer's, and no audio has the words. */
+  fromAi?: boolean;
 };
 
 const WIDTH = 360;
@@ -42,20 +44,29 @@ const explained = new Map<string, string>();
 /** Ready to show: the first translation also loads the model, which takes a few seconds. */
 let translatorWarm = false;
 
-/** `docked`: in a side panel (Listen) rather than floating by the selection. `onSaved`: told the text saved. */
+/** `docked`: in a side panel (Listen) rather than floating by the selection. `onSaved`: told the text saved.
+ * `onBack`: this card is for words picked in another card's explanation, and goes back to it (`backTo`). */
 export function LookupCard({
   sel,
   path,
   onClose,
   docked = false,
   onSaved,
+  onBack,
+  backTo,
 }: {
   sel: Selection;
   path: string | null;
   onClose: () => void;
   docked?: boolean;
   onSaved?: (text: string) => void;
+  onBack?: () => void;
+  backTo?: string;
 }) {
+  // Words picked in the explanation open in their own card in this one's place, with a way back.
+  const [inner, setInner] = useState<Selection | null>(null);
+  const pickInner = (p: AnswerPick) =>
+    setInner({ itemId: sel.itemId, idx: sel.idx, from: 0, to: 0, text: p.text, typed: "", sentence: p.sentence, rect: p.rect, fromAi: true });
   const [lang] = useMeaningLanguage();
   const [result, setResult] = useState<Lookup | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -120,11 +131,11 @@ export function LookupCard({
       (e) => live && setError(String(e)),
     );
     backend.wordSaved(sel.text).then((id) => live && setSavedId(id));
-    backend.wordTimes(sel.itemId, sel.idx).then((t) => live && setTimes(t), () => {});
+    if (!sel.fromAi) backend.wordTimes(sel.itemId, sel.idx).then((t) => live && setTimes(t), () => {});
     return () => {
       live = false;
     };
-  }, [lang, sel.text, sel.itemId, sel.idx]);
+  }, [lang, sel.text, sel.itemId, sel.idx, sel.fromAi]);
 
   // Several words get one translation, read in their sentence; the learner doesn't need to know where it came
   // from. If the translator isn't here yet it starts downloading (normally it came when the app first opened),
@@ -137,7 +148,7 @@ export function LookupCard({
     if (!wantsMachine) return setMachine(null);
     let live = true;
     setMachine({ state: "loading" });
-    backend.translate(lang, sel.itemId, sel.idx, sel.text).then(
+    backend.translate(lang, sel.itemId, sel.idx, sel.text, sel.fromAi ? sel.sentence : undefined).then(
       (t) => {
         if (!live) return;
         if (t.missing) {
@@ -153,7 +164,7 @@ export function LookupCard({
     return () => {
       live = false;
     };
-  }, [wantsMachine, lang, sel.text, sel.itemId, sel.idx, translatorReady]);
+  }, [wantsMachine, lang, sel.text, sel.itemId, sel.idx, sel.fromAi, sel.sentence, translatorReady]);
 
   // Below the selection, or above it when there's no room; always inside the window.
   useLayoutEffect(() => {
@@ -187,6 +198,7 @@ export function LookupCard({
         from: sel.from,
         to: sel.to,
         typed: sel.typed,
+        aiSentence: sel.fromAi ? sel.sentence : "",
       });
       setSavedId(w.id);
       onSaved?.(w.text);
@@ -205,11 +217,12 @@ export function LookupCard({
   // A adds, E explains, Esc closes; typing in the note is left alone.
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e) => {
+    if (inner) return;
     const typing = (e.target as HTMLElement | null)?.closest?.("input, textarea");
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      onClose();
+      (onBack ?? onClose)();
     } else if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "a") {
       e.preventDefault();
       save();
@@ -249,9 +262,32 @@ export function LookupCard({
   // Nothing found and the AI explains it instead: no need for the learner's own note.
   const aiExplains = nothingFound && usingAi && explaining && !asking?.problem;
 
+  if (inner)
+    return (
+      <LookupCard
+        key={`${inner.sentence}|${inner.text}`}
+        sel={inner}
+        path={null}
+        docked={docked}
+        onClose={onClose}
+        onSaved={onSaved}
+        onBack={() => {
+          setInner(null);
+          window.getSelection()?.removeAllRanges();
+        }}
+        backTo={title}
+      />
+    );
+
   return (
     <div ref={card} className={docked ? "lookup lookup-docked" : "lookup"} role="dialog" aria-label={title} style={docked ? undefined : { top: pos.top, left: pos.left, width: WIDTH }}>
       <div>
+        {onBack && (
+          <button type="button" className="btn btn-sm btn-ghost" style={{ marginLeft: -8, marginBottom: 6 }} onClick={onBack}>
+            <Icon name="chevron-left" size={12} />
+            {backTo}
+          </button>
+        )}
         <div className="h2" style={{ fontSize: 18 }}>
           {title}
         </div>
@@ -260,10 +296,12 @@ export function LookupCard({
         {dictionary && result && !result.whole && !single && <div className="lookup-sub">{t("Not in the dictionary as a phrase · each word")}</div>}
       </div>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-        <button type="button" className="btn btn-sm" onClick={asSaid} disabled={!path || times.length === 0}>
-          <Icon name="play" size={11} />
-          {t(isVideoPath(path) ? "As said in the video" : "As said in the episode")}
-        </button>
+        {!sel.fromAi && (
+          <button type="button" className="btn btn-sm" onClick={asSaid} disabled={!path || times.length === 0}>
+            <Icon name="play" size={11} />
+            {t(isVideoPath(path) ? "As said in the video" : "As said in the episode")}
+          </button>
+        )}
         <button type="button" className="btn btn-sm btn-ghost" onClick={() => speak(sel.text)} title={t("Read by your computer's voice")}>
           <Icon name="speaker" size={14} />
           {t("Slow voice")}
@@ -345,7 +383,7 @@ export function LookupCard({
           {talk.map((t, i) => (
             <div key={i} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               {t.question && <div className="ask-me">{t.question}</div>}
-              <div className="ai-text">{t.answer}</div>
+              <AnswerText text={t.answer} onPick={pickInner} />
             </div>
           ))}
           {asking && (

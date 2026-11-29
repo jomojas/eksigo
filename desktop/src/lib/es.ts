@@ -882,4 +882,7 @@ export const es: Record<string, string> = {
   "Full screen (F)": "Pantalla completa (F)",
   "Exit full screen (F)": "Salir de pantalla completa (F)",
   "Subtitles file": "Archivo de subtítulos",
+  "From an AI answer": "De una respuesta de la IA",
+  "Read by your computer's voice: from an AI answer": "Leída por la voz de tu ordenador: de una respuesta de la IA",
+  "Double-click an English word in an answer, or drag across a phrase, to see its meaning and save it to My words.": "Haz doble clic en una palabra en inglés de una respuesta, o arrastra sobre una frase, para ver su significado y guardarla en Mis palabras.",
 };
