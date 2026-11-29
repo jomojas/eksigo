@@ -54,9 +54,11 @@ struct NowPlayingView: View {
     @Environment(PlaybackCenter.self) private var center
     @Environment(RecordStore.self) private var store
     @Environment(ClipPlayer.self) private var clips
+    @Environment(Transcripts.self) private var transcripts
     @Environment(AppUI.self) private var ui
     @Environment(\.dismiss) private var dismiss
     @State private var scrub: Double?
+    @State private var showTranscript = false
     @State private var showUpNext = false
     /// The episode (its audio address) whose missed sentences are open.
     @State private var missedList: String?
@@ -74,7 +76,7 @@ struct NowPlayingView: View {
                 GeometryReader { g in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
-                            top(e, side: min(g.size.width - 72, g.size.height - 400))
+                            top(e, side: max(120, min(g.size.width - 72, g.size.height - 400 - (saying ? NowSayingCard.height + 18 : 0))))
                                 .frame(minHeight: g.size.height)
                             details(e)
                         }
@@ -99,6 +101,9 @@ struct NowPlayingView: View {
             withAnimation(.easeOut(duration: 0.4)) { tint = t }
             // The missed sentences are marked on the time bar only when this is the computer's own file.
             await clips.prepare(missedHere(e).map(\.context))
+        }
+        .sheet(isPresented: $showTranscript) {
+            TranscriptView().presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showUpNext) {
             UpNextView().presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
@@ -155,6 +160,9 @@ struct NowPlayingView: View {
             .padding(.top, 26)
             scrubber(e).padding(.top, 22)
             controls.padding(.top, 22 - 10)  // the buttons' tap areas are taller than their glyphs
+            if saying {
+                NowSayingCard { showTranscript = true }.padding(.horizontal, -12).padding(.top, 8)
+            }
             if let next = center.queue.first {
                 Button { showUpNext = true } label: {
                     HStack(spacing: 10) {
@@ -367,6 +375,9 @@ struct NowPlayingView: View {
 
     // MARK: Helpers
 
+    /// The card with what's being said has something to show (iOS 26 and later, English).
+    private var saying: Bool { transcripts.supported && transcripts.key == center.episode?.key && transcripts.state != .idle }
+
     private func missedHere(_ e: PodcastEpisode) -> [Missed] {
         store.missed.filter { $0.ref.key == e.key }.sorted { $0.idx < $1.idx }
     }
@@ -470,5 +481,134 @@ struct CoverBackdrop: View {
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         c.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
         return Color(hue: h, saturation: min(0.85, s * 1.15), brightness: min(b, brightness))
+    }
+}
+
+/// What's being said now (design A): the sentence at the play position, the words already said bright and the rest
+/// dim. Replay goes back to its start; a tap opens the whole transcript. Until there is one, how it's coming along.
+struct NowSayingCard: View {
+    static let height: CGFloat = 118
+    var openAll: () -> Void
+    @Environment(PlaybackCenter.self) private var center
+    @Environment(Transcripts.self) private var transcripts
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let t = transcripts.transcript, let i = t.index(at: center.position), center.position < t.upTo || t.done {
+                let s = t.sentences[i]
+                HStack {
+                    Text("NOW SAYING").font(Theme.text(12, .bold)).tracking(0.4).foregroundStyle(Theme.inkSubtle)
+                    Spacer()
+                    Button { center.seek(to: max(0, s.start - 0.15)); if !center.isPlaying { center.resume() } } label: {
+                        Label("Replay sentence", systemImage: "arrow.counterclockwise").font(Theme.text(13, .semibold))
+                            .foregroundStyle(Theme.ink).padding(.horizontal, 10).frame(height: 28)
+                            .background(.white.opacity(0.14), in: Capsule())
+                            .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.vertical, -8)
+                }
+                Text(Self.spoken(s, at: center.position)).font(Theme.text(19, .semibold)).lineSpacing(2)
+                    .lineLimit(3).minimumScaleFactor(0.75)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .accessibilityLabel(s.text)
+            } else {
+                status
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 14)
+        .frame(height: Self.height, alignment: .top)
+        .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture { if transcripts.transcript?.sentences.isEmpty == false { openAll() } }
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(named: L("Show the transcript")) { openAll() }
+    }
+
+    @ViewBuilder private var status: some View {
+        let line: String = switch transcripts.state {
+        case .needsFile:
+            center.episode.flatMap { center.downloading[$0.key] }.map { L("Downloading the episode to read along · %lld%%", Int($0 * 100)) }
+                ?? L("What's said shows here once the episode is downloaded.")
+        case .preparingModel: L("Getting Apple's English speech model ready, once…")
+        case .working: transcripts.transcript.map { L("Writing down what's said · up to %@", Stats.clock($0.upTo)) } ?? L("Writing down what's said…")
+        case .failed(let message): L("Couldn't write down what's said: %@", message)
+        default: ""
+        }
+        Text("NOW SAYING").font(Theme.text(12, .bold)).tracking(0.4).foregroundStyle(Theme.inkSubtle)
+        HStack(alignment: .top, spacing: 10) {
+            if transcripts.state == .working || transcripts.state == .preparingModel { ProgressView().controlSize(.small) }
+            Text(line).font(Theme.text(15)).foregroundStyle(Theme.inkMuted).lineLimit(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if transcripts.state == .needsFile, let e = center.episode, center.downloading[e.key] == nil {
+            Button("Download") { center.download(e) }.buttonStyle(.eks(.secondary, small: true, height: 30))
+        }
+    }
+
+    /// The sentence with the words said by `time` bright and the rest dim.
+    static func spoken(_ s: Transcript.Sentence, at time: Double) -> AttributedString {
+        var out = AttributedString()
+        for (i, w) in s.words.enumerated() {
+            var a = AttributedString((i > 0 ? " " : "") + w.text)
+            a.foregroundColor = w.start <= time ? Theme.ink : Theme.inkSubtle
+            out += a
+        }
+        return out
+    }
+}
+
+/// The whole transcript (design A): every sentence, the one playing bright and kept in view; a tap plays from there.
+struct TranscriptView: View {
+    @Environment(PlaybackCenter.self) private var center
+    @Environment(Transcripts.self) private var transcripts
+
+    var body: some View {
+        let t = transcripts.transcript
+        let now = t?.index(at: center.position)
+        NavigationStack {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        ForEach(t?.sentences ?? []) { s in
+                            Button { center.seek(to: max(0, s.start - 0.15)); if !center.isPlaying { center.resume() } } label: {
+                                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                    Text(Stats.clock(s.start)).font(Theme.mono(12)).foregroundStyle(Theme.inkTertiary).frame(width: 44, alignment: .leading)
+                                    Text(s.id == now ? NowSayingCard.spoken(s, at: center.position) : AttributedString(s.text))
+                                        .font(Theme.text(17, s.id == now ? .semibold : .regular))
+                                        .foregroundStyle(s.id == now ? Theme.ink : Theme.inkSubtle)
+                                        .multilineTextAlignment(.leading)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .id(s.id)
+                            .accessibilityLabel("\(Stats.clock(s.start)), \(s.text)")
+                            .accessibilityHint("Plays from here")
+                        }
+                        if transcripts.state == .working {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text(L("Writing down what's said · up to %@", Stats.clock(t?.upTo ?? 0)))
+                            }
+                            .font(Theme.text(14)).foregroundStyle(Theme.inkSubtle).padding(.top, 8)
+                        }
+                        Note("Written on this iPhone from the episode's own file, so it may have small mistakes.").padding(.top, 8)
+                    }
+                    .padding(.horizontal, 20).padding(.vertical, 12)
+                }
+                // Once the sheet has laid out its rows: the sentence playing in the middle.
+                .task {
+                    try? await Task.sleep(for: .milliseconds(80))
+                    if let now { proxy.scrollTo(now, anchor: .center) }
+                }
+                .onChange(of: now) { _, i in
+                    if let i { withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(i, anchor: .center) } }
+                }
+            }
+            .navigationTitle("Transcript")
+            .navigationBarTitleDisplayMode(.inline)
+        }
     }
 }

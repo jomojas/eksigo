@@ -9,7 +9,7 @@ the native iOS look (design canvas N01–N27): system colours and font, plain co
 Open `ios/Eksigo.xcodeproj` in Xcode, pick an iPhone simulator, press Run.
 
 - **Try the screens without an account:** scheme → Run → Arguments → `-sample YES` fills the phone with made-up words
-  and missed sentences, as if synced. `-tab library|words|search` opens a tab; `-openReview YES` starts the word practice.
+  and missed sentences, as if synced. `-tab library|words|search` opens a tab; `-openReview YES` starts the word practice. The simulator can't recognise speech: `-transcriptsOnDisk YES` shows transcripts put by hand in the app's `Library/Application Support/transcripts/` (named like the download, see `Transcripts.swift`).
 - **Sign in and sync without Apple or Google:** `ios/scripts/local-server.sh` runs the backend on this Mac with
   developer sign-in and points the simulator's debug build at it; then Listen › the round button at the top › Sign in to sync › *Developer sign-in
   (local server)*. `ios/scripts/local-server.sh off` points the app back at api.eksigo.com.
@@ -24,7 +24,7 @@ xcodebuild test -project ios/Eksigo.xcodeproj -scheme Eksigo -destination 'platf
 
 The tests check that word review schedules exactly as the desktop's rs-fsrs (values from running the crate), the
 review queue's rules, the sync bookkeeping (what is sent, what wins, another account), streaks, the marking of
-missed words, and Up Next (order, no repeats, kept between launches). CI runs them on pull requests that change `ios/` (`.github/workflows/ios.yml`).
+missed words, Up Next (order, no repeats, kept between launches), and how a transcript is cut into sentences. CI runs them on pull requests that change `ios/` (`.github/workflows/ios.yml`).
 
 ## Layout
 
@@ -35,7 +35,7 @@ missed words, and Up Next (order, no repeats, kept between launches). CI runs th
 | `Review/` | FSRS (a port of rs-fsrs), the review rules, the swipe-card practice |
 | `Listen/` | The Listen tab, the missed-sentence list |
 | `Library/` | The Library tab: Up Next, downloads, missed sentences, history, the shows you follow |
-| `Playback/` | `PlaybackCenter` (episodes and missed sentences on one `AVPlayer`, Up Next, downloads, lock screen), the players, the Up Next list |
+| `Playback/` | `PlaybackCenter` (episodes and missed sentences on one `AVPlayer`, Up Next, downloads, lock screen), the players, the Up Next list, transcripts made on the phone (`Transcripts.swift`, Apple's `SpeechAnalyzer`) |
 | `Discover/`, `Directory/` | The Search tab, show and episode pages; Apple's directory and charts, RSS, the learners list |
 | `Me/` | Me, the Words tab, a word, History, Progress, Settings, Downloads, Account |
 | `Account/` | Sign in with Apple and Google, the session token in the Keychain |
