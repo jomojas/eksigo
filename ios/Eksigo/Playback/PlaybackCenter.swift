@@ -49,8 +49,10 @@ final class PlaybackCenter {
         restoreLast()
         network.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied
+            let cheap = online && !path.isExpensive && !path.isConstrained
             Task { @MainActor in
                 self?.online = online
+                self?.cheapNetwork = cheap
             }
         }
         network.start(queue: .main)
@@ -58,6 +60,8 @@ final class PlaybackCenter {
 
     @ObservationIgnored private let network = NWPathMonitor()
     private(set) var online = true
+    /// On Wi-Fi (or another connection that isn't metered or in Low Data Mode): big downloads may start by themselves.
+    private(set) var cheapNetwork = false
 
     var rate: Float { settings.speed }
 
@@ -311,6 +315,13 @@ final class PlaybackCenter {
                 record.fileBytes = (try? FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? NSNumber)?.int64Value
                 try? context.save()
                 downloadsChanged += 1
+                // The episode playing goes on from its download, so what plays is the file its transcript is made
+                // from (a podcast with inserted ads can serve another copy each time).
+                if self.episode?.key == key, mode == .episode, loadedURL != destination {
+                    let wasPlaying = isPlaying
+                    load(destination, at: position)
+                    if wasPlaying { player.playImmediately(atRate: rate) }
+                }
             } catch {
                 log.error("download failed: \(error.localizedDescription)")
                 if asked {
@@ -342,6 +353,7 @@ final class PlaybackCenter {
             }
             try? FileManager.default.removeItem(at: url)
         }
+        Transcripts.remove(episode.key)
         record.localFile = nil
         record.fileBytes = nil
         try? context.save()

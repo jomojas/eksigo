@@ -6,6 +6,7 @@ import SwiftUI
 struct RootView: View {
     @Environment(AppUI.self) private var ui
     @Environment(PlaybackCenter.self) private var center
+    @Environment(Transcripts.self) private var transcripts
 
     var body: some View {
         @Bindable var ui = ui
@@ -23,6 +24,16 @@ struct RootView: View {
             }
         }
         .fullScreenCover(isPresented: $ui.showPlayer) { NowPlayingView() }
+        // The transcript follows the episode playing; a streamed one downloads by itself on Wi-Fi, since only its own
+        // file gives the right times.
+        .task(id: TranscriptWatch(key: center.episode?.key, file: center.episode.flatMap { center.isDownloaded($0) ? center.download(of: $0)?.url : nil },
+                                  cheap: center.cheapNetwork, supported: transcripts.supported)) {
+            let file = center.episode.flatMap { center.download(of: $0) }
+            transcripts.follow(center.episode, file: file)
+            if let e = center.episode, file == nil, transcripts.supported, center.cheapNetwork, transcripts.transcript?.done != true {
+                center.download(e, asked: false)
+            }
+        }
         .fullScreenCover(isPresented: $ui.showReview) { PracticeView() }
         .alert("Something went wrong", isPresented: Binding(get: { center.error != nil }, set: { if !$0 { center.error = nil } })) {
             Button("OK", role: .cancel) {}
@@ -60,6 +71,14 @@ private extension View {
             self
         }
     }
+}
+
+/// What the transcript depends on: the episode playing, its file on the phone, the connection.
+private struct TranscriptWatch: Hashable {
+    let key: String?
+    let file: URL?
+    let cheap: Bool
+    let supported: Bool
 }
 
 /// Pages reached from more than one place.

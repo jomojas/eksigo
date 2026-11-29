@@ -10,6 +10,7 @@ struct EksigoApp: App {
     @State private var syncer: Syncer
     @State private var center: PlaybackCenter
     @State private var clips = ClipPlayer()
+    @State private var transcripts = Transcripts()
     @State private var ui = AppUI()
     @Environment(\.scenePhase) private var phase
 
@@ -41,6 +42,7 @@ struct EksigoApp: App {
                 .environment(syncer)
                 .environment(center)
                 .environment(clips)
+                .environment(transcripts)
                 .environment(ui)
                 .tint(Theme.ink)
                 .preferredColorScheme(settings.appearance.scheme)
