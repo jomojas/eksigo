@@ -53,6 +53,7 @@ struct MiniPlayer: View {
 struct NowPlayingView: View {
     @Environment(PlaybackCenter.self) private var center
     @Environment(RecordStore.self) private var store
+    @Environment(ClipPlayer.self) private var clips
     @Environment(AppUI.self) private var ui
     @Environment(\.dismiss) private var dismiss
     @State private var scrub: Double?
@@ -96,6 +97,8 @@ struct NowPlayingView: View {
             let urls = [e.artworkUrl, e.showArtworkUrl].compactMap { $0 }
             let t = await CoverCache.shared.tint(urls)
             withAnimation(.easeOut(duration: 0.4)) { tint = t }
+            // The missed sentences are marked on the time bar only when this is the computer's own file.
+            await clips.prepare(missedHere(e).map(\.context))
         }
         .sheet(isPresented: $showUpNext) {
             UpNextView().presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
@@ -150,7 +153,7 @@ struct NowPlayingView: View {
                 }
             }
             .padding(.top, 26)
-            scrubber.padding(.top, 22)
+            scrubber(e).padding(.top, 22)
             controls.padding(.top, 22 - 10)  // the buttons' tap areas are taller than their glyphs
             if let next = center.queue.first {
                 Button { showUpNext = true } label: {
@@ -177,9 +180,24 @@ struct NowPlayingView: View {
         }
     }
 
-    private var scrubber: some View {
-        VStack(spacing: 8) {
+    private func scrubber(_ e: PodcastEpisode) -> some View {
+        let marks = center.duration > 0 ? missedHere(e).filter { clips.canPlay($0.context) }
+            .map { min(1, Double($0.startMs) / 1000 / center.duration) } : []
+        return VStack(spacing: 8) {
             let value = scrub ?? center.position
+            if !marks.isEmpty {
+                // Where the missed sentences are, in yellow over the bar.
+                GeometryReader { g in
+                    ForEach(Array(marks.enumerated()), id: \.offset) { _, f in
+                        Capsule().fill(Theme.missYellow).frame(width: 3, height: 9)
+                            .position(x: 2 + (g.size.width - 4) * f, y: 4.5)
+                    }
+                }
+                .frame(height: 9)
+                .padding(.bottom, -14)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
             Slider(value: Binding(get: { value }, set: { scrub = $0 }), in: 0...max(center.duration, 1)) { editing in
                 if !editing, let s = scrub {
                     center.seek(to: s)
@@ -192,6 +210,13 @@ struct NowPlayingView: View {
             HStack {
                 Text(Stats.clock(value))
                 Spacer()
+                if !marks.isEmpty {
+                    HStack(spacing: 5) {
+                        Capsule().fill(Theme.missYellow).frame(width: 3, height: 9)
+                        Text(L(marks.count, "%lld missed", "%lld missed"))
+                    }
+                    Spacer()
+                }
                 Text("−" + Stats.clock(center.duration - value))
             }
             .font(Theme.mono(12)).foregroundStyle(Theme.inkSubtle)
@@ -437,10 +462,11 @@ struct CoverBackdrop: View {
     var tint: UIColor?
     var body: some View {
         let base = tint ?? UIColor(white: 0.35, alpha: 1)
-        LinearGradient(colors: [shade(base, 0.7), shade(base, 0.4), shade(base, 0.16)], startPoint: .top, endPoint: .bottom)
+        LinearGradient(colors: [Self.shade(base, 0.7), Self.shade(base, 0.4), Self.shade(base, 0.16)], startPoint: .top, endPoint: .bottom)
     }
 
-    private func shade(_ c: UIColor, _ brightness: CGFloat) -> Color {
+    /// The colour at most this bright, a little richer: white text reads on it.
+    static func shade(_ c: UIColor, _ brightness: CGFloat) -> Color {
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         c.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
         return Color(hue: h, saturation: min(0.85, s * 1.15), brightness: min(b, brightness))

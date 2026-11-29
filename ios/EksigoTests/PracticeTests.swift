@@ -19,6 +19,21 @@ struct PracticeTests {
         #expect(Self.word("residents", meaning: "n. 居民, 居住者\na. 居留的").answer == "n. 居民, 居住者")
     }
 
+    @Test func onlyAWordFromAnEpisodeShowsItsSentence() {
+        var rng = SystemRandomNumberGenerator()
+        let ai = WordContext(title: "Ask AI", sentence: "I came across an old photo.", addedAt: 20, fromAi: true)
+        var looked = Self.word("come across")
+        looked.contexts = [ai]
+        #expect(looked.episodeContext == nil)
+        var heard = Self.word("follow through", added: 10)
+        heard.contexts.append(ai)
+        #expect(heard.episodeContext?.title == "Ep")
+        // The practice card uses the episode's sentence even when an AI answer's is newer.
+        #expect(PracticeRules.item(heard, all: [heard], now: Self.now, random: &rng)?.context.fromEpisode == true)
+        // A word only from an AI answer is still practised, without a sentence on its card.
+        #expect(PracticeRules.item(looked, all: [looked], now: Self.now, random: &rng)?.context.fromEpisode == false)
+    }
+
     @Test func reviewingAheadTakesTheSoonestWordsFirst() {
         var rng = SystemRandomNumberGenerator()
         let words = [Self.word("later", level: "familiar", due: Self.now + 9000), Self.word("soon", level: "learning", due: Self.now + 100),

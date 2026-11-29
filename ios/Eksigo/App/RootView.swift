@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The four tabs (Listen, Discover, Review, Me), the mini player above them, and what opens over them: the player,
-/// the missed sentences and a review session. The Welcome page comes first, once.
+/// The tabs (Listen, Library, Words, and Search on its own on the right), the mini player above them, and what opens
+/// over them: the player and the word practice. Me is the round button at the top of Listen. The Welcome page comes
+/// first, once.
 struct RootView: View {
     @Environment(AppUI.self) private var ui
     @Environment(PlaybackCenter.self) private var center
@@ -12,9 +13,9 @@ struct RootView: View {
             if ui.welcomed {
                 TabView(selection: $ui.tab) {
                     Tab("Listen", systemImage: "headphones", value: AppUI.Tab.listen) { stack { ListenView() } }
-                    Tab("Discover", systemImage: "safari", value: AppUI.Tab.discover) { stack { DiscoverView() } }
-                    Tab("Review", systemImage: "rectangle.stack", value: AppUI.Tab.review) { stack { ReviewView() } }
-                    Tab("Me", systemImage: "person", value: AppUI.Tab.me) { stack { MeView() } }
+                    Tab("Library", systemImage: "square.stack", value: AppUI.Tab.library) { stack { LibraryView() } }
+                    Tab("Words", systemImage: "text.book.closed", value: AppUI.Tab.words) { stack { WordsView() } }
+                    Tab(value: AppUI.Tab.search, role: .search) { stack { SearchView() } }
                 }
                 .miniPlayerAccessory(showing: hasMiniPlayer)
             } else {
@@ -22,7 +23,7 @@ struct RootView: View {
             }
         }
         .fullScreenCover(isPresented: $ui.showPlayer) { NowPlayingView() }
-        .fullScreenCover(isPresented: $ui.showReview) { ReviewSessionView() }
+        .fullScreenCover(isPresented: $ui.showReview) { PracticeView() }
         .alert("Something went wrong", isPresented: Binding(get: { center.error != nil }, set: { if !$0 { center.error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -63,8 +64,8 @@ private extension View {
 
 /// Pages reached from more than one place.
 enum Route: Hashable {
-    case words(Word.Level?)
     case word(String)
+    case me
     case history
     case progress
     case settings
@@ -75,12 +76,11 @@ enum Route: Hashable {
     case forLearners
     /// Apple's top shows, all or one topic (an Apple genre id).
     case topShows(Int?)
-    case search
 
     @ViewBuilder var view: some View {
         switch self {
-        case .words(let level): WordsView(initial: level)
         case .word(let key): WordView(key: key)
+        case .me: MeView()
         case .history: HistoryView()
         case .progress: ProgressPage()
         case .settings: SettingsView()
@@ -89,7 +89,6 @@ enum Route: Hashable {
         case .missedList: MissedListView(asPage: true)
         case .upNext: UpNextView(asPage: true)
         case .forLearners: ForLearnersView()
-        case .search: SearchView()
         case .topShows(let genre): TopShowsView(genre: genre)
         }
     }

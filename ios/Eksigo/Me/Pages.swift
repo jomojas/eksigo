@@ -1,60 +1,220 @@
 import SwiftUI
 
-/// My words (design P17): search, filter by level or due.
+/// The Words tab (design A): what to practise today on top, then every saved word as a card. A word saved from an
+/// episode shows the sentence it was heard in, to play; any other word shows just the word and its meaning.
 struct WordsView: View {
-    var initial: Word.Level?
     @Environment(RecordStore.self) private var store
+    @Environment(ClipPlayer.self) private var clips
     @State private var search = ""
     @State private var filter = "all"
 
-    init(initial: Word.Level?) {
-        self.initial = initial
-        _filter = State(initialValue: initial?.rawValue ?? "all")
-    }
-
     var body: some View {
         let now = Int(Date.now.timeIntervalSince1970)
-        let words = store.words
+        let words = store.words.sorted { $0.addedAt > $1.addedAt }
         let due = words.filter { $0.level != "new" && ($0.dueAt ?? 0) <= now }
         let shown = (filter == "all" ? words : filter == "due" ? due : words.filter { $0.level == filter })
             .filter { search.isEmpty || $0.text.localizedCaseInsensitiveContains(search) || $0.meaning.localizedCaseInsensitiveContains(search) }
-        Page(title: "My words") {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Theme.inkSubtle)
-                TextField("Search \(words.count) words", text: $search).autocorrectionDisabled().textInputAutocapitalization(.never)
-            }
-            .font(Theme.text(17))
-            .padding(.horizontal, 12).frame(height: 40)
-            .background(Theme.surface2, in: Capsule())
-            ChipRow(items: [("all", "All"), ("due", L("Due %lld", due.count))] + Word.Level.allCases.map {
-                l in (l.rawValue, "\(l.label) \(words.filter { $0.level == l.rawValue }.count)")
-            }, selection: $filter)
-            if words.isEmpty {
-                Note("Words you save while dictating on your computer come here once you sign in with the same account.")
-            } else if shown.isEmpty {
-                Note("No words here.")
-            } else {
-                RowGroup {
-                    ForEach(shown) { w in
-                        NavigationLink(value: Route.word(w.key)) {
-                            HStack(spacing: 12) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(w.text).font(Theme.text(15, .medium)).foregroundStyle(Theme.ink).lineLimit(1)
-                                    Text(w.firstMeaning).font(Theme.text(13)).foregroundStyle(Theme.inkSubtle).lineLimit(1)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                VStack(alignment: .trailing, spacing: 3) {
-                                    Text(w.level_.label).font(Theme.text(13)).foregroundStyle(Theme.inkMuted)
-                                    Text(dueText(w, now: now)).font(Theme.mono(11)).foregroundStyle(Theme.inkSubtle)
-                                }
-                            }
-                            .padding(.horizontal, 12).padding(.vertical, 10).frame(minHeight: 52).contentShape(Rectangle())
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                PracticeBanner(words: words, now: now)
+                if !words.isEmpty {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(Theme.inkSubtle)
+                        TextField(L(words.count, "Search %lld word", "Search %lld words"), text: $search)
+                            .autocorrectionDisabled().textInputAutocapitalization(.never)
+                        if !search.isEmpty {
+                            Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.inkTertiary) }
+                                .buttonStyle(.plain).accessibilityLabel("Clear")
                         }
-                        .buttonStyle(.plain)
                     }
+                    .font(Theme.text(17))
+                    .padding(.horizontal, 12).frame(height: 40)
+                    .background(Theme.surface2, in: Capsule())
+                    ChipRow(items: [("all", L("All %lld", words.count)), ("due", L("Due %lld", due.count))]
+                                + Word.Level.allCases.compactMap { l in
+                                    let n = words.filter { $0.level == l.rawValue }.count
+                                    return n == 0 ? nil : (l.rawValue, "\(l.label) \(n)")
+                                },
+                            selection: $filter)
+                    if shown.isEmpty {
+                        Note("No words here.").padding(.top, 8)
+                    }
+                    ForEach(shown) { w in WordCard(word: w, now: now) }
                 }
             }
+            .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 24)
         }
+        .canvas()
+        .navigationTitle("Words")
+        .toolbarTitleDisplayMode(.inlineLarge)
+        .task(id: store.words.count) { await clips.prepare(store.words.compactMap(\.episodeContext)) }
+        .onDisappear { clips.stop() }
+    }
+}
+
+/// Today's practice: how many words and how long, and Start; when nothing is due, when the next ones come back.
+private struct PracticeBanner: View {
+    let words: [Word]
+    let now: Int
+    @Environment(RecordStore.self) private var store
+    @Environment(Account.self) private var account
+    @Environment(AppUI.self) private var ui
+
+    var body: some View {
+        let today = Int(Calendar.current.startOfDay(for: .now).timeIntervalSince1970)
+        let counts = PracticeRules.counts(words: words, reviews: store.reviews, now: now, today: today)
+        let session = min(counts.total, PracticeRules.perSession)
+        if words.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                IconTile("laptopcomputer", color: Theme.primary)
+                Text(L(account.isSignedIn ? "No words yet" : "Your words come from the computer")).font(Theme.display(20)).foregroundStyle(Theme.ink)
+                Text("Save words while you dictate on your computer. They come here with the sentence you heard them in, to practise on the way.")
+                    .font(Theme.text(15)).lineSpacing(3).foregroundStyle(Theme.inkSubtle)
+                if !account.isSignedIn {
+                    NavigationLink(value: Route.account) { Text("Sign in") }.buttonStyle(.eks(.primary, small: true))
+                }
+            }
+            .card(padding: 18)
+        } else if session > 0 {
+            Button { ui.showReview = true } label: {
+                HStack(spacing: 14) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.white.opacity(0.35))
+                            .frame(width: 38, height: 50).rotationEffect(.degrees(8)).offset(x: 3)
+                        Text("\(session)").font(Theme.display(18, .heavy)).foregroundStyle(Theme.primary)
+                            .frame(width: 38, height: 50)
+                            .background(.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .frame(width: 54, height: 54)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L(session, "%lld word to practise", "%lld words to practise")).font(Theme.text(17, .bold))
+                        Text(L("About %lld min · swipe through", max(1, Int((Double(session) * 0.3).rounded()))))
+                            .font(Theme.text(14)).opacity(0.85)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Start").font(Theme.text(15, .bold)).foregroundStyle(Theme.primary)
+                        .padding(.horizontal, 16).frame(height: 40)
+                        .background(.white, in: Capsule())
+                }
+                .foregroundStyle(.white)
+                .padding(16)
+                .background(Theme.primary, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+        } else {
+            HStack(spacing: 14) {
+                Image(systemName: "checkmark").font(.system(size: 18, weight: .bold)).foregroundStyle(Theme.success)
+                    .frame(width: 44, height: 44).background(Theme.success.opacity(0.15), in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("All practised").font(Theme.text(17, .bold)).foregroundStyle(Theme.ink)
+                    Text(nextText).font(Theme.text(14)).foregroundStyle(Theme.inkSubtle)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if words.contains(where: { $0.level != "known" }) {
+                    Button("Ahead") { ui.reviewAhead = true; ui.showReview = true }
+                        .buttonStyle(.eks(.secondary, small: true))
+                        .accessibilityLabel("Practise ahead")
+                        .accessibilityHint("Practises the words that come back soonest")
+                }
+            }
+            .card(padding: 16)
+        }
+    }
+
+    private var nextText: String {
+        guard let next = words.filter({ $0.level != "new" }).compactMap(\.dueAt).filter({ $0 > now }).min() else {
+            return L("Nothing due today.")
+        }
+        let date = Date(timeIntervalSince1970: TimeInterval(next))
+        let n = words.filter { ($0.dueAt ?? 0) > now && Calendar.current.isDate(Date(timeIntervalSince1970: TimeInterval($0.dueAt ?? 0)), inSameDayAs: date) }.count
+        if Calendar.current.isDateInTomorrow(date) {
+            return L(n, "Nothing due today. The next %lld comes back tomorrow.", "Nothing due today. The next %lld come back tomorrow.")
+        }
+        // A weekday only says when within the week; further off it reads as this week ("Thursday" for next year).
+        if next - now > 6 * 86400 {
+            return L(n == 1 ? "Nothing due today. The next %lld comes back in %@." : "Nothing due today. The next %lld come back in %@.",
+                     n, intervalText(next - now))
+        }
+        return L(n == 1 ? "Nothing due today. The next %lld comes back on %@." : "Nothing due today. The next %lld come back on %@.",
+                 n, date.formatted(Date.FormatStyle(locale: AppLanguage.locale).weekday(.wide)))
+    }
+}
+
+/// A saved word: the word, its meaning, when it comes back; the episode's sentence under it when it was saved from
+/// one.
+private struct WordCard: View {
+    let word: Word
+    let now: Int
+    @Environment(ClipPlayer.self) private var clips
+
+    var body: some View {
+        NavigationLink(value: Route.word(word.key)) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(word.text).font(Theme.display(19)).foregroundStyle(Theme.ink).lineLimit(2)
+                    Text(word.firstMeaning).font(Theme.text(15)).foregroundStyle(Theme.inkMuted).lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    status
+                }
+                if let c = word.episodeContext {
+                    SentenceBand(word: word, context: c)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.surface1, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder private var status: some View {
+        let due = word.level != "new" && (word.dueAt ?? 0) <= now
+        Text(due ? L("Due") : word.level == "new" ? L("New") : dueText(word, now: now))
+            .font(Theme.text(12, .semibold)).foregroundStyle(due ? Theme.error : Theme.inkSubtle).lineLimit(1)
+            .fixedSize()
+    }
+}
+
+/// The sentence a word was heard in, the word marked, on a lighter band: a play button when it plays on this phone,
+/// and the episode and time under it.
+struct SentenceBand: View {
+    let word: Word
+    let context: WordContext
+    var fill: Color = Theme.canvas
+    @Environment(ClipPlayer.self) private var clips
+
+    var body: some View {
+        let id = "\(context.audioUrl ?? "")|\(context.idx)"
+        HStack(alignment: .top, spacing: 10) {
+            if clips.canPlay(context) {
+                Button { clips.playing == id ? clips.stop() : clips.play(context) } label: {
+                    Image(systemName: clips.playing == id ? "stop.fill" : "play.fill").font(.system(size: 12))
+                        .foregroundStyle(Theme.primary)
+                        .frame(width: 30, height: 30).background(Theme.primarySoft, in: Circle())
+                        .frame(width: 44, height: 44).contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(-7)
+                .accessibilityLabel(L(clips.playing == id ? "Stop" : "Play the sentence"))
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                let parts = PracticeRules.split(context.sentence, word.text)
+                Text(MissedWordsText.attributed(parts.map { [("“" + $0[0], false), ($0[1], true), ($0[2] + "”", false)] }
+                                                ?? [("“\(context.sentence)”", false)]))
+                    .font(Theme.text(15)).lineSpacing(2).multilineTextAlignment(.leading)
+                let where_ = [context.title, context.playable ? Stats.clock(Double(context.sentenceStartMs) / 1000) : nil].compactMap { $0 }
+                if !where_.isEmpty {
+                    Text(where_.joined(separator: " · ")).font(Theme.text(12)).foregroundStyle(Theme.inkSubtle).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .background(fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 
@@ -109,9 +269,11 @@ struct WordView: View {
                         Text(w.explanation).font(Theme.text(14)).lineSpacing(3).foregroundStyle(Theme.inkMuted).card(padding: 14)
                     }
                 }
-                Block(L(w.contexts.count, "Heard in · %lld sentence", "Heard in · %lld sentences")) {
+                let heard = w.contexts.filter(\.fromEpisode)
+                if !heard.isEmpty {
+                Block(L(heard.count, "Heard in · %lld sentence", "Heard in · %lld sentences")) {
                     RowGroup {
-                        ForEach(w.contexts, id: \.self) { c in
+                        ForEach(heard, id: \.self) { c in
                             let id = "\(c.audioUrl ?? "")|\(c.idx)"
                             HStack(alignment: .top, spacing: 12) {
                                 if clips.canPlay(c) {
@@ -136,7 +298,9 @@ struct WordView: View {
                         }
                     }
                 }
+                }
             }
+            .task { await clips.prepare(w.contexts) }
             .onDisappear { clips.stop() }
         } else {
             Page { Note("This word is no longer in My words.") }

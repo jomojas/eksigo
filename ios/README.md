@@ -9,9 +9,9 @@ the native iOS look (design canvas N01–N27): system colours and font, plain co
 Open `ios/Eksigo.xcodeproj` in Xcode, pick an iPhone simulator, press Run.
 
 - **Try the screens without an account:** scheme → Run → Arguments → `-sample YES` fills the phone with made-up words
-  and missed sentences, as if synced. `-tab review|discover|me` opens a tab; `-openReview YES` starts a review.
+  and missed sentences, as if synced. `-tab library|words|search` opens a tab; `-openReview YES` starts the word practice.
 - **Sign in and sync without Apple or Google:** `ios/scripts/local-server.sh` runs the backend on this Mac with
-  developer sign-in and points the simulator's debug build at it; then Me › Sign in to sync › *Developer sign-in
+  developer sign-in and points the simulator's debug build at it; then Listen › the round button at the top › Sign in to sync › *Developer sign-in
   (local server)*. `ios/scripts/local-server.sh off` points the app back at api.eksigo.com.
 - **On your own iPhone:** `ios/scripts/run-on-phone.sh` builds and installs a 7-day build signed with a free Apple ID
   (no Sign in with Apple in that build).
@@ -30,13 +30,14 @@ missed words, and Up Next (order, no repeats, kept between launches). CI runs th
 
 | Folder | What |
 |---|---|
-| `App/` | The tabs, the theme (iOS system colours, one indigo accent) and the shared pieces: rows, cards, buttons, swipe actions, the message at the bottom; cover art (`Cover.swift`: loaded once, cached in memory and on disk, the show's cover when an episode's own can't be had) |
+| `App/` | The tabs (Listen, Library, Words, Search; Me is the round button on Listen), the theme (iOS system colours, one indigo accent) and the shared pieces: rows, cards, buttons, swipe actions, the message at the bottom; cover art (`Cover.swift`: loaded once, cached in memory and on disk, the show's cover when an episode's own can't be had) |
 | `Sync/` | Sync records as Swift values, the record store (SwiftData), `Syncer` (`POST /v1/sync`), figures for streaks and history |
-| `Review/` | FSRS (a port of rs-fsrs), the review rules, the Review tab and session |
-| `Listen/` | The Listen tab, the missed-sentence player and list |
+| `Review/` | FSRS (a port of rs-fsrs), the review rules, the swipe-card practice |
+| `Listen/` | The Listen tab, the missed-sentence list |
+| `Library/` | The Library tab: Up Next, downloads, missed sentences, history, the shows you follow |
 | `Playback/` | `PlaybackCenter` (episodes and missed sentences on one `AVPlayer`, Up Next, downloads, lock screen), the players, the Up Next list |
-| `Discover/`, `Directory/` | Discover, search, show and episode pages; Apple's directory and charts, RSS, the learners list |
-| `Me/` | Me, My words, a word, History, Progress, Settings, Downloads, Account |
+| `Discover/`, `Directory/` | The Search tab, show and episode pages; Apple's directory and charts, RSS, the learners list |
+| `Me/` | Me, the Words tab, a word, History, Progress, Settings, Downloads, Account |
 | `Account/` | Sign in with Apple and Google, the session token in the Keychain |
 
 ## How it fits with the desktop

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Me tab (design P16): the account and sync, the week in figures, and the pages about you.
+/// Me (design A), from the round button on Listen: the account and sync, the week, and the pages about you.
 struct MeView: View {
     @Environment(RecordStore.self) private var store
     @Environment(Account.self) private var account
@@ -25,13 +25,8 @@ struct MeView: View {
                 }
                 .buttonStyle(.plain)
                 Cells(items: [("\(Stats.streak(byDay))", "Day streak"), (Stats.short(Stats.thisWeek(byDay)), "This week"), ("\(store.words.count)", "Words")])
+                WeekBlock()
                 RowGroup {
-                    NavigationLink(value: Route.words(nil)) {
-                        Row(title: "My words", chevron: true, leading: { IconTile("text.book.closed", color: Color(uiColor: .systemOrange)) }, trailing: { RowValue("\(store.words.count)") })
-                    }
-                    NavigationLink(value: Route.history) {
-                        Row(title: "History", chevron: true, leading: { IconTile("clock", color: Theme.primary) }, trailing: { EmptyView() })
-                    }
                     NavigationLink(value: Route.progress) {
                         Row(title: "Progress", chevron: true, leading: { IconTile("chart.bar.fill", color: Color(uiColor: .systemGreen)) }, trailing: { EmptyView() })
                     }
@@ -53,8 +48,7 @@ struct MeView: View {
         }
         .canvas()
         .navigationTitle("Me")
-        // The title in the bar's own row, not a row below it: less empty space at the top.
-        .toolbarTitleDisplayMode(.inlineLarge)
+        .navigationBarTitleDisplayMode(.large)
     }
 }
 
