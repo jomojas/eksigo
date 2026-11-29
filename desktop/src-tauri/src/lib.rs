@@ -457,7 +457,7 @@ struct Translation {
 /// Translates a selection into the learner's language `lang`, reading the sentence `idx` of `item_id`
 /// around it.
 #[tauri::command]
-async fn phrase_translate(app: AppHandle, lang: String, item_id: i64, idx: i64, text: String) -> CmdResult<Translation> {
+async fn phrase_translate(app: AppHandle, lang: String, item_id: i64, idx: i64, text: String, sentence: Option<String>) -> CmdResult<Translation> {
     let phrase = text.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').to_string();
     if lang == "en" || phrase.is_empty() {
         return Ok(Translation { text: None, missing: false });
@@ -465,7 +465,10 @@ async fn phrase_translate(app: AppHandle, lang: String, item_id: i64, idx: i64, 
     let Some(model) = models::installed(&transcribe::model_dir(&app).map_err(err)?, translate::model()) else {
         return Ok(Translation { text: None, missing: true });
     };
-    let sentence: String = {
+    // The sentence the words are read in: given for words from an AI answer, otherwise the episode's.
+    let sentence: String = if let Some(s) = sentence.filter(|s| !s.trim().is_empty()) {
+        s
+    } else {
         use rusqlite::OptionalExtension;
         let db = app.state::<Db>();
         let c = db.conn();

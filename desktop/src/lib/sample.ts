@@ -1009,13 +1009,15 @@ export const sample = {
     const item = items.find((i) => i.id === w.itemId);
     const s = transcripts.get(w.itemId)?.sentences[w.idx];
     const times = sample.wordTimes(w.itemId, w.idx);
+    const fromAi = !!w.aiSentence?.trim();
     if (s && !saved.contexts.some((c) => c.itemId === w.itemId && c.idx === w.idx))
       saved.contexts.unshift({
         itemId: w.itemId,
         itemTitle: item?.title ?? null,
-        path: item?.path ?? null,
+        path: fromAi ? null : (item?.path ?? null),
         idx: w.idx,
-        sentence: s.text,
+        sentence: fromAi ? w.aiSentence!.trim() : s.text,
+        fromAi,
         typed: w.typed,
         startMs: times[w.from]?.[0] ?? s.startMs,
         endMs: times[w.to]?.[1] ?? s.endMs,
