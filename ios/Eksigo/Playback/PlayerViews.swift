@@ -77,8 +77,7 @@ struct NowPlayingView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
                             top(e, side: max(120, min(g.size.width - 56, g.size.height - 380)))
-                                .frame(minHeight: g.size.height)
-                            details(e)
+                            details(e).padding(.top, 22)
                         }
                         .padding(.horizontal, 28)
                     }
@@ -125,9 +124,9 @@ struct NowPlayingView: View {
     // MARK: The first screen
 
     private func top(_ e: PodcastEpisode, side: CGFloat) -> some View {
-        // The first screen: the cover as big as fits, the title, the time bar, the play controls, and the control row
-        // at the very bottom (spare height goes above it). Read along and Up Next come next, when scrolled. Fixed gaps,
-        // top to bottom: cover 22, title 26, progress 22, controls 22, control row 20 or more.
+        // The cover as big as fits, the title, the time bar, the play controls and the control row, with fixed gaps
+        // (cover 22, title 26, progress 22, controls 22, control row 18). Read along and Up Next follow right below,
+        // so on tall phones they show without scrolling.
         VStack(alignment: .leading, spacing: 0) {
             Artwork(episode: e, size: side, radius: 16)
                 .shadow(color: .black.opacity(0.35), radius: 24, y: 14)
@@ -160,8 +159,7 @@ struct NowPlayingView: View {
             .padding(.top, 26)
             scrubber(e).padding(.top, 22)
             controls.padding(.top, 22 - 10)  // the buttons' tap areas are taller than their glyphs
-            Spacer(minLength: 0)
-            controlRow(e).padding(.horizontal, -16).padding(.top, 20).padding(.bottom, 8)
+            controlRow(e).padding(.horizontal, -16).padding(.top, 18)
         }
     }
 
