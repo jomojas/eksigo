@@ -5,7 +5,6 @@ import type {
   Account,
   Heard,
   SyncStatus,
-  AiKey,
   AiStatus,
   AiMessage,
   AiModel,
@@ -207,7 +206,7 @@ function makeSentences(durationMs: number, upToMs: number): Sentence[] {
 
 const listeners = new Map<string, Set<(p: unknown) => void>>();
 let sampleAccount: Account | null = null;
-let sampleAi: AiStatus = { using: null, chatgpt: null, key: null };
+let sampleAi: AiStatus = { using: null, chatgpt: null };
 const sampleThreads = new Map<string, AiMessage[]>();
 
 /** Hands an answer over a few characters at a time, as ChatGPT does. */
@@ -584,23 +583,7 @@ export const sample = {
 
   async aiDisconnect(): Promise<AiStatus> {
     await new Promise((r) => setTimeout(r, 300));
-    sampleAi = { ...sampleAi, chatgpt: null, using: sampleAi.key ? "key" : null };
-    emit("ai", sampleAi);
-    return sampleAi;
-  },
-
-  async aiSetKey(key: AiKey, secret: string): Promise<AiStatus> {
-    await new Promise((r) => setTimeout(r, 800));
-    if (!secret.trim()) throw { kind: "failed", message: "Paste the key first." };
-    const names: Record<string, [string, string]> = { openai: ["OpenAI", "gpt-5-mini"], deepseek: ["DeepSeek", "deepseek-chat"], anthropic: ["Anthropic", "claude-haiku-5-5"], groq: ["Groq", "openai/gpt-oss-120b"], openrouter: ["OpenRouter", "openai/gpt-5-mini"], other: ["your provider", ""] };
-    const [name, model] = names[key.provider] ?? ["your provider", ""];
-    sampleAi = { ...sampleAi, key: { provider: key.provider, name, model: key.model || model, baseUrl: key.baseUrl }, using: sampleAi.chatgpt && !sampleAi.chatgpt.reconnect ? "chatgpt" : "key" };
-    emit("ai", sampleAi);
-    return sampleAi;
-  },
-
-  async aiRemoveKey(): Promise<AiStatus> {
-    sampleAi = { ...sampleAi, key: null, using: sampleAi.chatgpt ? "chatgpt" : null };
+    sampleAi = { ...sampleAi, chatgpt: null, using: null };
     emit("ai", sampleAi);
     return sampleAi;
   },

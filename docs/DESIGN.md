@@ -3,7 +3,7 @@
 An open-source English listening practice system for learners (Chinese speakers first; the interface also in Japanese, Korean, Spanish and French):
 - **Desktop app (Windows and Mac): dictation.** At night, the learner settles in and dictates an episode they listened to that day, sentence by sentence, then reviews their mistakes. Transcription runs on the computer, so the core is free.
 - **iPhone app: listening companion.** By day, a free podcast player. It also plays back last night's missed sentences and reviews saved words.
-- **Server:** accounts, sync of small text between the two, and an optional Premium that runs the AI for learners who don't want to bring their own API key.
+- **Server:** accounts, sync of small text between the two, and an optional Premium that runs the AI for learners without a ChatGPT plan.
 
 Status: redesigned 2026-11-10. The previous design (Breakdown on the iPhone, built until 2026-11-08) lives in the private repository `jomojas/english-audio-breakdown` (tag `v1-breakdown`, design in its `docs/archive/DESIGN-v1.md`). This repository starts fresh: v1 code is copied over only where it still fits (section 13, step 1). Decisions go here before any code is written.
 
@@ -27,14 +27,14 @@ Many desktop dictation apps exist, so making money is not the goal. The project 
 
 ## 2. Desktop app: the workflow
 
-**Platforms:** Windows and Mac, built with **Tauri 2** (TypeScript and React interface, Rust core). It is lighter than Electron, and the Rust side runs whisper.cpp and keeps API keys in the system's secure store. Code in `desktop/`.
+**Platforms:** Windows and Mac, built with **Tauri 2** (TypeScript and React interface, Rust core). It is lighter than Electron, and the Rust side runs whisper.cpp and keeps sign-in tokens in the system's secure store. Code in `desktop/`.
 
 **The desktop app works on its own.** It has its own podcast search, RSS and downloads, so the phone is a bonus, not a requirement. Android users with a Windows or Mac computer lose only the daytime sync.
 
 **First launch (about one minute; v0.1 decided 2026-11-12):**
 1. *Which language do you speak?* The language word meanings are shown in, your computer's language already chosen. The interface itself is English in v0.1; translating it comes later, and this step will then set both.
 2. *The speech model:* Fast (150 MB), with Accurate shown as *Later* until it arrives. It downloads in the background, in the status bar, while the learner carries on; if it fails, the first transcription downloads it again.
-3. Later: AI (*None for now* / *Use my own key* / *Eksigo Premium*), added as a step once there's AI to set up. Everything except the AI features in section 5 works without it.
+3. Later: AI (*None for now* / *Sign in with ChatGPT* / *Eksigo Premium*), added as a step once there's AI to set up. Everything except the AI features in section 5 works without it.
 4. Later: sign-in, optional, only for syncing with the phone. Apple or Google, the same accounts as the iPhone app. Sign in with Apple on Windows uses Apple's web sign-in (needs a Services ID and a return URL on the server).
 
 The welcome shows once; the app remembers it in its own database, so updates don't show it again.
@@ -121,7 +121,7 @@ The **review** (after stopping or finishing, and from each attempt on the Episod
      - It runs in a **helper program** bundled beside the app (llama.cpp and whisper.cpp can't share one program), started when needed and closed after 5 idle minutes.
   3. **Pronunciation for anything selected:** ▶ *As said in the episode* plays exactly those words, from the word timings transcription keeps; *Slow voice* reads them with the computer's own voice. The dictionary's IPA where it has it.
   4. **Add to My words** (`A`) for any selection, with the sentence, what was typed, the words' place in the audio, the meaning (or each word's), and the learner's own note.
-  5. *Explain in this sentence* needs an AI key (later).
+  5. *Explain in this sentence* needs AI: ChatGPT, or Premium later.
 - **The dictionary:** downloaded once from `GET /v1/dictionaries` for the language chosen in Settings › Dictionaries (*Word meanings in*, by default the computer's language). Chinese (`zh-1`, 5 MB) is built from ECDICT: about 50,000 common words, 58,000 phrases and their word forms, with English definitions.
 - Later: mark **"the transcript is wrong here"** (doesn't count against the learner), adjust a sentence's start or end, merge or split sentences.
 - Later: **mistakes grouped by rules, without AI**: dropped small words (weak forms: *to, of, have, can*), numbers, names, similar-sounding words (*can/can't, fifteen/fifty*, from a pronunciation dictionary), dropped endings (*-ed, -s*).
@@ -205,7 +205,7 @@ Checking a typed translation needs an LLM, so it can only come later, as an AI f
 | Sync with the phone | Our server, small amounts of text (section 7). Free, because the phone needs it |
 | Phone: missed-sentence playlist, spaced-repetition word review | On the phone |
 
-**AI features (the learner's own key, or Premium):**
+**AI features (the learner's ChatGPT plan, or Premium):**
 
 | Feature | What the AI adds | Rough cost per use* |
 |---|---|---|
@@ -224,7 +224,7 @@ Only the aligned mistakes go to the AI, never the whole transcript. That keeps i
 
 ## 6. AI access and Premium
 
-- **One rule: every AI feature works with whatever AI the learner already pays for. Premium only means they need none**, plus server transcription. Nothing is locked behind payment that their own AI wouldn't unlock.
+- **One rule: every AI feature works with a ChatGPT plan the learner already pays for. Premium only means they need none**, plus server transcription. Nothing is locked behind payment that their ChatGPT plan wouldn't unlock.
 - **How a learner connects AI (decided 2026-11-13).** Learners shouldn't have to create API keys. In Settings › AI and the welcome, in this order:
   1. **Sign in with ChatGPT**, for ChatGPT Plus and Pro subscribers: OpenAI's official programme lets apps use the subscriber's plan, with a weekly limit per app the subscriber sets in ChatGPT. **No approval needed (checked 2026-11-13):** plan usage is open to open-source apps that run on the user's computer, which Eksigo is (AGPL, and AI calls go straight from the desktop). OpenAI's interest form is for paid or hosted apps; Eksigo fills it in for Premium, without waiting on it.
      - How it works: the app listens on `127.0.0.1` and opens `auth.openai.com` with PKCE, a nonce, the scopes `openid profile email offline_access resource.invoke chatgpt.tokens.use.direct`, the resource `https://api.openai.com/v1` and a stable, opaque install ID (`ext_agent_host_id`, a `urn:uuid`). The first time, OpenAI registers this install and returns its client ID with the code; it is kept and reused. No secret, no key, no Eksigo server.
@@ -233,13 +233,8 @@ Only the aligned mistakes go to the AI, never the whole transcript. That keeps i
      - When the weekly limit is reached, Settings, the card and the review say so and offer **Manage usage** (`chatgpt.com/settings/usage`). Dictation and the dictionary carry on as usual.
      - OpenAI's DevKit is under a noncommercial licence, so Eksigo has its own Rust implementation of the same protocol rather than the kit's code.
   2. **Eksigo Premium**, for everyone else: sign in and subscribe on the web, nothing to set up. For many Chinese learners, who can't easily subscribe to ChatGPT or Claude, this is the main way.
-  3. **Use my own key** (OpenAI, DeepSeek, Anthropic, Groq, OpenRouter or any OpenAI-compatible URL), under *Advanced*.
 - **Not offered: Claude subscriptions.** Anthropic's terms allow Claude Free, Pro and Max logins only in Claude.ai and Claude Code, and it has blocked third-party apps that used them (2026). Using a subscriber's Claude login would break and could get their account suspended. Nor does Eksigo borrow the Codex CLI's ChatGPT login unofficially. Either is reconsidered only if the provider offers an official programme.
-- **Own key, details:**
-  - Supported providers: OpenAI, DeepSeek, Anthropic, Groq, or any OpenAI-compatible endpoint.
-  - The app calls the provider directly, and the key never reaches our server.
-  - Keys are stored in the macOS Keychain or the Windows Credential Manager, never in a plain file.
-  - *Test key* tries the key with a tiny request and keeps it only when it works. Each provider has a usual small model (OpenAI `gpt-5-mini`, DeepSeek `deepseek-chat`, Anthropic `claude-haiku-5-5`, Groq `openai/gpt-oss-120b`, OpenRouter `openai/gpt-5-mini`); another can be named. The estimated cost per episode is not shown yet: prices change too often to keep in the app.
+- **No "bring your own API key" (decided 2026-12-01).** The desktop used to take the learner's own key (OpenAI, DeepSeek, Anthropic, Groq, OpenRouter or an OpenAI-compatible URL) under *Advanced*. It was removed: ChatGPT and, later, Eksigo Premium are the only ways in. A key kept from before is removed from the Keychain or the Credential Manager when the app starts.
 - **What AI does (redesigned 2026-11-13, designs D16–D19), always in the learner's language with English words kept in English.** The AI is asked only when the learner asks, or when nothing else has an answer; the dictionary and the translator answer first, at once and for free.
   - **Lookup card** (Results and Listen, D19): **Explain in this sentence** (`E`) says what the selection means here. It is asked by itself only when neither the dictionary nor the translator found anything (a new coinage, slang). After it, *Ask about these words…* takes follow-up questions. The explanation is saved with the word.
   - **Ask about this sentence** (`?`, D17): a conversation under a sentence on Results, in the side panel on Listen. One-click questions (*Why did I miss this?*, *What does it mean?*, *Explain the grammar*) or the learner's own, in any language. Answers appear as they are written. The conversation is kept with the sentence: per attempt on Results, per episode on Listen.
@@ -341,7 +336,7 @@ Free, with no AI and no in-app purchase. Built 2026-11-13 from the canvas (P01�
 - **Contributions:** a `Signed-off-by` line on each commit (Developer Certificate of Origin). No CLA.
 - **The README says it plainly:**
   - the apps are free
-  - with your own key, everything works without an account
+  - with a ChatGPT plan, everything works without an account
   - Premium is an optional hosted service that pays for the server and AI and funds the project
 - **Before the repo goes public:**
   - This repository starts with a clean history (decided 2026-11-10). v1's history stays private.
@@ -424,7 +419,7 @@ push to main (backend/**)
   - Accounts are optional; with one, the server keeps the provider's user ID, e-mail and name (with Apple the user may withhold them), the plan and allowance use.
   - Synced data (section 7): listening history, saved words, missed sentences as text and timestamps, practice summaries. No audio.
   - Audio, transcripts and attempts stay on the user's devices. Transcription runs on the computer.
-  - With the user's own key, AI requests go straight from the desktop app to the chosen provider; our server never sees them or the key.
+  - With ChatGPT, AI requests go straight from the desktop app to OpenAI; our server never sees them or the sign-in.
   - With Premium, AI requests and (for server transcription) audio pass through our server to the AI providers (DeepSeek or another LLM, Groq for transcription) and are not kept.
   - No ads, no tracking, no data sold. Deleting the account removes everything above from our server.
 

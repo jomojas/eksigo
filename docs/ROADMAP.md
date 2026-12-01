@@ -72,14 +72,14 @@ Rough times; the order can change with feedback from the first users.
 ## AI (about 1 week)
 
 - Done 2026-11-13: no approval was needed (open-source apps on the user's computer may use ChatGPT plans; DESIGN.md section 6).
-- Settings → AI, in the order of DESIGN.md section 6: *Sign in with ChatGPT*, *Eksigo Premium* (comes with the Premium step), and under *Advanced* the learner's own key (OpenAI, DeepSeek, Anthropic, Groq, OpenRouter or any OpenAI-compatible URL), stored in the Keychain or the Credential Manager, with *Test key*. No Claude subscription login (not allowed by Anthropic).
-- One AI module in the Rust core (`ai.rs`): the Responses API for ChatGPT, chat completions for OpenAI-compatible keys, Messages for Anthropic.
+- Settings → AI, in the order of DESIGN.md section 6: *Sign in with ChatGPT* and *Eksigo Premium* (comes with the Premium step). No Claude subscription login (not allowed by Anthropic). The learner's own API key, first offered under *Advanced*, was removed on 2026-12-01.
+- One AI module in the Rust core (`ai.rs`): the Responses API for ChatGPT.
 - Explain a word or phrase in its sentence when asked (`E`), and by itself only when the dictionary and the translator found nothing; *Ask about this sentence* (`?`) with *Why did I miss this?* by reason (new word, sounds different, didn't catch it, spelling, guessed) and the learner's own questions, answers shown as they're written; the episode review by the same reasons. All in the learner's language (redesigned 2026-11-13 after the first try: an AI call on every lookup was slow and unasked for).
 - The model is *Automatic* (a small one), with a *Model* choice in Settings › AI.
 - Still to do: fill in OpenAI's interest form for Premium.
 - Later: *Practise these sentences* from the episode review (needs practising only some sentences of an episode).
 
-**Done when:** with a DeepSeek key, the AI review on the review screen and *Explain* on a word both work, and the key never appears in any file or log.
+**Done when:** with ChatGPT connected, the AI review on the review screen and *Explain* on a word both work, and the sign-in never appears in any file or log.
 
 ## Accounts and sync, server and desktop (about 1 week)
 

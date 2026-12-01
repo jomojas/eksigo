@@ -13,7 +13,7 @@ import { MEANING_LANGUAGES, useMeaningLanguage } from "../lib/words";
 import { checkForUpdate, restartToUpdate, useUpdate } from "../lib/updates";
 import { cancelSignIn, deleteAccount, displayName, providerName, signIn, signOut, useAccount } from "../lib/account";
 import { syncedAgo, syncNow, useSync } from "../lib/sync";
-import { cancelConnect, connectChatGpt, disconnectChatGpt, removeKey, saveKey, setModel, useAi } from "../lib/ai";
+import { cancelConnect, connectChatGpt, disconnectChatGpt, setModel, useAi } from "../lib/ai";
 import { t, useUiLanguage, UI_LANGUAGES, type UiLanguage } from "../lib/i18n";
 
 // Settings (design D12): every section, with AI (D16). The open
@@ -26,7 +26,7 @@ const SECTIONS: { id: SectionId; label: string; later?: boolean; words: string }
   { id: "dictation", label: "Dictation", words: "playback speed plays mode auto manual pause slow" },
   { id: "speech", label: "Speech model", words: "whisper transcription model download phrase translator machine translation" },
   { id: "dictionaries", label: "Dictionaries", words: "meanings language translation chinese japanese korean spanish french english" },
-  { id: "ai", label: "AI", words: "chatgpt key openai deepseek anthropic groq openrouter explain review" },
+  { id: "ai", label: "AI", words: "chatgpt openai plan explain review" },
   { id: "account", label: "Account and sync", words: "sign in apple google iphone sync" },
   { id: "storage", label: "Storage", words: "space disk size folder data episodes audio delete" },
   { id: "shortcuts", label: "Shortcuts", words: "keys keyboard" },
@@ -130,7 +130,6 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
   );
 }
 
-/** AI (design D16): ChatGPT first, Premium later, and the learner's own key under Advanced. */
 /** Which of the plan's models answers: Eksigo picks a small one unless the learner picks another. */
 function ModelRow({ chatgpt }: { chatgpt: NonNullable<AiStatus["chatgpt"]> }) {
   const [models, setModels] = useState<AiModel[] | null>(null);
@@ -177,10 +176,10 @@ function ModelRow({ chatgpt }: { chatgpt: NonNullable<AiStatus["chatgpt"]> }) {
   );
 }
 
+/** AI (design D16): the learner's ChatGPT plan; Eksigo Premium (AI provided by Eksigo) comes later. */
 function AiSection() {
   const { status, waiting, error } = useAi();
   const [lang] = useMeaningLanguage();
-  const [advanced, setAdvanced] = useState(false);
   const [busy, setBusy] = useState(false);
   const chatgpt = status?.chatgpt ?? null;
   const connected = !!chatgpt && !chatgpt.reconnect;
@@ -192,7 +191,7 @@ function AiSection() {
         {t("AI")}
       </h1>
       <p className="muted" style={{ fontSize: 14, lineHeight: 1.55, marginTop: 8, maxWidth: 620 }}>
-        {t("AI explains words in their sentence when you ask, answers your questions about a sentence (like why you missed it), and reviews each episode you finish. It uses an AI you already have. Only the sentence and what you typed are sent, never the audio.")}
+        {t("AI explains words in their sentence when you ask, answers your questions about a sentence (like why you missed it), and reviews each episode you finish. It uses your ChatGPT plan. Only the sentence and what you typed are sent, never the audio.")}
       </p>
 
       <div className="panel ai-card" style={{ marginTop: 22 }}>
@@ -307,136 +306,10 @@ function AiSection() {
         )}
       </div>
 
-      <button type="button" className="ai-disclosure" aria-expanded={advanced || !!status.key} onClick={() => setAdvanced((a) => !a)} disabled={!!status.key}>
-        <Icon name={advanced || status.key ? "chevron" : "chevron-right"} size={12} />
-        {t("Advanced")}
-      </button>
-      {!(advanced || status.key) ? (
-        <div className="muted" style={{ fontSize: 13, marginTop: 8, paddingLeft: 20 }}>
-          {t("Use my own API key: OpenAI, DeepSeek, Anthropic, Groq, OpenRouter or any OpenAI-compatible service.")}
-        </div>
-      ) : (
-        <OwnKey />
-      )}
-
       <p className="muted" style={{ fontSize: 12, lineHeight: 1.6, marginTop: 22, paddingTop: 14, borderTop: "1px solid var(--hairline)" }}>
         {t("Explanations are written in {language}, the language of word meanings in Dictionaries.", { language: t(language) })}
-        {status.key && chatgpt ? " " + t("With ChatGPT and a key both set, Eksigo uses ChatGPT.") : ""}
       </p>
     </section>
-  );
-}
-
-const KEY_PROVIDERS: [string, string][] = [
-  ["openai", "OpenAI"],
-  ["deepseek", "DeepSeek"],
-  ["anthropic", "Anthropic"],
-  ["groq", "Groq"],
-  ["openrouter", "OpenRouter"],
-  ["other", "Other"],
-];
-
-/** The learner's own API key: tested before it's kept, then shown without the key itself. */
-function OwnKey() {
-  const { status } = useAi();
-  const saved = status?.key ?? null;
-  const [provider, setProvider] = useState(saved?.provider ?? "openai");
-  const [secret, setSecret] = useState("");
-  const [baseUrl, setBaseUrl] = useState("");
-  const [model, setModel] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const store = t(isMac ? "Mac Keychain" : "Windows Credential Manager");
-  const test = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await saveKey({ provider, baseUrl, model }, secret);
-      setSecret("");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-    setBusy(false);
-  };
-  if (saved)
-    return (
-      <div className="panel ai-card" style={{ marginTop: 10 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span className="account-row-t">{t("Your own API key")}</span>
-          <span className="badge" style={{ height: 20, fontSize: 11 }}>
-            <span className="dot dot-ok" aria-hidden="true" />
-            {t(status?.using === "key" ? "In use" : "Kept")}
-          </span>
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--ink-muted)" }}>
-          <span className="dot dot-ok" aria-hidden="true" />
-          {t("Works with {name}, model {model}.", { name: saved.name, model: saved.model })}
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 12, paddingTop: 12, borderTop: "1px solid var(--hairline)", fontSize: 12 }} className="muted">
-          <Icon name="lock" size={13} />
-          <span style={{ flexGrow: 1 }}>
-            {t("Kept in the {store} and sent only to {name}, never to Eksigo.", { store, name: saved.name })}
-          </span>
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => removeKey()}>
-            {t("Remove key")}
-          </button>
-        </div>
-      </div>
-    );
-  return (
-    <div className="panel ai-card" style={{ marginTop: 10 }}>
-      <span className="account-row-t">{t("Your own API key")}</span>
-      <span className="seg" role="group" aria-label={t("Provider")} style={{ alignSelf: "flex-start", flexWrap: "wrap" }}>
-        {KEY_PROVIDERS.map(([id, name]) => (
-          <button key={id} type="button" aria-pressed={provider === id} onClick={() => setProvider(id)}>
-            {name}
-          </button>
-        ))}
-      </span>
-      {provider === "other" && (
-        <label className="lookup-note">
-          Address (OpenAI-compatible)
-          <span className="input">
-            <input type="url" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.example.com/v1" spellCheck={false} />
-          </span>
-        </label>
-      )}
-      <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
-        <label className="lookup-note" style={{ flexGrow: 1 }}>
-          {t("Key")}
-          <span className="input">
-            <input
-              type="password"
-              value={secret}
-              onChange={(e) => setSecret(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && !busy && test()}
-              placeholder={t("Paste the key")}
-              autoComplete="off"
-              spellCheck={false}
-              className="mono"
-            />
-          </span>
-        </label>
-        <label className="lookup-note" style={{ width: 190 }}>
-          {t(provider === "other" ? "Model" : "Model (optional)")}
-          <span className="input">
-            <input type="text" value={model} onChange={(e) => setModel(e.target.value)} placeholder={t(provider === "other" ? "model name" : "the usual one")} spellCheck={false} />
-          </span>
-        </label>
-        <button type="button" className="btn" disabled={busy || !secret.trim()} onClick={test}>
-          {t(busy ? "Testing…" : "Test key")}
-        </button>
-      </div>
-      {error && (
-        <div className="notice notice-error" role="alert" style={{ fontSize: 13 }}>
-          {error}
-        </div>
-      )}
-      <div className="muted" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12 }}>
-        <Icon name="lock" size={13} />
-        {t("The key is kept only when it works: in the {store}, sent only to the provider.", { store })}
-      </div>
-    </div>
   );
 }
 

@@ -2,7 +2,7 @@
 // One state for the whole app, so Settings, the lookup card and the review always agree.
 
 import { useEffect, useState } from "react";
-import { aiProblem, backend, on, type AiKey, type AiProblem, type AiStatus, type SavedWord } from "./backend";
+import { backend, on, type AiProblem, type AiStatus, type SavedWord } from "./backend";
 import { t } from "./i18n";
 
 export type AiState = {
@@ -28,7 +28,7 @@ function start() {
   on("ai", (status) => set({ status }));
   backend.aiStatus().then(
     (status) => set({ status }),
-    () => set({ status: { using: null, chatgpt: null, key: null } }),
+    () => set({ status: { using: null, chatgpt: null } }),
   );
 }
 
@@ -70,24 +70,11 @@ export async function disconnectChatGpt() {
   set({ status: await backend.aiDisconnect() });
 }
 
-/** Tries the key and keeps it when it works; throws the sentence to show otherwise. */
-export async function saveKey(key: AiKey, secret: string) {
-  try {
-    set({ status: await backend.aiSetKey(key, secret) });
-  } catch (e) {
-    throw new Error(problemText(aiProblem(e)));
-  }
-}
-
-export async function removeKey() {
-  set({ status: await backend.aiRemoveKey() });
-}
-
 /** One sentence for a problem that has no button of its own. */
 export function problemText(p: AiProblem): string {
   switch (p.kind) {
     case "notSetUp":
-      return t("AI isn't set up yet. Connect ChatGPT or add a key in Settings › AI.");
+      return t("AI isn't set up yet. Connect ChatGPT in Settings › AI.");
     case "limit":
       return t("You've used this week's ChatGPT limit for Eksigo. Raise it in ChatGPT, or wait until it resets.");
     case "reconnect":

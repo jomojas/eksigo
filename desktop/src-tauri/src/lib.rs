@@ -253,21 +253,6 @@ async fn ai_disconnect(app: AppHandle, db: State<'_, Db>) -> CmdResult<ai::Statu
     Ok(ai::status(&db))
 }
 
-/// Tries the key and keeps it when it works.
-#[tauri::command]
-async fn ai_set_key(app: AppHandle, db: State<'_, Db>, key: ai::Key, secret: String) -> Result<ai::Status, ai::AiError> {
-    let s = ai::set_key(&db, key, &secret).await?;
-    ai_changed(&app, &db);
-    Ok(s)
-}
-
-#[tauri::command]
-fn ai_remove_key(app: AppHandle, db: State<Db>) -> CmdResult<ai::Status> {
-    ai::remove_key(&db).map_err(err)?;
-    ai_changed(&app, &db);
-    Ok(ai::status(&db))
-}
-
 /// A limit reached or a sign-in ended changes what Settings shows.
 fn ai_result<T>(app: &AppHandle, db: &Db, r: Result<T, ai::AiError>) -> Result<T, ai::AiError> {
     if matches!(r, Err(ai::AiError::Limit | ai::AiError::Reconnect)) {
@@ -1137,6 +1122,9 @@ pub fn run() {
             std::fs::create_dir_all(&dir)?;
             let db = Db::open(&dir.join("eksigo.db"))?;
             library::fail_interrupted(&db.conn())?;
+            if let Err(e) = ai::forget_old_key(&db) {
+                eprintln!("removing the old AI key: {e:#}");
+            }
             app.manage(db);
             app.manage(Downloads::default());
             let handle = app.handle().clone();
@@ -1201,8 +1189,6 @@ pub fn run() {
             ai_cancel,
             ai_open_again,
             ai_disconnect,
-            ai_set_key,
-            ai_remove_key,
             ai_models,
             ai_set_model,
             ai_explain,
