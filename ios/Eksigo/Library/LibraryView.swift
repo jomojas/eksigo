@@ -80,11 +80,12 @@ struct LibraryView: View {
                 }
             }
             .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 24)
+            .refreshSpinnerFix()
         }
         .canvas()
         .navigationTitle("Library")
         .toolbarTitleDisplayMode(.inlineLarge)
-        .refreshable { await feeds.load(subscriptions.compactMap { URL(string: $0.feedUrl) }) }
+        .pullToRefresh { await feeds.load(subscriptions.compactMap { URL(string: $0.feedUrl) }, force: true) }
         .task(id: subscriptions.count) { await feeds.load(subscriptions.compactMap { URL(string: $0.feedUrl) }) }
     }
 

@@ -24,7 +24,8 @@ struct SearchView: View {
         .canvas()
         .navigationTitle("Search")
         .toolbarTitleDisplayMode(.inlineLarge)
-        .searchable(text: $text, prompt: Text("Shows, episodes or an RSS link"))
+        // Always showing at the top, not tucked away until the page is pulled down.
+        .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Shows, episodes or an RSS link"))
         .searchScopes($kind, activation: .onSearchPresentation) {
             Text("Shows").tag(0)
             Text("Episodes").tag(1)

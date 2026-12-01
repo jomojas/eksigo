@@ -76,7 +76,7 @@ struct NowPlayingView: View {
                 GeometryReader { g in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
-                            top(e, side: max(120, min(g.size.width - 72, g.size.height - (saying ? 358 + NowSayingCard.height : 400))))
+                            top(e, side: max(120, min(g.size.width - 56, g.size.height - 380)))
                                 .frame(minHeight: g.size.height)
                             details(e)
                         }
@@ -125,9 +125,9 @@ struct NowPlayingView: View {
     // MARK: The first screen
 
     private func top(_ e: PodcastEpisode, side: CGFloat) -> some View {
-        // Fixed gaps from the design, top to bottom: cover 22, title 26, progress 22, controls 22, Up Next 26,
-        // control row 20. The title row has the same height on every episode (the missed pill sits on its right),
-        // so nothing moves between episodes; spare height goes under the control row.
+        // The first screen: the cover as big as fits, the title, the time bar, the play controls, and the control row
+        // at the very bottom (spare height goes above it). Read along and Up Next come next, when scrolled. Fixed gaps,
+        // top to bottom: cover 22, title 26, progress 22, controls 22, control row 20 or more.
         VStack(alignment: .leading, spacing: 0) {
             Artwork(episode: e, size: side, radius: 16)
                 .shadow(color: .black.opacity(0.35), radius: 24, y: 14)
@@ -160,31 +160,8 @@ struct NowPlayingView: View {
             .padding(.top, 26)
             scrubber(e).padding(.top, 22)
             controls.padding(.top, 22 - 10)  // the buttons' tap areas are taller than their glyphs
-            if saying {
-                NowSayingCard { showTranscript = true }.padding(.horizontal, -12).padding(.top, 8)
-            }
-            if let next = center.queue.first {
-                Button { showUpNext = true } label: {
-                    HStack(spacing: 10) {
-                        Artwork(episode: next, size: 40, radius: 8)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("UP NEXT · \(center.queue.count)").font(Theme.text(11, .semibold)).tracking(0.3).foregroundStyle(Theme.inkSubtle)
-                            Text(next.title).font(Theme.text(15, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.inkTertiary)
-                    }
-                    .padding(.horizontal, 12).frame(height: 60)
-                    .background(.white.opacity(0.13), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Up next: \(next.title)")
-                .padding(.horizontal, -12)
-                .padding(.top, 26 - 10)
-            }
-            controlRow(e).padding(.horizontal, -16).padding(.top, 20).padding(.bottom, 8)
             Spacer(minLength: 0)
+            controlRow(e).padding(.horizontal, -16).padding(.top, 20).padding(.bottom, 8)
         }
     }
 
@@ -323,6 +300,28 @@ struct NowPlayingView: View {
 
     @ViewBuilder private func details(_ e: PodcastEpisode) -> some View {
         VStack(alignment: .leading, spacing: 22) {
+            if saying {
+                NowSayingCard { showTranscript = true }.padding(.horizontal, -12)
+            }
+            if let next = center.queue.first {
+                Button { showUpNext = true } label: {
+                    HStack(spacing: 10) {
+                        Artwork(episode: next, size: 40, radius: 8)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("UP NEXT · \(center.queue.count)").font(Theme.text(11, .semibold)).tracking(0.3).foregroundStyle(Theme.inkSubtle)
+                            Text(next.title).font(Theme.text(15, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.inkTertiary)
+                    }
+                    .padding(.horizontal, 12).frame(height: 60)
+                    .background(.white.opacity(0.13), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Up next: \(next.title)")
+                .padding(.horizontal, -12)
+            }
             let missed = missedHere(e)
             if !missed.isEmpty {
                 Block("Missed on your computer") {

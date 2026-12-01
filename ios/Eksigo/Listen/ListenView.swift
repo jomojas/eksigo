@@ -22,6 +22,7 @@ struct ListenView: View {
                 newEpisodes
             }
             .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 24)
+            .refreshSpinnerFix()
         }
         .canvas()
         .navigationTitle("Listen")
@@ -37,9 +38,7 @@ struct ListenView: View {
                 .accessibilityLabel("Me and settings")
             }
         }
-        .refreshable {
-            await feeds.load(subscriptions.compactMap { URL(string: $0.feedUrl) })
-        }
+        .pullToRefresh { await feeds.load(subscriptions.compactMap { URL(string: $0.feedUrl) }, force: true) }
         .task(id: subscriptions.count) {
             await feeds.load(subscriptions.compactMap { URL(string: $0.feedUrl) })
         }
