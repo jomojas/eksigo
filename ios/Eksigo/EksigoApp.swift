@@ -127,7 +127,8 @@ extension Int {
 
 #if DEBUG
 /// Simulator shortcuts: `-sample YES` fills the phone with made-up words and missed sentences, as if synced from the
-/// computer, to try the screens without an account; `-tab library|words|search` opens a tab.
+/// computer, to try the screens without an account; `-tab library|words|search` opens a tab; `-openPlayer YES` opens
+/// the player on the episode last played.
 enum DebugLaunch {
     static func run(store: RecordStore, ui: AppUI) async {
         let d = UserDefaults.standard
@@ -142,6 +143,7 @@ enum DebugLaunch {
         default: break
         }
         if d.bool(forKey: "openReview") { ui.showReview = true }
+        if d.bool(forKey: "openPlayer") { ui.showPlayer = true }
     }
 }
 #endif

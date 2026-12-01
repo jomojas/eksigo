@@ -25,10 +25,11 @@ final class FeedCache {
         }
     }
 
-    /// Several feeds at once; the ones that fail are left out.
-    func load(_ urls: [URL]) async {
+    /// Several feeds at once; the ones that fail are left out. `force` reads them again even if read lately (pull to
+    /// refresh).
+    func load(_ urls: [URL], force: Bool = false) async {
         await withTaskGroup(of: Void.self) { group in
-            for url in urls { group.addTask { _ = try? await self.load(url) } }
+            for url in urls { group.addTask { _ = try? await self.load(url, force: force) } }
         }
     }
 
