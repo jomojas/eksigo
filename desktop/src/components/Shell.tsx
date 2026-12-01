@@ -256,11 +256,11 @@ function AccountChip() {
 function AiStatusLine() {
   const { status } = useAi();
   if (!status?.using) return null;
-  const limited = status.using === "chatgpt" && status.chatgpt?.limited;
+  const limited = status.chatgpt?.limited;
   return (
     <span>
       <span className={limited ? "dot dot-bad" : "dot dot-ok"} aria-hidden="true" />
-      {status.using === "chatgpt" ? t(limited ? "ChatGPT limit reached" : "Using ChatGPT plan") : `AI · ${status.key?.name ?? t("your key")}`}
+      {t(limited ? "ChatGPT limit reached" : "Using ChatGPT plan")}
     </span>
   );
 }

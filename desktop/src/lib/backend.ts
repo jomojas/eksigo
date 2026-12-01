@@ -70,16 +70,13 @@ export type Heard = {
 };
 export type Provider = "apple" | "google";
 
-/** AI (ai.rs): ChatGPT (Plus or Pro) through the browser, or the learner's own key. `using`: what explanations use. */
+/** AI (ai.rs): ChatGPT (Plus or Pro) through the browser. `using`: what explanations use. */
 export type AiStatus = {
-  using: "chatgpt" | "key" | null;
+  using: "chatgpt" | null;
   /** `model`: in use, once known; `chosen`: picked by the learner rather than by Eksigo. */
   chatgpt: { email: string | null; plan: string | null; limited: boolean; reconnect: boolean; model: string | null; chosen: boolean } | null;
-  key: { provider: string; name: string; model: string; baseUrl: string } | null;
 };
-/** `baseUrl` only for "other"; an empty `model` is the provider's usual one. */
-export type AiKey = { provider: string; baseUrl: string; model: string };
-/** Why an AI request gave no answer. `notSetUp`: neither ChatGPT nor a key; `limit`: ChatGPT's weekly limit for Eksigo. */
+/** Why an AI request gave no answer. `notSetUp`: ChatGPT isn't connected; `limit`: ChatGPT's weekly limit for Eksigo. */
 export type AiProblem = { kind: "notSetUp" | "limit" | "reconnect" | "failed"; message?: string };
 /** Why a mistake happened (ai.rs REASONS): the same five for a sentence and for the episode review. */
 export type Reason = "newWord" | "soundsDifferent" | "didntCatch" | "spelling" | "guessed";
@@ -484,8 +481,6 @@ export const backend = {
   aiCancel: () => call<void>("ai_cancel", {}, () => sample.aiCancel()),
   aiOpenAgain: () => call<void>("ai_open_again", {}, () => undefined),
   aiDisconnect: () => call<AiStatus>("ai_disconnect", {}, () => sample.aiDisconnect()),
-  aiSetKey: (key: AiKey, secret: string) => call<AiStatus>("ai_set_key", { key, secret }, () => sample.aiSetKey(key, secret)),
-  aiRemoveKey: () => call<AiStatus>("ai_remove_key", {}, () => sample.aiRemoveKey()),
   aiModels: () => call<AiModel[]>("ai_models", {}, () => sample.aiModels()),
   /** null: Eksigo picks a small model. */
   aiSetModel: (model: string | null) => call<AiStatus>("ai_set_model", { model }, () => sample.aiSetModel(model)),

@@ -31,7 +31,7 @@ export function ReasonTag({ reason, many = false }: { reason: Reason; many?: boo
   );
 }
 
-export const sourceName = (ai: AiStatus | undefined) => (ai?.using === "chatgpt" ? t("ChatGPT plan") : (ai?.key?.name ?? ""));
+export const sourceName = (ai: AiStatus | undefined) => (ai?.using === "chatgpt" ? t("ChatGPT plan") : "");
 
 export function AiSource({ ai, children }: { ai: AiStatus | undefined; children?: ReactNode }) {
   return (
@@ -242,7 +242,7 @@ export function AskPanel({
       <div className={docked ? "ask ask-docked ask-off" : "ask ask-off"} role="region" aria-label={t("AI not set up")}>
         <div style={{ flexGrow: 1 }}>
           <div className="account-row-t">{t("Ask the AI about this sentence")}</div>
-          <div className="account-row-h">{t("Why you missed it, what it means, the grammar, or your own question. Connect ChatGPT Plus or your own API key once, in Settings › AI.")}</div>
+          <div className="account-row-h">{t("Why you missed it, what it means, the grammar, or your own question. Connect ChatGPT Plus or Pro once, in Settings › AI.")}</div>
         </div>
         <button type="button" className="btn btn-sm" onClick={() => navigate(SETTINGS_AI)}>
           {t("Set up AI")}

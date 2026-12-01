@@ -1,16 +1,15 @@
 //! AI (DESIGN.md section 6, designs D16–D19): explaining words in their sentence when asked, a conversation about
 //! one sentence (why it was misheard, by reason, and the learner's own questions), and a review of each finished
-//! episode by reason, using an AI the learner already has.
+//! episode by reason, using the learner's ChatGPT plan.
 //!
-//! Two ways in, tried in this order:
-//! - **ChatGPT** (Plus or Pro): OpenAI's *Sign in with ChatGPT* with plan usage, open to open-source apps that run
-//!   on the user's computer. The browser signs in and asks to let Eksigo use the plan; the first time, OpenAI
-//!   registers this install and gives it a client ID. No secret and no key, and Eksigo's server isn't involved.
-//!   Requests go to OpenAI's Responses API with the access token, streamed and not stored.
-//! - **Their own API key**: OpenAI, DeepSeek, Anthropic, Groq, OpenRouter or any OpenAI-compatible address.
+//! **ChatGPT** (Plus or Pro): OpenAI's *Sign in with ChatGPT* with plan usage, open to open-source apps that run on
+//! the user's computer. The browser signs in and asks to let Eksigo use the plan; the first time, OpenAI registers
+//! this install and gives it a client ID. No secret and no key, and Eksigo's server isn't involved. Requests go to
+//! OpenAI's Responses API with the access token, streamed and not stored. There is no "bring your own API key":
+//! the other way in will be Eksigo Premium, AI provided by Eksigo.
 //!
-//! Tokens and keys live in the macOS Keychain or the Windows Credential Manager; the rest (which account, which
-//! provider) in the settings. Only the sentence and what was typed are sent, never the audio.
+//! Tokens live in the macOS Keychain or the Windows Credential Manager; the rest (which account, which model) in the
+//! settings. Only the sentence and what was typed are sent, never the audio.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -43,7 +42,8 @@ const CALLBACK: &str = "/auth/callback";
 
 const KEYCHAIN_SERVICE: &str = "com.eksigo.desktop";
 const CHATGPT_SECRET: &str = "chatgpt";
-const KEY_SECRET: &str = "ai-key";
+/// Where an API key was kept when Eksigo still took one; removed at start-up (`forget_old_key`).
+const OLD_KEY_SECRET: &str = "ai-key";
 const SETTING: &str = "ai";
 /// One stable, opaque ID for this install (`urn:uuid:…`), sent with every ChatGPT sign-in.
 const HOST_SETTING: &str = "chatgpt_host";
@@ -65,7 +65,7 @@ fn http() -> &'static reqwest::Client {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(tag = "kind", content = "message", rename_all = "camelCase")]
 pub enum AiError {
-    /// Neither ChatGPT nor a key: the interface offers Settings › AI.
+    /// ChatGPT isn't connected: the interface offers Settings › AI.
     NotSetUp,
     /// The weekly limit the learner set for Eksigo in ChatGPT is used up.
     Limit,
@@ -94,10 +94,9 @@ impl fmt::Display for AiError {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
-    /// What explanations use now: "chatgpt", "key", or None when AI isn't set up.
+    /// What explanations use now: "chatgpt", or None when AI isn't set up.
     pub using: Option<&'static str>,
     pub chatgpt: Option<ChatGptStatus>,
-    pub key: Option<KeyStatus>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -116,15 +115,6 @@ pub struct ChatGptStatus {
     pub chosen: bool,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct KeyStatus {
-    pub provider: String,
-    pub name: String,
-    pub model: String,
-    pub base_url: String,
-}
-
 // ---------------------------------------------------------------- stored settings
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -134,8 +124,6 @@ struct Stored {
     client_id: Option<String>,
     #[serde(default)]
     chatgpt: Option<ChatGpt>,
-    #[serde(default)]
-    key: Option<Key>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -149,18 +137,6 @@ struct ChatGpt {
     #[serde(default)]
     chosen: Option<String>,
     limited_at: Option<i64>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Key {
-    pub provider: String,
-    /// Only for "other"; the others have their own.
-    #[serde(default)]
-    pub base_url: String,
-    /// Empty: the provider's usual one.
-    #[serde(default)]
-    pub model: String,
 }
 
 fn load(db: &Db) -> Stored {
@@ -218,23 +194,8 @@ fn host_id(db: &Db) -> Result<String> {
 pub fn status(db: &Db) -> Status {
     let s = load(db);
     let connected = s.chatgpt.is_some() && tokens().is_some();
-    let key = s.key.as_ref().filter(|_| secret(KEY_SECRET).is_some()).and_then(|k| {
-        let p = provider(&k.provider)?;
-        Some(KeyStatus {
-            provider: p.id.into(),
-            name: p.name.into(),
-            model: if k.model.is_empty() { p.model.into() } else { k.model.clone() },
-            base_url: if p.id == "other" { k.base_url.clone() } else { p.base.into() },
-        })
-    });
     Status {
-        using: if connected {
-            Some("chatgpt")
-        } else if key.is_some() {
-            Some("key")
-        } else {
-            None
-        },
+        using: connected.then_some("chatgpt"),
         chatgpt: s.chatgpt.map(|c| ChatGptStatus {
             email: c.email,
             plan: c.plan,
@@ -243,8 +204,19 @@ pub fn status(db: &Db) -> Status {
             chosen: c.chosen.is_some(),
             model: c.chosen.or(c.model),
         }),
-        key,
     }
+}
+
+/// Eksigo used to take the learner's own API key. A key kept from then is removed from the keychain, and its
+/// provider from the settings, once (the settings say whether there is one, so the keychain is only opened then).
+pub fn forget_old_key(db: &Db) -> Result<()> {
+    let Some(raw) = db.get_setting(SETTING)? else { return Ok(()) };
+    let had_key = serde_json::from_str::<Value>(&raw).is_ok_and(|v| v.get("key").is_some_and(|k| !k.is_null()));
+    if !had_key {
+        return Ok(());
+    }
+    forget_secret(OLD_KEY_SECRET)?;
+    save(db, &load(db))
 }
 
 // ---------------------------------------------------------------- talking to OpenAI's sign-in
@@ -811,114 +783,16 @@ fn set_limit_and_model(db: &Db, limited_at: Option<i64>, forget_model: bool) -> 
     save(db, &s)
 }
 
-// ---------------------------------------------------------------- the learner's own key
-
-pub struct Provider {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub base: &'static str,
-    /// The usual model, small and cheap: the learner can name another under Advanced.
-    pub model: &'static str,
-}
-
-pub const PROVIDERS: &[Provider] = &[
-    Provider { id: "openai", name: "OpenAI", base: "https://api.openai.com/v1", model: "gpt-5-mini" },
-    Provider { id: "deepseek", name: "DeepSeek", base: "https://api.deepseek.com", model: "deepseek-chat" },
-    Provider { id: "anthropic", name: "Anthropic", base: "https://api.anthropic.com/v1", model: "claude-haiku-5-5" },
-    Provider { id: "groq", name: "Groq", base: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-120b" },
-    Provider { id: "openrouter", name: "OpenRouter", base: "https://openrouter.ai/api/v1", model: "openai/gpt-5-mini" },
-    Provider { id: "other", name: "your provider", base: "", model: "" },
-];
-
-fn provider(id: &str) -> Option<&'static Provider> {
-    PROVIDERS.iter().find(|p| p.id == id)
-}
-
-async fn key_ask(key: &Key, secret: &str, instructions: &str, turns: &[Turn]) -> Result<String, AiError> {
-    let p = provider(&key.provider).ok_or_else(|| AiError::Failed(format!("Unknown provider {}", key.provider)))?;
-    let base = if p.id == "other" { key.base_url.trim_end_matches('/') } else { p.base };
-    let model = if key.model.is_empty() { p.model } else { key.model.as_str() };
-    let anthropic = p.id == "anthropic";
-    let messages: Vec<Value> = turns.iter().map(|t| json!({ "role": t.role, "content": t.text })).collect();
-    let req = if anthropic {
-        http()
-            .post(format!("{base}/messages"))
-            .header("x-api-key", secret)
-            .header("anthropic-version", "2023-06-01")
-            .json(&json!({ "model": model, "max_tokens": 2000, "system": instructions, "messages": messages }))
-    } else {
-        let mut all = vec![json!({ "role": "system", "content": instructions })];
-        all.extend(messages);
-        http().post(format!("{base}/chat/completions")).bearer_auth(secret).json(&json!({ "model": model, "messages": all }))
-    };
-    let r = req.timeout(Duration::from_secs(120)).send().await.map_err(|_| offline())?;
-    let status = r.status().as_u16();
-    let body: Value = r.json().await.unwrap_or(Value::Null);
-    let name = p.name;
-    match status {
-        200..=299 => {}
-        401 | 403 => return Err(AiError::Failed(format!("{name} didn't accept the key. Check it and try again."))),
-        402 => return Err(AiError::Failed(format!("{name} says the account has no credit left."))),
-        404 => return Err(AiError::Failed(format!("{name} doesn't have the model {model}."))),
-        429 => return Err(AiError::Failed(format!("{name} says too many requests, or no credit left. Try again later."))),
-        _ => {
-            let code = error_code(&body);
-            return Err(AiError::Failed(format!("{name} couldn't answer ({status}, {code}).")));
-        }
-    }
-    let text = if anthropic {
-        body["content"].as_array().map(|c| c.iter().filter_map(|b| b["text"].as_str()).collect::<String>())
-    } else {
-        body["choices"][0]["message"]["content"].as_str().map(String::from)
-    };
-    text.filter(|t| !t.trim().is_empty()).ok_or_else(|| AiError::Failed(format!("{name} sent an empty answer.")))
-}
-
-/// Tries the key with a tiny request, and keeps it only when it works.
-pub async fn set_key(db: &Db, key: Key, secret: &str) -> Result<Status, AiError> {
-    let p = provider(&key.provider).ok_or_else(|| AiError::Failed("Choose a provider.".into()))?;
-    let secret = secret.trim();
-    if secret.is_empty() {
-        return Err(AiError::Failed("Paste the key first.".into()));
-    }
-    if p.id == "other" && (!key.base_url.starts_with("https://") && !key.base_url.starts_with("http://localhost") && !key.base_url.starts_with("http://127.0.0.1")) {
-        return Err(AiError::Failed("The address starts with https:// (or http://localhost for a model on this computer).".into()));
-    }
-    if p.id == "other" && key.model.trim().is_empty() {
-        return Err(AiError::Failed("Name the model to use.".into()));
-    }
-    let key = Key { provider: p.id.into(), base_url: if p.id == "other" { key.base_url.trim().into() } else { String::new() }, model: key.model.trim().into() };
-    key_ask(&key, secret, "Answer with the single word OK.", &[user("Are you there?")]).await?;
-    set_secret(KEY_SECRET, secret)?;
-    let mut s = load(db);
-    s.key = Some(key);
-    save(db, &s)?;
-    Ok(status(db))
-}
-
-pub fn remove_key(db: &Db) -> Result<()> {
-    forget_secret(KEY_SECRET)?;
-    let mut s = load(db);
-    s.key = None;
-    save(db, &s)
-}
-
-/// Asks whichever AI is set up: ChatGPT first, then the key. ChatGPT's answer arrives piece by piece; a key's
-/// all at once.
+/// Asks ChatGPT, the answer arriving piece by piece.
 async fn ask(db: &Db, instructions: &str, turns: &[Turn], on_text: OnText<'_>) -> Result<String, AiError> {
     let s = load(db);
-    if s.chatgpt.is_some() && tokens().is_some() {
-        return chatgpt_ask(db, instructions, turns, on_text).await;
+    if s.chatgpt.is_none() {
+        return Err(AiError::NotSetUp);
     }
-    match (s.key, secret(KEY_SECRET)) {
-        (Some(k), Some(secret)) => {
-            let text = key_ask(&k, &secret, instructions, turns).await?;
-            on_text(&text);
-            Ok(text)
-        }
-        _ if s.chatgpt.is_some() => Err(AiError::Reconnect),
-        _ => Err(AiError::NotSetUp),
+    if tokens().is_none() {
+        return Err(AiError::Reconnect);
     }
+    chatgpt_ask(db, instructions, turns, on_text).await
 }
 
 // ---------------------------------------------------------------- what the AI is asked
