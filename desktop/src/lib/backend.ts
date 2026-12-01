@@ -394,6 +394,8 @@ export type InProgress = {
   sentences: number;
   transcriptDone: boolean;
   updatedAt: number;
+  /** One of the learner's own files that was moved or deleted. */
+  missing: boolean;
 };
 
 export type ShowPage = { show: Show; episodes: Episode[] };
@@ -532,6 +534,10 @@ export const backend = {
   saveListenPosition: (id: number, ms: number) => call<void>("listen_position_save", { id, ms: Math.round(ms) }, () => sample.saveListenPosition(id, ms)),
   addFiles: (paths: string[]) => call<Added>("library_add_files", { paths }, () => ({ ids: [], skipped: [] })),
   remove: (id: number) => call<void>("library_remove", { id }, () => sample.remove(id)),
+  /** Looks for moved own files (same name and size) and reconnects them; how many were found. */
+  findMoved: () => call<number>("library_find_moved", {}, () => 0),
+  /** Points a moved own file's item at where the file is now; it must be the same length. */
+  relink: (id: number, path: string) => call<Item>("library_relink", { id, path }, () => sample.item(id)),
 
   // Dictation
   startDictation: (itemId: number, again = false) => call<Session>("dictation_start", { itemId, again }, () => sample.startDictation(itemId, again)),

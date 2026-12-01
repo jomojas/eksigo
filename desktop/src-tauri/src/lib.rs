@@ -728,6 +728,53 @@ async fn library_add_files(app: AppHandle, paths: Vec<String>) -> CmdResult<Adde
     Ok(added)
 }
 
+/// One search at a time for moved files.
+static FINDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Looks for own files that were moved (same name and size, in the folder they were in or the usual folders) and
+/// points their items at them. Returns how many were found again.
+#[tauri::command]
+async fn library_find_moved(app: AppHandle) -> CmdResult<usize> {
+    use std::sync::atomic::Ordering;
+    if FINDING.swap(true, Ordering::SeqCst) {
+        return Ok(0);
+    }
+    let r = find_moved(&app).await;
+    FINDING.store(false, Ordering::SeqCst);
+    r
+}
+
+async fn find_moved(app: &AppHandle) -> CmdResult<usize> {
+    let missing = library::missing_files(&app.state::<Db>().conn()).map_err(err)?;
+    if missing.is_empty() {
+        return Ok(0);
+    }
+    let moved = tauri::async_runtime::spawn_blocking(move || library::find_moved(&missing)).await.map_err(err)?;
+    let n = library::set_paths(&app.state::<Db>().conn(), &moved).map_err(err)?;
+    if n > 0 {
+        let _ = app.emit("library", ());
+    }
+    Ok(n)
+}
+
+/// The learner points to where a moved own file is now. It must be the same recording (the same length).
+#[tauri::command]
+async fn library_relink(app: AppHandle, id: i64, path: String) -> CmdResult<Item> {
+    let file = PathBuf::from(&path);
+    let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !audio::EXTENSIONS.contains(&ext.as_str()) {
+        return Err(err("That isn't an audio or video file Eksigo can read."));
+    }
+    let d = {
+        let file = file.clone();
+        tauri::async_runtime::spawn_blocking(move || audio::duration(&file)).await.map_err(err)?.map_err(err)?
+    };
+    let db = app.state::<Db>();
+    library::relink(&db.conn(), id, &file, d).map_err(err)?;
+    let _ = app.emit("library", ());
+    library::item(&db.conn(), id).map_err(err)
+}
+
 /// Takes an item out of the Library; a downloaded episode's file is deleted, the learner's own files never are.
 #[tauri::command]
 fn library_remove(app: AppHandle, db: State<Db>, downloads: State<Downloads>, transcriber: State<Transcriber>, id: i64) -> CmdResult<()> {
@@ -1101,6 +1148,11 @@ pub fn run() {
                 transcriber.request(item_id, false);
             }
             app.manage(transcriber);
+            // Own files moved since last time are found again in the background.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = library_find_moved(handle).await;
+            });
             // Sync by itself (sync.rs): now, a few seconds after words or practice change, and every ten minutes.
             app.manage(sync::Syncer::default());
             for e in ["words", "practice", "activity"] {
@@ -1170,6 +1222,8 @@ pub fn run() {
             library_items,
             library_item,
             library_add_files,
+            library_find_moved,
+            library_relink,
             video_open,
             video_cover,
             video_thumbnail_save,
