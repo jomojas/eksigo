@@ -379,13 +379,15 @@ Every change goes through a branch and a pull request; nothing is pushed to `mai
 2. Build it, write or update its tests, run them locally (backend: `uv run pytest -q`; app: `xcodebuild test` on the simulator), update DESIGN.md / API.md, commit and push the branch.
 3. Open a pull request against `main`. CI (`.github/workflows/ci.yml`) runs on every pull request; each part runs only when its folder changed:
    - backend: `pytest` (`backend-test.yml`) when `backend/` changes.
+   - desktop: type-checks and builds the interface, runs the Rust tests and builds the app on macOS and Windows (`desktop-test.yml`) when `desktop/` changes.
    - ios: builds the app and runs its tests on an iPhone simulator (`ios.yml`, macOS runner, unsigned) when `ios/` changes.
    - `passed` sums them up. It is the one check `main` requires (a required check that never ran would block the merge, so the path filters are inside the workflow).
-   Rules on `main` (2026-10-31): `passed` must succeed, and the branch must be up to date with `main`, so what was tested is exactly what `main` becomes (two open branches are each tested with the other once one is merged: GitHub's "Update branch" brings the newer `main` in and CI runs again).
+   Rules on `main` (changed 2026-12-01): `passed` must succeed; the branch does **not** have to be up to date with `main`. Parallel branches usually change different parts (desktop, iOS, backend), so re-running a 30-minute CI after each merge proved nothing new and forced merges one at a time. Ready pull requests merge in any order; GitHub still blocks one that conflicts with `main`. Update a branch with `main` before merging only when an earlier merge changed the same part (the same files, or the shared translation tables). `main` itself is checked after every merge: `backend.yml`, `desktop-test.yml` and `ios.yml` run on it for the part that changed.
+   Stacked branches (one based on another's branch): merge the lower one first; GitHub then points the next at `main`.
    Before the merge, the branch's build is installed on the owner's phone (`ios/scripts/run-on-phone.sh` from the branch) to try it as a learner.
 4. When CI passes, the owner reviews and merges the pull request (Claude never merges).
 5. After the merge: delete the remote branch, switch to `main`, pull, and delete the local branch.
-6. If `main` breaks anyway: revert the pull request (GitHub's Revert button), then fix it on a `fix/…` branch with a test for the bug. After a merge, both workflows run again on `main`, and the backend deploys only when its tests pass.
+6. If `main` breaks anyway: revert the pull request (GitHub's Revert button), then fix it on a `fix/…` branch with a test for the bug. After a merge, the checks for the part that changed run again on `main`, and the backend deploys only when its tests pass.
 Merging into `main` deploys: the backend workflow builds the image and deploys to the VPS when `backend/` changed. The app is installed on the phone from `main` with `ios/scripts/run-on-phone.sh`.
 Cost note: while the repository is private, GitHub counts macOS minutes ten times (public repositories get them free); the `ios` job runs only when the app changes and cancels an older run of the same branch.
 
