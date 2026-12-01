@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useLocation, useNavigate, useParams } from "react-router";
 import { PlaybackSettings } from "../components/DictationSettings";
 import { Icon } from "../components/Icon";
+import { MissingFile } from "../components/MissingFile";
 import { Kbd, Page, useFocusMode } from "../components/Shell";
 import { backend, type Item, type Sentence, type Session, type Show, type Summary, type TranscriptStatus } from "../lib/backend";
 import { fraction, useDownloads, useLibraryChanged } from "../lib/downloads";
@@ -114,7 +115,13 @@ export function DictationScreen() {
               </button>
             </div>
           ) : (
-            <Preparing item={item} status={status} onRetry={() => backend.transcribe(itemId)} onBack={() => navigate(`/library/${itemId}`)} />
+            <Preparing
+              item={item}
+              status={status}
+              onRetry={() => backend.transcribe(itemId)}
+              onBack={() => navigate(`/library/${itemId}`)}
+              onRemoved={() => navigate("/library")}
+            />
           )}
         </div>
       </Page>
@@ -124,7 +131,19 @@ export function DictationScreen() {
 }
 
 /** Before the first sentence: the download, the speech model, the first chunk of transcript. */
-function Preparing({ item, status, onRetry, onBack }: { item: Item | null; status: TranscriptStatus | null; onRetry: () => void; onBack: () => void }) {
+function Preparing({
+  item,
+  status,
+  onRetry,
+  onBack,
+  onRemoved,
+}: {
+  item: Item | null;
+  status: TranscriptStatus | null;
+  onRetry: () => void;
+  onBack: () => void;
+  onRemoved: () => void;
+}) {
   const progress = useDownloads().get(item?.id ?? -1);
   const { model } = useActivity();
   let body: ReactNode = t("Opening…");
@@ -142,10 +161,12 @@ function Preparing({ item, status, onRetry, onBack }: { item: Item | null; statu
         </span>
       </>
     );
-  } else if (item?.state === "failed" || item?.state === "missing") {
+  } else if (item?.state === "missing") {
+    return <MissingFile item={item} onRemoved={onRemoved} />;
+  } else if (item?.state === "failed") {
     return (
       <div className="notice notice-error" role="alert">
-        <span style={{ flexGrow: 1 }}>{item.state === "failed" ? t(item.error ?? "The download failed.") : t("The audio file can't be found.")}</span>
+        <span style={{ flexGrow: 1 }}>{t(item.error ?? "The download failed.")}</span>
         <button type="button" className="btn btn-sm" onClick={onBack}>
           {t("Back to the episode")}
         </button>

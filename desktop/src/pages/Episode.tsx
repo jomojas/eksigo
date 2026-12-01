@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router";
+import { MissingFile } from "../components/MissingFile";
 import { Art } from "../components/Art";
 import { Icon } from "../components/Icon";
 import { Kbd, Page } from "../components/Shell";
@@ -185,13 +186,7 @@ function Actions({ episode, item, onChange, onError }: { episode: Episode | null
     );
   }
 
-  if (item.state === "missing") {
-    return (
-      <div className="notice notice-error" role="alert">
-        {t("This file is no longer at {path}. Move it back, or remove it from the Library and add it again.", { path: item.path ?? "" })}
-      </div>
-    );
-  }
+  if (item.state === "missing") return <MissingFile item={item} onRemoved={() => navigate("/library")} />;
 
   const p = item.practice;
   const video = isVideo(item);

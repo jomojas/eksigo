@@ -2,7 +2,7 @@
 //! A download is a practice copy kept on purpose (DESIGN.md section 4): never re-downloaded silently.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use futures_util::StreamExt;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::Serialize;
@@ -352,7 +352,9 @@ pub fn begin_download(conn: &Connection, episode_id: i64) -> Result<(i64, bool)>
     Ok((conn.last_insert_rowid(), true))
 }
 
-/// Adds one of the learner's own files. The file stays where it is. Returns the item's id.
+/// Adds one of the learner's own files. The file stays where it is. Returns the item's id. The same file added
+/// again after it was moved (same name and size as an item whose file is gone) goes back to that item, with its
+/// progress, instead of starting a new one.
 pub fn add_file(conn: &Connection, path: &Path, duration_s: f64) -> Result<i64> {
     let p = path.to_string_lossy().to_string();
     if let Some(id) = conn
@@ -363,11 +365,169 @@ pub fn add_file(conn: &Connection, path: &Path, duration_s: f64) -> Result<i64> 
     }
     let title = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.clone());
     let bytes = std::fs::metadata(path).map(|m| m.len() as i64).ok();
+    if let Some(b) = bytes {
+        if let Some(id) = missing_files(conn)?.into_iter().find(|m| m.bytes == b && m.name == title).map(|m| m.id) {
+            conn.execute("UPDATE items SET path = ?2 WHERE id = ?1", params![id, p])?;
+            return Ok(id);
+        }
+    }
     conn.execute(
         "INSERT INTO items (title, source, own_file, path, bytes, duration_s, state, added_at) VALUES (?1, ?2, 1, ?3, ?4, ?5, 'ready', ?6)",
         params![title, MY_FILES, p, bytes, duration_s, now()],
     )?;
     Ok(conn.last_insert_rowid())
+}
+
+// ---------- own files that were moved or deleted ----------
+
+/// An own file that is no longer where it was added from.
+#[derive(Debug, Clone)]
+pub struct MissingFile {
+    pub id: i64,
+    pub path: PathBuf,
+    /// The file's name, which is also how it's found again.
+    pub name: String,
+    pub bytes: i64,
+}
+
+pub fn missing_files(conn: &Connection) -> Result<Vec<MissingFile>> {
+    let mut st = conn.prepare("SELECT id, path, bytes FROM items WHERE own_file = 1 AND state = 'ready' AND path IS NOT NULL AND bytes IS NOT NULL")?;
+    let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, path, bytes) = row?;
+        let path = PathBuf::from(path);
+        if path.exists() {
+            continue;
+        }
+        let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_string()) else { continue };
+        out.push(MissingFile { id, path, name, bytes });
+    }
+    Ok(out)
+}
+
+/// Where a moved file usually ends up: the folder it was in, and the usual folders in the home folder.
+fn search_roots(missing: &[MissingFile]) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for m in missing {
+        // The folder it was in, or the nearest one that's still there (a renamed or removed subfolder).
+        if let Some(dir) = m.path.ancestors().skip(1).find(|d| d.is_dir()) {
+            roots.push(dir.to_path_buf());
+        }
+    }
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
+    if let Some(home) = home {
+        for d in ["Downloads", "Desktop", "Documents", "Movies", "Music", "Videos"] {
+            roots.push(home.join(d));
+        }
+    }
+    roots.retain(|r| r.is_dir() && r.parent().is_some());
+    roots.sort();
+    roots.dedup();
+    roots
+}
+
+/// Folders that hold no learner files and can be huge.
+const SKIPPED: &[&str] = &["Library", "node_modules", "Applications", "AppData", "target"];
+
+/// Looks through `roots` (a few folders deep, a bounded number of entries each) for files with these names and
+/// sizes. Each wanted (name, size) maps to every place it was seen.
+fn look_for(roots: &[PathBuf], wanted: &HashSet<(String, i64)>) -> HashMap<(String, i64), HashSet<PathBuf>> {
+    const DEPTH: usize = 4;
+    const MAX_ENTRIES: usize = 20_000;
+    let names: HashSet<&str> = wanted.iter().map(|(n, _)| n.as_str()).collect();
+    let mut found: HashMap<(String, i64), HashSet<PathBuf>> = HashMap::new();
+    for root in roots {
+        let mut seen = 0;
+        let mut queue = std::collections::VecDeque::from([(root.clone(), 0)]);
+        // Breadth first: files near the top of a folder are the likelier ones when the budget runs out.
+        'walk: while let Some((dir, depth)) = queue.pop_front() {
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            for entry in entries.flatten() {
+                seen += 1;
+                if seen > MAX_ENTRIES {
+                    break 'walk;
+                }
+                let name = entry.file_name().to_string_lossy().to_string();
+                let Ok(kind) = entry.file_type() else { continue };
+                if kind.is_dir() {
+                    // Hidden folders, app bundles and the like hold no learner files.
+                    if depth + 1 < DEPTH && !name.starts_with('.') && !name.ends_with(".app") && !SKIPPED.contains(&name.as_str()) {
+                        queue.push_back((entry.path(), depth + 1));
+                    }
+                } else if kind.is_file() && names.contains(name.as_str()) {
+                    if let Ok(meta) = entry.metadata() {
+                        let key = (name, meta.len() as i64);
+                        if wanted.contains(&key) {
+                            found.entry(key).or_default().insert(entry.path());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Finds own files that were moved: a file with the same name and size in the folder they were in or the usual
+/// folders. Only a single match counts; two copies could be different recordings.
+/// It reads folders, so it runs off the main thread, without the database.
+pub fn find_moved(missing: &[MissingFile]) -> Vec<(i64, PathBuf)> {
+    if missing.is_empty() {
+        return Vec::new();
+    }
+    let wanted: HashSet<(String, i64)> = missing.iter().map(|m| (m.name.clone(), m.bytes)).collect();
+    let found = look_for(&search_roots(missing), &wanted);
+    let mut out = Vec::new();
+    let mut taken: HashSet<PathBuf> = HashSet::new();
+    for m in missing {
+        // Two items with the same name and size can't both take one file.
+        let same = missing.iter().filter(|o| o.name == m.name && o.bytes == m.bytes).count();
+        if let Some(places) = found.get(&(m.name.clone(), m.bytes)) {
+            if places.len() == 1 && same == 1 {
+                let p = places.iter().next().unwrap().clone();
+                if taken.insert(p.clone()) {
+                    out.push((m.id, p));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Points items at where their files were found, unless another item already has that file.
+pub fn set_paths(conn: &Connection, moved: &[(i64, PathBuf)]) -> Result<usize> {
+    let mut n = 0;
+    for (id, path) in moved {
+        let p = path.to_string_lossy().to_string();
+        let taken: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM items WHERE own_file = 1 AND path = ?1)", [&p], |r| r.get(0))?;
+        if !taken {
+            n += conn.execute("UPDATE items SET path = ?2 WHERE id = ?1 AND own_file = 1", params![id, p])?;
+        }
+    }
+    Ok(n)
+}
+
+/// The learner points to where the file is now. It must be the same recording: within two seconds of the length
+/// it had, so the saved sentences still line up.
+pub fn relink(conn: &Connection, id: i64, path: &Path, duration_s: f64) -> Result<()> {
+    let (own, old): (bool, Option<f64>) = conn.query_row("SELECT own_file, duration_s FROM items WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    if !own {
+        bail!("Only your own files can be found again this way.");
+    }
+    if let Some(old) = old.filter(|d| *d > 0.0) {
+        if (old - duration_s).abs() > 2.0 {
+            bail!("That file isn't the same length as this one. Choose the same recording.");
+        }
+    }
+    let p = path.to_string_lossy().to_string();
+    let other: Option<i64> = conn.query_row("SELECT id FROM items WHERE own_file = 1 AND path = ?1 AND id != ?2", params![p, id], |r| r.get(0)).optional()?;
+    if other.is_some() {
+        bail!("That file is already in your Library as another item.");
+    }
+    let bytes = std::fs::metadata(path).map(|m| m.len() as i64).ok();
+    conn.execute("UPDATE items SET path = ?2, bytes = COALESCE(?3, bytes) WHERE id = ?1", params![id, p, bytes])?;
+    Ok(())
 }
 
 /// Remembers where Listen or Watch was left.
@@ -658,6 +818,66 @@ mod tests {
         let id = add_file(&conn, &wav, 2.0).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(item(&conn, id).unwrap().state, "missing");
+    }
+
+    #[test]
+    fn a_moved_file_is_found_again() {
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.conn();
+        let dir = audio::tests::temp_dir("moved");
+        let wav = audio::tests::ramp_wav(&dir, 8_000, 2);
+        let id = add_file(&conn, &wav, 2.0).unwrap();
+        // Moved into a subfolder of the folder it was in.
+        let sub = dir.join("sorted");
+        std::fs::create_dir_all(&sub).unwrap();
+        let moved = sub.join(wav.file_name().unwrap());
+        std::fs::rename(&wav, &moved).unwrap();
+        let missing = missing_files(&conn).unwrap();
+        assert_eq!(missing.len(), 1);
+        let found = find_moved(&missing);
+        assert_eq!(found, vec![(id, moved.clone())]);
+        assert_eq!(set_paths(&conn, &found).unwrap(), 1);
+        assert_eq!(item(&conn, id).unwrap().state, "ready");
+
+        // A second copy elsewhere makes it unclear which one it is: nothing is chosen.
+        let other = dir.join("again");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::copy(&moved, other.join(wav.file_name().unwrap())).unwrap();
+        conn.execute("UPDATE items SET path = ?2 WHERE id = ?1", params![id, dir.join("gone").join(wav.file_name().unwrap()).to_string_lossy()]).unwrap();
+        assert!(find_moved(&missing_files(&conn).unwrap()).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn adding_a_moved_file_again_keeps_its_item() {
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.conn();
+        let dir = audio::tests::temp_dir("readd");
+        let wav = audio::tests::ramp_wav(&dir, 8_000, 2);
+        let id = add_file(&conn, &wav, 2.0).unwrap();
+        let elsewhere = dir.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let moved = elsewhere.join(wav.file_name().unwrap());
+        std::fs::rename(&wav, &moved).unwrap();
+        assert_eq!(add_file(&conn, &moved, 2.0).unwrap(), id);
+        assert_eq!(items(&conn).unwrap().len(), 1);
+        assert_eq!(item(&conn, id).unwrap().state, "ready");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn relinking_needs_the_same_length() {
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.conn();
+        let dir = audio::tests::temp_dir("relink");
+        let wav = audio::tests::ramp_wav(&dir, 8_000, 2);
+        let id = add_file(&conn, &wav, 2.0).unwrap();
+        let moved = dir.join("new name.wav");
+        std::fs::rename(&wav, &moved).unwrap();
+        assert!(relink(&conn, id, &moved, 9.0).is_err(), "a different recording");
+        relink(&conn, id, &moved, 2.5).unwrap();
+        assert_eq!(item(&conn, id).unwrap().path.as_deref(), Some(moved.to_string_lossy().as_ref()));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

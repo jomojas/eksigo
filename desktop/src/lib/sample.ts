@@ -1134,6 +1134,7 @@ export const sample = {
           sentences: s.sentences,
           transcriptDone: s.transcriptDone,
           updatedAt: a.updatedAt,
+          missing: item?.state === "missing",
         };
       }),
 

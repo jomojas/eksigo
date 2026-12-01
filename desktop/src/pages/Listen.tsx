@@ -6,6 +6,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
+import { MissingFile } from "../components/MissingFile";
 import { AskPanel } from "../components/Ask";
 import { Icon } from "../components/Icon";
 import { LookupCard, type Selection } from "../components/LookupCard";
@@ -443,11 +444,7 @@ function ListenPage() {
     <Page crumbs={crumbs} keys={video ? [...KEYS, ["F", "Full screen"]] : KEYS} actions={actions}>
       <div style={{ display: "flex", minHeight: "100%" }}>
         <section aria-label={t(video ? "Watch" : "Listen")} className="page" style={{ flexGrow: 1, minWidth: 0, gap: 16, paddingTop: 20 }}>
-          {item && item.state === "missing" && (
-            <div className="notice notice-error" role="alert">
-              {t("This file is no longer at {path}. Move it back, or remove it from the Library and add it again.", { path: item.path ?? "" })}
-            </div>
-          )}
+          {item && item.state === "missing" && <MissingFile item={item} onRemoved={() => navigate("/library")} />}
           {item && item.state !== "ready" && item.state !== "missing" && <div className="notice">{t("This episode isn’t downloaded. Download it on its page first.")}</div>}
           {loadError && (
             <div className="notice notice-error" role="alert">

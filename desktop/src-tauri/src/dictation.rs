@@ -427,6 +427,8 @@ pub struct InProgress {
     pub sentences: i64,
     pub transcript_done: bool,
     pub updated_at: i64,
+    /// One of the learner's own files that was moved or deleted.
+    pub missing: bool,
 }
 
 pub fn in_progress(conn: &Connection) -> Result<Vec<InProgress>> {
@@ -434,7 +436,7 @@ pub fn in_progress(conn: &Connection) -> Result<Vec<InProgress>> {
         "SELECT i.id, a.id, i.title, i.source, COALESCE(e.artwork_url, s.artwork_url, i.thumbnail), a.position,
                 (SELECT count(*) FROM answers x WHERE x.attempt_id = a.id AND x.kind != 'ad'),
                 (SELECT count(*) FROM sentences x WHERE x.item_id = i.id),
-                COALESCE(t.state = 'done', 0), a.updated_at
+                COALESCE(t.state = 'done', 0), a.updated_at, i.own_file, i.path, i.state
          FROM attempts a JOIN items i ON i.id = a.item_id
          LEFT JOIN episodes e ON e.id = i.episode_id LEFT JOIN shows s ON s.id = e.show_id
          LEFT JOIN transcripts t ON t.item_id = i.id
@@ -454,6 +456,10 @@ pub fn in_progress(conn: &Connection) -> Result<Vec<InProgress>> {
                 sentences: r.get(7)?,
                 transcript_done: r.get(8)?,
                 updated_at: r.get(9)?,
+                missing: {
+                    let (own, path, state): (bool, Option<String>, String) = (r.get(10)?, r.get(11)?, r.get(12)?);
+                    own && state == "ready" && !path.is_some_and(|p| std::path::Path::new(&p).exists())
+                },
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
