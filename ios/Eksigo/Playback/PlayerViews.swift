@@ -76,7 +76,7 @@ struct NowPlayingView: View {
                 GeometryReader { g in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
-                            top(e, side: max(120, min(g.size.width - 72, g.size.height - 400 - (saying ? NowSayingCard.height + 18 : 0))))
+                            top(e, side: max(120, min(g.size.width - 72, g.size.height - (saying ? 358 + NowSayingCard.height : 400))))
                                 .frame(minHeight: g.size.height)
                             details(e)
                         }
@@ -484,43 +484,41 @@ struct CoverBackdrop: View {
     }
 }
 
-/// What's being said now (design A): the sentence at the play position, the words already said bright and the rest
-/// dim. Replay goes back to its start; a tap opens the whole transcript. Until there is one, how it's coming along.
+/// Read along (like Spotify's lyrics card): the transcript in a window of fixed height and one type size. Sentences come
+/// in at the bottom and leave at the top, a line at a time, each under its time; the words already said are bright.
+/// A tap on a sentence plays from there; the corner button opens the whole transcript. Until there is one, how it's
+/// coming along.
 struct NowSayingCard: View {
-    static let height: CGFloat = 118
+    static let height: CGFloat = 214
     var openAll: () -> Void
     @Environment(PlaybackCenter.self) private var center
     @Environment(Transcripts.self) private var transcripts
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let t = transcripts.transcript, let i = t.index(at: center.position), center.position < t.upTo || t.done {
-                let s = t.sentences[i]
-                HStack {
-                    Text("NOW SAYING").font(Theme.text(12, .bold)).tracking(0.4).foregroundStyle(Theme.inkSubtle)
+        VStack(alignment: .leading, spacing: 6) {
+            if let t = transcripts.transcript, !t.sentences.isEmpty, center.position < t.upTo || t.done {
+                let now = t.index(at: center.position)
+                HStack(spacing: 8) {
+                    Text("READ ALONG").font(Theme.text(12, .bold)).tracking(0.4).foregroundStyle(Theme.inkSubtle)
                     Spacer()
-                    Button { center.seek(to: max(0, s.start - 0.15)); if !center.isPlaying { center.resume() } } label: {
-                        Label("Replay sentence", systemImage: "arrow.counterclockwise").font(Theme.text(13, .semibold))
-                            .foregroundStyle(Theme.ink).padding(.horizontal, 10).frame(height: 28)
-                            .background(.white.opacity(0.14), in: Capsule())
-                            .frame(minHeight: 44).contentShape(Rectangle())
+                    if let now {
+                        CardButton("arrow.counterclockwise", label: L("Replay sentence")) {
+                            center.seek(to: max(0, t.sentences[now].start - 0.15)); if !center.isPlaying { center.resume() }
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .padding(.vertical, -8)
+                    CardButton("arrow.up.left.and.arrow.down.right", label: L("Show the transcript"), action: openAll)
                 }
-                Text(Self.spoken(s, at: center.position)).font(Theme.text(19, .semibold)).lineSpacing(2)
-                    .lineLimit(3).minimumScaleFactor(0.75)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .accessibilityLabel(s.text)
+                ReadAlong(transcript: t, now: now, time: center.position) { s in
+                    center.seek(to: max(0, s.start - 0.15)); if !center.isPlaying { center.resume() }
+                }
             } else {
                 status
+                Spacer(minLength: 0)
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 14)
+        .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 4)
         .frame(height: Self.height, alignment: .top)
         .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .contentShape(Rectangle())
-        .onTapGesture { if transcripts.transcript?.sentences.isEmpty == false { openAll() } }
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: L("Show the transcript")) { openAll() }
     }
@@ -535,14 +533,14 @@ struct NowSayingCard: View {
         case .failed(let message): L("Couldn't write down what's said: %@", message)
         default: ""
         }
-        Text("NOW SAYING").font(Theme.text(12, .bold)).tracking(0.4).foregroundStyle(Theme.inkSubtle)
+        Text("READ ALONG").font(Theme.text(12, .bold)).tracking(0.4).foregroundStyle(Theme.inkSubtle).frame(height: 36)
         HStack(alignment: .top, spacing: 10) {
             if transcripts.state == .working || transcripts.state == .preparingModel { ProgressView().controlSize(.small) }
-            Text(line).font(Theme.text(15)).foregroundStyle(Theme.inkMuted).lineLimit(3)
+            Text(line).font(Theme.text(15)).foregroundStyle(Theme.inkMuted).lineLimit(4)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         if transcripts.state == .needsFile, let e = center.episode, center.downloading[e.key] == nil {
-            Button("Download") { center.download(e) }.buttonStyle(.eks(.secondary, small: true, height: 30))
+            Button("Download") { center.download(e) }.buttonStyle(.eks(.secondary, small: true, height: 30)).padding(.top, 4)
         }
     }
 
@@ -555,6 +553,125 @@ struct NowSayingCard: View {
             out += a
         }
         return out
+    }
+}
+
+/// A round icon button in the card's header.
+private struct CardButton: View {
+    let icon: String
+    let label: String
+    let action: () -> Void
+    init(_ icon: String, label: String, action: @escaping () -> Void) { self.icon = icon; self.label = label; self.action = action }
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink)
+                .frame(width: 34, height: 34).background(.white.opacity(0.14), in: Circle())
+                .frame(width: 44, height: 36).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
+/// The transcript's window: the sentences around the one being said, every word its own view, slid so that the line
+/// being said sits a third of the way down. Lines leave at the top and come in at the bottom, however long the
+/// sentence. Not scrolled by hand: it always shows where the episode is.
+private struct ReadAlong: View {
+    let transcript: Transcript
+    let now: Int?
+    let time: Double
+    let play: (Transcript.Sentence) -> Void
+
+    var body: some View {
+        let all = transcript.sentences
+        let from = max(0, (now ?? 0) - 3), to = min(all.count, (now ?? 0) + 6)
+        let target = target
+        ReadAlongLayout(gap: 14, wordSpacing: 5, lineSpacing: 3, focus: target.map { $0.0 * 1000 + $0.1 }, at: 0.34) {
+            ForEach(all[from..<to]) { s in
+                Text(Stats.clock(s.start)).font(Theme.mono(12, .medium)).foregroundStyle(Theme.inkTertiary)
+                    .layoutValue(key: SentenceStart.self, value: true)
+                    .onTapGesture { play(s) }
+                ForEach(Array(s.words.enumerated()), id: \.offset) { j, w in
+                    // The dim word stays as it is; the bright one shows over it once said (a changed word would
+                    // skip the slide).
+                    Text(w.text).font(Theme.text(20, .bold)).foregroundStyle(Theme.inkSubtle.opacity(0.75))
+                        .overlay(alignment: .topLeading) {
+                            Text(w.text).font(Theme.text(20, .bold)).foregroundStyle(Theme.ink).fixedSize()
+                                .opacity(w.start <= time + 0.05 ? 1 : 0)
+                        }
+                        .layoutValue(key: WordTag.self, value: s.id * 1000 + j)
+                        .onTapGesture { play(s) }
+                }
+            }
+        }
+        .animation(.easeInOut(duration: 0.35), value: target.map { $0.0 * 1000 + $0.1 })
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+        // Lines leave at the top and come in at the bottom softly.
+        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.16),
+                                     .init(color: .black, location: 0.84), .init(color: .clear, location: 1)],
+                             startPoint: .top, endPoint: .bottom))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(now.map { all[$0].text } ?? "")
+    }
+
+    /// The word being said: its sentence and place in it.
+    private var target: (Int, Int)? {
+        guard let now else { return nil }
+        let words = transcript.sentences[now].words
+        return (now, words.lastIndex { $0.start <= time + 0.05 } ?? 0)
+    }
+}
+
+nonisolated private struct SentenceStart: LayoutValueKey { static let defaultValue = false }
+/// Which word a view is (sentence × 1000 + word): fixed, so a word never changes but its colour.
+nonisolated private struct WordTag: LayoutValueKey { static let defaultValue = -1 }
+
+/// Lays a sentence's time on its own line, then its words left to right like text; the line holding the focused word
+/// goes at `at` of the height (before any word is said, the first sentence starts there).
+private struct ReadAlongLayout: Layout {
+    var gap: CGFloat
+    var wordSpacing: CGFloat
+    var lineSpacing: CGFloat
+    /// The word being said, as its `WordTag`.
+    var focus: Int?
+    var at: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: proposal.width ?? 300, height: proposal.height ?? 160)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var points: [CGPoint] = []
+        var sizes: [CGSize] = []
+        var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0
+        var focusY: CGFloat?
+        var first = true
+        for v in subviews {
+            let size = v.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            if v[SentenceStart.self] {
+                if !first { y += lineHeight + gap }
+                first = false
+                points.append(CGPoint(x: 0, y: y))
+                y += size.height + 2
+                x = 0; lineHeight = 0
+            } else {
+                if x > 0, x + size.width > bounds.width {
+                    y += lineHeight + lineSpacing
+                    x = 0; lineHeight = 0
+                }
+                points.append(CGPoint(x: x, y: y))
+                x += size.width + wordSpacing
+                lineHeight = max(lineHeight, size.height)
+                if let focus, v[WordTag.self] == focus { focusY = y }
+            }
+            sizes.append(size)
+        }
+        let shift = (focusY ?? 0) - bounds.height * at
+        for (i, v) in subviews.enumerated() {
+            v.place(at: CGPoint(x: bounds.minX + points[i].x, y: bounds.minY + points[i].y - shift),
+                    proposal: ProposedViewSize(sizes[i]))
+        }
     }
 }
 
