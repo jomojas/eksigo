@@ -165,8 +165,19 @@ function AppShell() {
               <div className="side-empty">{t("Episodes you start appear here.")}</div>
             ) : (
               inProgress.slice(0, 6).map((p) => (
-                <NavLink key={p.attemptId} to={dictationPath(p.itemId)} className="nav" title={`${p.title} · ${p.source}`}>
-                  <span className="dot dot-ring" aria-hidden="true" style={{ margin: "0 4px" }} />
+                <NavLink
+                  key={p.attemptId}
+                  to={dictationPath(p.itemId)}
+                  className="nav"
+                  title={p.missing ? `${p.title} · ${t("File not found")}` : `${p.title} · ${p.source}`}
+                >
+                  {p.missing ? (
+                    <span style={{ display: "inline-flex", color: "var(--semantic-error)" }} aria-label={t("File not found")}>
+                      <Icon name="alert" size={13} />
+                    </span>
+                  ) : (
+                    <span className="dot dot-ring" aria-hidden="true" style={{ margin: "0 4px" }} />
+                  )}
                   <span className="ell" style={{ flexGrow: 1 }}>
                     {p.title}
                   </span>

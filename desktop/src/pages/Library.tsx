@@ -107,6 +107,12 @@ export function Library() {
   };
 
   const all = page?.items ?? [];
+  // Own files that were moved are looked for (same name and size) when the Library shows any; found ones turn
+  // ready through the "library" event.
+  const anyMissing = all.some((i) => i.state === "missing");
+  useEffect(() => {
+    if (anyMissing) backend.findMoved().catch(() => {});
+  }, [anyMissing]);
   const counts = { all: all.length, podcasts: all.filter((i) => !i.ownFile).length, files: all.filter((i) => i.ownFile).length };
   const statusLine = page ? t("{items} · {size} downloaded", { items: plural(all.length, "item"), size: bytes(page.downloadsBytes) }) : "";
 
