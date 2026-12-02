@@ -92,6 +92,25 @@ final class Syncer {
 
     private var cursorKey: String { "sync.cursor" }
 
+    /// The kinds the server takes (backend/app/sync.py `KINDS`).
+    static let kinds: Set<String> = ["word", "review", "missed", "practice", "day", "listen"]
+    /// The most a record may take on the server is 16 KB; kept a little under.
+    static let maxRecord = 15 * 1024
+
+    /// A record as it can be sent: a word too large loses its oldest sentences in what is sent (as the computer does;
+    /// they stay on this phone). Nil when it can't be made small enough.
+    static func fitted(_ kind: String, _ json: [String: Any]) -> [String: Any]? {
+        func size(_ j: [String: Any]) -> Int { (try? JSONSerialization.data(withJSONObject: j))?.count ?? .max }
+        var j = json
+        if kind == "word", var contexts = j["contexts"] as? [[String: Any]] {
+            while size(j) > maxRecord && contexts.count > 1 {
+                contexts.removeFirst()
+                j["contexts"] = contexts
+            }
+        }
+        return size(j) > maxRecord ? nil : j
+    }
+
     private func runOnce() async {
         guard let token = account.token, let user = account.user else { return }
         state = .syncing
@@ -106,9 +125,12 @@ final class Syncer {
         do {
             for _ in 0..<2 {
                 var since = (defaults.object(forKey: cursorKey) as? NSNumber)?.int64Value ?? 0
-                let outgoing = store.records(dirtyOnly: true).map { r in
-                    SyncChange(kind: r.kind, key: r.key, changedAt: r.changedAt, deleted: r.deleted,
-                               data: r.deleted ? nil : AnyJSON(r.json))
+                let outgoing = store.records(dirtyOnly: true).compactMap { r -> SyncChange? in
+                    guard Self.kinds.contains(r.kind) else { return nil }
+                    if r.deleted { return SyncChange(kind: r.kind, key: r.key, changedAt: r.changedAt, deleted: true) }
+                    // One record the server refuses (too large) would make it refuse every sync: it waits here instead.
+                    guard let json = Self.fitted(r.kind, r.json) else { return nil }
+                    return SyncChange(kind: r.kind, key: r.key, changedAt: r.changedAt, data: AnyJSON(json))
                 }
                 var reset = false
                 var start = 0

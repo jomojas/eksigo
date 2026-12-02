@@ -180,6 +180,22 @@ final class RecordStore {
         for c in incoming {
             let id = SyncRecord.id(c.kind, c.key)
             let here = byId[id]
+            // A word changed on both: the newer copy wins, and each keeps the other's sentences (DESIGN.md section 7).
+            if let here, here.dirty, !here.deleted, !c.deleted, c.kind == "word", let theirs = c.data?.value as? [String: Any] {
+                let mine = here.json
+                if here.changedAt > c.changedAt {
+                    let merged = Self.mergingSentences(mine, from: theirs)
+                    here.data = (try? JSONSerialization.data(withJSONObject: merged, options: [.sortedKeys])) ?? here.data
+                } else {
+                    let merged = Self.mergingSentences(theirs, from: mine)
+                    here.data = (try? JSONSerialization.data(withJSONObject: merged, options: [.sortedKeys])) ?? here.data
+                    // Only what came: nothing more to send. Otherwise this phone's sentences go back, as the newest copy.
+                    let same = AnyJSON(merged) == AnyJSON(theirs)
+                    here.changedAt = same ? c.changedAt : c.changedAt + 1
+                    here.dirty = !same
+                }
+                continue
+            }
             if let here, here.dirty, here.changedAt > c.changedAt { continue }
             if c.deleted {
                 if let here {
@@ -201,6 +217,27 @@ final class RecordStore {
             }
         }
         changed(soon: false)
+    }
+
+    /// `word` with the sentences only `other` has added (after its own), and each sentence practised at the later time.
+    static func mergingSentences(_ word: [String: Any], from other: [String: Any]) -> [String: Any] {
+        var out = word
+        var contexts = word["contexts"] as? [[String: Any]] ?? []
+        func id(_ c: [String: Any]) -> String { "\((c["idx"] as? NSNumber)?.intValue ?? 0)|\(c["sentence"] as? String ?? "")" }
+        var at: [String: Int] = [:]
+        for (i, c) in contexts.enumerated() { at[id(c)] = i }
+        for c in other["contexts"] as? [[String: Any]] ?? [] {
+            if let i = at[id(c)] {
+                let a = (contexts[i]["practisedAt"] as? NSNumber)?.int64Value ?? 0
+                let b = (c["practisedAt"] as? NSNumber)?.int64Value ?? 0
+                if b > a { contexts[i]["practisedAt"] = c["practisedAt"] }
+            } else {
+                at[id(c)] = contexts.count
+                contexts.append(c)
+            }
+        }
+        out["contexts"] = contexts
+        return out
     }
 
     /// The server took these changes: they're no longer dirty, unless they changed again meanwhile.
