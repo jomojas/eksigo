@@ -646,6 +646,8 @@ export const zh: Record<string, string> = {
   "Back to the episode": "回到这一集",
   "Getting the first sentences ready. Dictation starts in about half a minute, and the rest is transcribed while you type.": "正在准备前几句。大约半分钟后开始听写，其余部分会在你打字时继续转写。",
   "This audio has no speech Eksigo could find.": "Eksigo 在这段音频里没有找到语音。",
+  "1 sentence isn't done yet.": "还有 1 句没做。",
+  "{n} sentences aren't done yet.": "还有 {n} 句没做。",
   "No plays left for this sentence.": "这句话的播放次数用完了。",
   "Played once at {speed}.": "以 {speed} 播放了一遍。",
   "Played {n} times · {over} over your limit of {max}.": "播放了 {n} 遍 · 超出上限 {max} 遍 {over} 次。",

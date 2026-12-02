@@ -590,6 +590,8 @@ export const ja: Record<string, string> = {
   "Back to the episode": "エピソードに戻る",
   "Getting the first sentences ready. Dictation starts in about half a minute, and the rest is transcribed while you type.": "最初の文を準備中。約 30 秒でディクテーションが始まり、残りは入力している間に文字起こしされます。",
   "This audio has no speech Eksigo could find.": "この音声には Eksigo が見つけられる発話がありません。",
+  "1 sentence isn't done yet.": "まだ終わっていない文が 1 つあります。",
+  "{n} sentences aren't done yet.": "まだ終わっていない文が {n} 個あります。",
   "No plays left for this sentence.": "この文の再生回数は残っていません。",
   "Played once at {speed}.": "{speed} で 1 回再生。",
   "Played {n} times · {over} over your limit of {max}.": "{n} 回再生 · 上限 {max} 回を {over} 回超過。",

@@ -590,6 +590,8 @@ export const ko: Record<string, string> = {
   "Back to the episode": "에피소드로 돌아가기",
   "Getting the first sentences ready. Dictation starts in about half a minute, and the rest is transcribed while you type.": "첫 문장을 준비하는 중입니다. 약 30초 뒤에 받아쓰기가 시작되고, 나머지는 입력하는 동안 받아적습니다.",
   "This audio has no speech Eksigo could find.": "이 오디오에서 Eksigo가 말소리를 찾지 못했습니다.",
+  "1 sentence isn't done yet.": "아직 안 한 문장이 1개 있습니다.",
+  "{n} sentences aren't done yet.": "아직 안 한 문장이 {n}개 있습니다.",
   "No plays left for this sentence.": "이 문장은 재생 횟수가 남지 않았습니다.",
   "Played once at {speed}.": "{speed}로 한 번 재생.",
   "Played {n} times · {over} over your limit of {max}.": "{n}번 재생 · 한도 {max}번에서 {over}번 초과.",
