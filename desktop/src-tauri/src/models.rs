@@ -2,8 +2,12 @@
 //! against the model's SHA-256 before it is used, and goes to a mirror when Hugging Face can't be reached.
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, LazyLock, Mutex,
+    },
     time::{Duration, Instant},
 };
 
@@ -134,10 +138,24 @@ pub struct ModelProgress {
     pub error: Option<String>,
 }
 
-/// Downloads a model into `dir`, trying each source in turn. `progress` hears about it five times a second.
+/// One download of each model at a time: the welcome, Settings and the transcriber can all ask for the speech model,
+/// and two downloads into the same `.part` file damage each other.
+static DOWNLOADING: LazyLock<Mutex<HashMap<&'static str, Arc<tokio::sync::Mutex<()>>>>> = LazyLock::new(Default::default);
+
+/// Downloads a model into `dir`, trying each source in turn. `progress` hears about it five times a second. If the
+/// model is already being downloaded, this waits for that download and uses its file (its progress goes out as
+/// `model-download` events already).
 pub async fn download(dir: &Path, m: &'static Model, cancel: &AtomicBool, progress: &(dyn Fn(ModelProgress) + Sync)) -> Result<PathBuf> {
     if let Some(p) = installed(dir, m) {
         return Ok(p);
+    }
+    let lock = DOWNLOADING.lock().unwrap().entry(m.id).or_default().clone();
+    let _one = lock.lock().await;
+    if let Some(p) = installed(dir, m) {
+        return Ok(p);
+    }
+    if cancel.load(Ordering::Relaxed) {
+        bail!("cancelled");
     }
     std::fs::create_dir_all(dir)?;
     let mut last_err = anyhow!("no download source");
@@ -211,6 +229,26 @@ mod tests {
         let m = find(DEFAULT).unwrap();
         std::fs::write(path(&dir, m), b"half a model").unwrap();
         assert!(installed(&dir, m).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A second download of the same model waits for the first, then finds the file there instead of starting over
+    /// into the same `.part` file.
+    #[tokio::test]
+    async fn a_second_download_waits_for_the_first() {
+        let dir = std::env::temp_dir().join(format!("eksigo-models-wait-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let m = find(DEFAULT).unwrap();
+        let lock = DOWNLOADING.lock().unwrap().entry(m.id).or_default().clone();
+        let held = lock.lock().await;
+        let d = dir.clone();
+        let second = tokio::spawn(async move { download(&d, m, &AtomicBool::new(false), &|_| {}).await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!second.is_finished(), "it waits");
+        // The first one finishes (a file of the model's size, made without downloading anything).
+        std::fs::File::create(path(&dir, m)).unwrap().set_len(m.bytes).unwrap();
+        drop(held);
+        assert_eq!(second.await.unwrap().unwrap(), path(&dir, m));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
