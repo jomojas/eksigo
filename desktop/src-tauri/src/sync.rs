@@ -146,17 +146,22 @@ fn words(conn: &Connection) -> Result<Vec<Record>> {
 const MAX_RECORD: usize = 15 * 1024;
 
 /// Keeps a word's record under the server's limit: its oldest sentences go first (they stay on this computer), then
-/// the AI's explanation and the note are shortened. A word saved from many sentences, or with a long note, would
-/// otherwise stop every sync.
+/// the AI's explanation and the note are shortened, and as a last resort the last sentence goes and the meaning is
+/// shortened. A word saved from many sentences, or with a long note, would otherwise stop every sync. What is cut
+/// stays here: `apply_word` doesn't take a shortened copy over the full text.
 fn fit(data: &mut Value) {
     let size = |d: &Value| d.to_string().len();
     while size(data) > MAX_RECORD && data["contexts"].as_array().is_some_and(|c| c.len() > 1) {
         data["contexts"].as_array_mut().unwrap().remove(0);
     }
-    for field in ["explanation", "note"] {
+    for field in ["explanation", "note", "contexts", "meaning"] {
         let over = size(data).saturating_sub(MAX_RECORD);
         if over == 0 {
             return;
+        }
+        if field == "contexts" {
+            data[field] = json!([]);
+            continue;
         }
         let Some(text) = data[field].as_str() else { continue };
         let mut keep = text.len().saturating_sub(over);
@@ -165,6 +170,11 @@ fn fit(data: &mut Value) {
         }
         data[field] = json!(text[..keep].to_string());
     }
+}
+
+/// Whether a word that came is one `fit` may have cut down: then its shorter texts don't replace the full ones here.
+fn may_be_cut(d: &Value) -> bool {
+    d.to_string().len() + 512 >= MAX_RECORD
 }
 
 fn reviews(conn: &Connection) -> Result<Vec<Record>> {
@@ -322,8 +332,14 @@ pub fn changes(conn: &Connection, records: &[Record]) -> Result<Vec<(Change, Opt
     let mut out = Vec::new();
     let mut here = HashSet::new();
     for r in records {
-        let h = hash(&r.data);
         let id = (r.kind.to_string(), r.key.clone());
+        // Too large for the server even after `fit`: the server would refuse the whole sync, so it waits here.
+        if r.data.to_string().len() > MAX_RECORD {
+            eprintln!("sync: {} {} is too large to send", r.kind, r.key);
+            here.insert(id);
+            continue;
+        }
+        let h = hash(&r.data);
         if sent.get(&id) != Some(&h) {
             out.push((
                 Change {
@@ -441,6 +457,24 @@ fn apply_word(conn: &Connection, d: &Value, changed_at: i64) -> Result<()> {
         return Ok(());
     }
     let added = d["addedAt"].as_i64().unwrap_or(changed_at / 1000);
+    // A text `fit` cut down for the server comes back as the start of the one here: the full one stays.
+    let cut = may_be_cut(d);
+    let here: Option<(String, String, String)> = conn
+        .query_row("SELECT meaning, note, explanation FROM saved_words WHERE text = ?1 COLLATE NOCASE", [&text], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .optional()?;
+    let keep = |k: &str, mine: Option<&String>| -> String {
+        let came = s(k);
+        match mine {
+            Some(m) if cut && m.len() > came.len() && m.starts_with(&came) => m.clone(),
+            _ => came,
+        }
+    };
+    let (meaning, note, explanation) = match &here {
+        Some((m, n, e)) => (keep("meaning", Some(m)), keep("note", Some(n)), keep("explanation", Some(e))),
+        None => (s("meaning"), s("note"), s("explanation")),
+    };
     conn.execute(
         "INSERT INTO saved_words (text, headword, ipa, meaning, note, explanation, card, due_at, level, added_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
@@ -451,9 +485,9 @@ fn apply_word(conn: &Connection, d: &Value, changed_at: i64) -> Result<()> {
             text,
             s("headword"),
             s("ipa"),
-            s("meaning"),
-            s("note"),
-            s("explanation"),
+            meaning,
+            note,
+            explanation,
             d["card"].as_str(),
             d["dueAt"].as_i64(),
             d["level"].as_str().unwrap_or("new"),
@@ -487,6 +521,14 @@ fn apply_word(conn: &Connection, d: &Value, changed_at: i64) -> Result<()> {
                 if practised.unwrap_or(0) > was.unwrap_or(0) {
                     conn.execute("UPDATE word_contexts SET practised_at = ?2 WHERE rowid = ?1", params![rowid, practised])?;
                 }
+                // A sentence that lost where it came from (its episode left the Library before that was kept) gets it
+                // back from the other device's copy, so it isn't sent back without it.
+                conn.execute(
+                    "UPDATE word_contexts SET audio_url = COALESCE(audio_url, ?2), title = COALESCE(title, ?3),
+                       source = COALESCE(source, ?4), bytes = COALESCE(bytes, ?5)
+                     WHERE rowid = ?1 AND item_id IS NULL",
+                    params![rowid, audio, c["title"].as_str(), c["source"].as_str(), c["bytes"].as_i64()],
+                )?;
             }
             None => {
                 conn.execute(
@@ -1057,6 +1099,59 @@ mod tests {
         assert!(w.data.to_string().len() <= MAX_RECORD);
         assert_eq!(w.data["explanation"], "");
         assert!(w.data["note"].as_str().unwrap().len() > 1000);
+    }
+
+    /// The phone sends back the cut-down copy of a long word (after a review there): the full note and explanation
+    /// stay here.
+    #[test]
+    fn a_word_cut_down_for_the_server_keeps_its_full_text_here() {
+        let db = Db::open_in_memory().unwrap();
+        let c = db.conn();
+        seed(&c);
+        let (note, explanation) = ("n".repeat(20_000), "e".repeat(3_000));
+        c.execute("UPDATE saved_words SET note = ?1, explanation = ?2", params![note, explanation]).unwrap();
+        let sent = build(&c, "d").unwrap().remove(0).data;
+        assert!(sent["note"].as_str().unwrap().len() < note.len());
+        let came = Change { kind: "word".into(), key: "follow through".into(), changed_at: 900_000, deleted: false, data: Some(sent) };
+        apply(&c, "d", &[came]).unwrap();
+        let (n, e): (String, String) = c.query_row("SELECT note, explanation FROM saved_words", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((n.len(), e.len()), (note.len(), explanation.len()));
+        // A short note changed on the phone still replaces the one here.
+        let mut w = build(&c, "d").unwrap().remove(0).data;
+        c.execute("UPDATE saved_words SET note = 'long note here', explanation = ''", []).unwrap();
+        w["note"] = json!("long");
+        w["explanation"] = json!("");
+        apply(&c, "d", &[Change { kind: "word".into(), key: "follow through".into(), changed_at: 950_000, deleted: false, data: Some(w) }]).unwrap();
+        assert_eq!(c.query_row("SELECT note FROM saved_words", [], |r| r.get::<_, String>(0)).unwrap(), "long");
+    }
+
+    /// A sentence that lost its episode before that was kept gets the address back from the phone's copy.
+    #[test]
+    fn a_sentence_that_lost_its_episode_gets_it_back_from_the_phone() {
+        let db = Db::open_in_memory().unwrap();
+        let c = db.conn();
+        seed(&c);
+        c.execute("UPDATE items SET bytes = 1234 WHERE id = 1", []).unwrap();
+        let full = build(&c, "d").unwrap().remove(0).data;
+        // As it was before migration 19: the item goes, nothing is kept.
+        c.execute("DROP TRIGGER word_contexts_keep_item", []).unwrap();
+        crate::library::remove_item(&c, 1).unwrap();
+        assert!(build(&c, "d").unwrap().remove(0).data["contexts"][0]["audioUrl"].is_null());
+        apply(&c, "d", &[Change { kind: "word".into(), key: "follow through".into(), changed_at: 900_000, deleted: false, data: Some(full.clone()) }]).unwrap();
+        assert_eq!(build(&c, "d").unwrap().remove(0).data["contexts"], full["contexts"]);
+    }
+
+    /// A word that can't be made small enough isn't sent (the server would refuse the whole sync), and isn't taken for
+    /// deleted either.
+    #[test]
+    fn a_word_too_large_even_after_cutting_waits_here() {
+        let db = Db::open_in_memory().unwrap();
+        let c = db.conn();
+        seed(&c);
+        sent_all(&c, &build(&c, "d").unwrap());
+        c.execute("UPDATE saved_words SET headword = ?1, updated_at = 999", [&"h".repeat(20_000)]).unwrap();
+        let ch = changes(&c, &build(&c, "d").unwrap()).unwrap();
+        assert!(ch.iter().all(|(c, _)| c.kind != "word"), "{ch:?}");
     }
 
     #[test]
