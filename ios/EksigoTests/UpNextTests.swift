@@ -64,4 +64,39 @@ struct UpNextTests {
             #expect(center().queue.isEmpty)
         }
     }
+
+    /// Downloads of episodes finished a while ago go; a recent one, one not finished and one in Up Next stay. The
+    /// folder stays out of iCloud backups.
+    @Test func oldFinishedDownloadsAreRemoved() throws {
+        try withSavedQueue {
+            let c = center()
+            let now = Date.now
+            let old = now.addingTimeInterval(-3 * 86400)
+            var files: [URL] = []
+            @MainActor func downloaded(_ n: Int, played: Bool, last: Date) -> PodcastEpisode {
+                let e = Self.episode(900 + n)
+                let r = Store.record(for: e, in: container.mainContext)
+                let name = "test-\(UUID().uuidString).mp3"
+                let url = PlaybackCenter.downloadsDir.appending(path: name)
+                FileManager.default.createFile(atPath: url.path, contents: Data("x".utf8))
+                files.append(url)
+                r.localFile = name
+                r.played = played
+                r.lastPlayedAt = last
+                r.episodeData = (try? JSONEncoder().encode(e)) ?? Data()
+                return e
+            }
+            let gone = downloaded(1, played: true, last: old)
+            let recent = downloaded(2, played: true, last: now)
+            let unfinished = downloaded(3, played: false, last: old)
+            let queued = downloaded(4, played: true, last: old)
+            c.addToQueue(queued)
+            c.removeOldDownloads(now: now)
+            #expect(!c.isDownloaded(gone))
+            #expect(c.isDownloaded(recent) && c.isDownloaded(unfinished) && c.isDownloaded(queued))
+            let backup = try PlaybackCenter.downloadsDir.resourceValues(forKeys: [.isExcludedFromBackupKey])
+            #expect(backup.isExcludedFromBackup == true)
+            for f in files { try? FileManager.default.removeItem(at: f) }
+        }
+    }
 }
