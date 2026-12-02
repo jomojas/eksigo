@@ -72,7 +72,16 @@ export function DictationScreen() {
   const [sentences, setSentences] = useState<Sentence[]>([]);
   const count = status?.sentences ?? 0;
   useEffect(() => {
-    if (count > 0) backend.sentences(itemId).then(setSentences, () => setLoadError("Couldn't load the transcript."));
+    if (count <= 0) return;
+    // An older, shorter list answering after a newer one would hide the last sentences.
+    let live = true;
+    backend.sentences(itemId).then(
+      (s) => live && setSentences(s),
+      () => live && setLoadError("Couldn't load the transcript."),
+    );
+    return () => {
+      live = false;
+    };
   }, [itemId, count, attempt]);
 
   // A downloaded episode with no transcript yet starts transcribing as soon as dictation opens.
@@ -375,8 +384,17 @@ function Dictation({
       const s = secondsSince();
       addSeconds(s);
       const a = await backend.answer(attemptId, pos, kind, kind === "typed" ? text : "", plays, s);
+      const now = new Map(answers).set(pos, a);
       setAnswers((m) => new Map(m).set(pos, a));
-      goTo(pos + 1, false);
+      // Filling in a sentence skipped earlier: on to the next one not done (or past the end, to finish), not to one
+      // already answered.
+      let next = pos + 1;
+      if (now.has(next) && done && sentences.length >= status.sentences) {
+        next = sentences.findIndex((_, i) => i > pos && !now.has(i));
+        if (next < 0) next = sentences.findIndex((_, i) => !now.has(i));
+        if (next < 0) next = sentences.length;
+      }
+      goTo(next, false);
       drafts.current.delete(pos);
     } catch (e) {
       setNote(String(e));
@@ -410,7 +428,15 @@ function Dictation({
 
   // ---------- ads ----------
 
-  const adAt = phase === "ad" && player.playing ? Math.max(adFrom, sentenceAt(sentences, player.positionMs)) : adFrom;
+  // How far the skipped section has played. When it plays to the end of the episode by itself (an outro, a closing
+  // ad), everything from where it started to the end is skipped.
+  const adReached = useRef(0);
+  const adPlayed = useRef(false);
+  if (phase === "ad" && player.playing) {
+    adPlayed.current = true;
+    adReached.current = Math.max(adFrom, sentenceAt(sentences, player.positionMs));
+  }
+  const adAt = phase !== "ad" ? adFrom : !player.playing && adPlayed.current ? sentences.length : adReached.current;
   const toggleAd = async () => {
     if (phase === "ad") {
       // The episode is back: everything before the sentence being heard was the ad.
@@ -440,6 +466,8 @@ function Dictation({
     if (!sentence || phase !== "dictating") return;
     clearAuto();
     setAdFrom(pos);
+    adReached.current = pos;
+    adPlayed.current = false;
     setPhase("ad");
     player.play(sentence.startMs, null, speed);
   };
@@ -460,6 +488,7 @@ function Dictation({
     try {
       await backend.savePosition(attemptId, posRef.current, s);
       setSummary(await backend.summary(attemptId));
+      setNote("");
       setPhase("results");
     } catch (e) {
       setPhase("dictating");
@@ -471,9 +500,11 @@ function Dictation({
   // the transcript's last sentences have arrived (they come with the same update that says it's finished), and not
   // with sentences skipped on the way: the learner goes back to the first of those instead.
   const finishing = useRef(false);
+  const [finishFailed, setFinishFailed] = useState(false);
+  const [finishTry, setFinishTry] = useState(0);
   const allHere = sentences.length >= status.sentences;
   useEffect(() => {
-    if (!done || !allHere || pos < sentences.length || phase !== "dictating" || finishing.current) return;
+    if (!done || !allHere || pos < sentences.length || phase !== "dictating" || finishing.current || finishFailed) return;
     let left = 0;
     for (let i = 0; i < sentences.length; i++) if (!answers.has(i)) left++;
     if (left > 0) {
@@ -487,15 +518,17 @@ function Dictation({
     player.stop();
     backend.finishDictation(attemptId).then(
       (s) => {
+        setNote("");
         setSummary(s);
         setPhase("results");
       },
       (e) => {
         finishing.current = false;
+        setFinishFailed(true);
         setNote(String(e));
       },
     );
-  }, [done, allHere, pos, sentences.length, phase, attemptId, player, answers, goTo]);
+  }, [done, allHere, pos, sentences.length, phase, attemptId, player, answers, goTo, finishFailed, finishTry]);
 
   const openStop = () => {
     clearAuto();
@@ -617,6 +650,11 @@ function Dictation({
   if (phase === "results" && summary) {
     return (
       <Page crumbs={crumbs} actions={actions}>
+        {note && (
+          <div className="notice notice-error" role="alert" style={{ margin: "16px 28px 0" }}>
+            {note}
+          </div>
+        )}
         <Review
           item={{ id: item.id, path: item.path }}
           summary={{ ...summary, flagged: flagged.size }}
@@ -793,6 +831,19 @@ function Dictation({
               <div className="panel" style={{ flexGrow: 1, padding: 16, display: "flex", alignItems: "center", gap: 12 }} role="status">
                 <span className="dot dot-ring" aria-hidden="true" />
                 <span style={{ flexGrow: 1 }}>{note || "You've caught up with the transcription. The next sentences are on their way; this carries on by itself."}</span>
+                {finishFailed && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setNote("");
+                      setFinishFailed(false);
+                      setFinishTry((n) => n + 1);
+                    }}
+                  >
+                    {t("Try again")}
+                  </button>
+                )}
                 <button type="button" className="btn btn-sm btn-ghost" onClick={() => move(-1)}>
                   {t("Previous sentence")}
                 </button>
