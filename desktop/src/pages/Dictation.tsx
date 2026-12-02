@@ -420,7 +420,13 @@ function Dictation({
       if (to > adFrom) {
         const s = secondsSince();
         addSeconds(s);
-        await backend.markAds(attemptId, adFrom, to, s);
+        try {
+          await backend.markAds(attemptId, adFrom, to, s);
+        } catch (e) {
+          setNote(String(e));
+          focusBox();
+          return;
+        }
         setAnswers((m) => {
           const n = new Map(m);
           for (let i = adFrom; i < to; i++)
@@ -451,21 +457,45 @@ function Dictation({
     player.stop();
     const s = secondsSince();
     addSeconds(s);
-    await backend.savePosition(attemptId, posRef.current, s);
-    setSummary(await backend.summary(attemptId));
-    setPhase("results");
+    try {
+      await backend.savePosition(attemptId, posRef.current, s);
+      setSummary(await backend.summary(attemptId));
+      setPhase("results");
+    } catch (e) {
+      setPhase("dictating");
+      setNote(String(e));
+    }
   }, [attemptId, player, secondsSince]);
 
-  // Past the last sentence of a finished transcript: the attempt is complete.
+  // Past the last sentence of a finished transcript: the attempt is complete once every sentence is done. Not before
+  // the transcript's last sentences have arrived (they come with the same update that says it's finished), and not
+  // with sentences skipped on the way: the learner goes back to the first of those instead.
+  const finishing = useRef(false);
+  const allHere = sentences.length >= status.sentences;
   useEffect(() => {
-    if (done && pos >= sentences.length && phase === "dictating") {
-      player.stop();
-      backend.finishDictation(attemptId).then((s) => {
+    if (!done || !allHere || pos < sentences.length || phase !== "dictating" || finishing.current) return;
+    let left = 0;
+    for (let i = 0; i < sentences.length; i++) if (!answers.has(i)) left++;
+    if (left > 0) {
+      let first = 0;
+      while (answers.has(first)) first++;
+      goTo(first, true);
+      setNote(t(left === 1 ? "1 sentence isn't done yet." : "{n} sentences aren't done yet.", { n: left }));
+      return;
+    }
+    finishing.current = true;
+    player.stop();
+    backend.finishDictation(attemptId).then(
+      (s) => {
         setSummary(s);
         setPhase("results");
-      });
-    }
-  }, [done, pos, sentences.length, phase, attemptId, player]);
+      },
+      (e) => {
+        finishing.current = false;
+        setNote(String(e));
+      },
+    );
+  }, [done, allHere, pos, sentences.length, phase, attemptId, player, answers, goTo]);
 
   const openStop = () => {
     clearAuto();
@@ -479,7 +509,13 @@ function Dictation({
     focusBox();
   };
 
-  const practiseAgain = async () => onAgain(await backend.startDictation(item.id, true));
+  const practiseAgain = async () => {
+    try {
+      onAgain(await backend.startDictation(item.id, true));
+    } catch (e) {
+      setNote(String(e));
+    }
+  };
 
   // ---------- keys ----------
 
@@ -756,7 +792,7 @@ function Dictation({
               </span>
               <div className="panel" style={{ flexGrow: 1, padding: 16, display: "flex", alignItems: "center", gap: 12 }} role="status">
                 <span className="dot dot-ring" aria-hidden="true" />
-                <span style={{ flexGrow: 1 }}>You've caught up with the transcription. The next sentences are on their way; this carries on by itself.</span>
+                <span style={{ flexGrow: 1 }}>{note || "You've caught up with the transcription. The next sentences are on their way; this carries on by itself."}</span>
                 <button type="button" className="btn btn-sm btn-ghost" onClick={() => move(-1)}>
                   {t("Previous sentence")}
                 </button>

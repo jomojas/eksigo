@@ -590,6 +590,8 @@ export const es: Record<string, string> = {
   "Back to the episode": "Volver al episodio",
   "Getting the first sentences ready. Dictation starts in about half a minute, and the rest is transcribed while you type.": "Preparando las primeras frases. El dictado empieza en medio minuto más o menos, y el resto se transcribe mientras escribes.",
   "This audio has no speech Eksigo could find.": "Eksigo no encontró voz en este audio.",
+  "1 sentence isn't done yet.": "Queda 1 frase sin hacer.",
+  "{n} sentences aren't done yet.": "Quedan {n} frases sin hacer.",
   "No plays left for this sentence.": "No quedan reproducciones para esta frase.",
   "Played once at {speed}.": "Reproducida una vez a {speed}.",
   "Played {n} times · {over} over your limit of {max}.": "Reproducida {n} veces · {over} por encima de tu límite de {max}.",
