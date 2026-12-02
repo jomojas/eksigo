@@ -320,6 +320,7 @@ export function Review({
         })}
         {lookup && (
           <LookupCard
+            key={`${lookup.idx}-${lookup.from}-${lookup.to}`}
             sel={lookup}
             path={item.path}
             onClose={() => {
