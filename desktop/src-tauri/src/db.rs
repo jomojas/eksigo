@@ -236,6 +236,24 @@ const MIGRATIONS: &[&str] = &[
     // 18: a word saved from an AI answer keeps the AI's sentence as its example; the episode it was about is kept,
     // but its audio doesn't have the word in it, so that sentence is read aloud instead of played.
     "ALTER TABLE word_contexts ADD COLUMN from_ai INTEGER NOT NULL DEFAULT 0;",
+    // 19: a saved word's sentence keeps where it came from when its episode or Library item goes. Otherwise its
+    // synced record loses the audio address, title and size, the phone can't play it any more, and it never again
+    // matches what the phone has (sync.rs `words`).
+    "ALTER TABLE word_contexts ADD COLUMN bytes INTEGER;
+    CREATE TRIGGER word_contexts_keep_item BEFORE DELETE ON items BEGIN
+        UPDATE word_contexts SET
+            audio_url = COALESCE((SELECT audio_url FROM episodes WHERE id = old.episode_id), audio_url),
+            title = old.title,
+            source = old.source,
+            bytes = CASE WHEN old.episode_id IS NOT NULL THEN old.bytes ELSE bytes END
+        WHERE item_id = old.id;
+    END;
+    CREATE TRIGGER word_contexts_keep_episode BEFORE DELETE ON episodes BEGIN
+        UPDATE word_contexts SET
+            audio_url = old.audio_url,
+            bytes = (SELECT bytes FROM items WHERE id = word_contexts.item_id)
+        WHERE item_id IN (SELECT id FROM items WHERE episode_id = old.id);
+    END;",
 ];
 
 pub struct Db(pub Mutex<Connection>);
