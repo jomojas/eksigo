@@ -47,6 +47,8 @@ final class PlaybackCenter {
         observe()
         configureRemoteCommands()
         restoreLast()
+        Self.keepDownloadsOutOfBackup()
+        removeOldDownloads()
         network.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied
             let cheap = online && !path.isExpensive && !path.isConstrained
@@ -111,6 +113,7 @@ final class PlaybackCenter {
     }
 
     func resume() {
+        resumeAfterInterruption = false
         guard let episode else { return }
         mode = .episode
         let record = Store.record(for: episode, in: context)
@@ -163,7 +166,16 @@ final class PlaybackCenter {
 
     private func load(_ url: URL, at time: Double) {
         if loadedURL != url {
-            player.replaceCurrentItem(with: AVPlayerItem(url: url))
+            let item = AVPlayerItem(url: url)
+            itemStatus = item.observe(\.status) { [weak self] item, _ in
+                guard item.status == .failed else { return }
+                let reason = item.error?.localizedDescription
+                Task { @MainActor in
+                    guard let self, self.player.currentItem === item else { return }
+                    self.couldntPlay(reason)
+                }
+            }
+            player.replaceCurrentItem(with: item)
             loadedURL = url
         }
         player.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
@@ -222,6 +234,7 @@ final class PlaybackCenter {
         position = 0
         let stop = sleepAtEnd
         sleepAtEnd = false
+        removeOldDownloads()
         if !stop, wasPlaying, let next = queue.first {
             play(next, saveCurrent: false)
             return
@@ -281,6 +294,28 @@ final class PlaybackCenter {
     // MARK: Downloads
 
     static var downloadsDir: URL { URL.applicationSupportDirectory.appending(path: "downloads", directoryHint: .isDirectory) }
+
+    /// Downloads can be downloaded again, so they stay out of iCloud backups (Apple's storage guidelines).
+    static func keepDownloadsOutOfBackup() {
+        var dir = downloadsDir
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? dir.setResourceValues(values)
+    }
+
+    /// How long a finished episode's download is kept: long enough to go back to it, not to fill the phone.
+    static let keepPlayed: TimeInterval = 2 * 86400
+
+    /// Removes the downloads of episodes finished a while ago (not the one loaded, nor any in Up Next). Episodes are
+    /// downloaded by themselves for Read along, so without this they would pile up.
+    func removeOldDownloads(now: Date = .now) {
+        let queued = Set(queue.map(\.key))
+        for r in downloads() where r.played && r.key != episode?.key && !queued.contains(r.key) {
+            guard let last = r.lastPlayedAt ?? r.downloadedAt, now.timeIntervalSince(last) > Self.keepPlayed, let e = r.episode else { continue }
+            deleteDownload(e)
+        }
+    }
 
     func localFile(_ record: EpisodeRecord) -> URL? {
         guard let name = record.localFile else { return nil }
@@ -421,8 +456,30 @@ final class PlaybackCenter {
         }
         center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
-            guard type == .began else { return }
-            MainActor.assumeIsolated { self?.pauseAll() }
+            let options = AVAudioSession.InterruptionOptions(rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                switch type {
+                case .began:
+                    // A call or Siri: paused, and it carries on afterwards if it was playing.
+                    let was = self.isPlaying
+                    self.pauseAll()
+                    self.resumeAfterInterruption = was
+                case .ended:
+                    if self.resumeAfterInterruption, options.contains(.shouldResume) { self.resume() }
+                    self.resumeAfterInterruption = false
+                default: break
+                }
+            }
+        }
+        // A stream that can't be played (gone, or offline without a download) says so instead of seeming to play.
+        center.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] note in
+            let failed = (note.object as AnyObject?).map(ObjectIdentifier.init)
+            let reason = (note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription
+            MainActor.assumeIsolated {
+                guard let self, let item = self.player.currentItem, failed == ObjectIdentifier(item) else { return }
+                self.couldntPlay(reason)
+            }
         }
         center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
             let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init)
@@ -433,7 +490,23 @@ final class PlaybackCenter {
     }
 
     func pauseAll() {
+        resumeAfterInterruption = false
         if isPlaying { pause() }
+    }
+
+    @ObservationIgnored private var resumeAfterInterruption = false
+    @ObservationIgnored private var itemStatus: NSKeyValueObservation?
+
+    /// The episode couldn't be played: stopped, and the learner is told why.
+    private func couldntPlay(_ reason: String?) {
+        guard isPlaying || mode == .episode else { return }
+        player.pause()
+        isPlaying = false
+        // The next play loads it again.
+        loadedURL = nil
+        updateNowPlaying()
+        let why = reason ?? (online ? L("The episode's file can't be reached.") : L("You're offline, and this episode isn't downloaded."))
+        error = L("Couldn't play “%@”: %@", episode?.title ?? "", why)
     }
 
     /// ±15/30 s like any podcast app.
