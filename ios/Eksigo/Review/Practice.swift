@@ -141,6 +141,8 @@ extension RecordStore {
     @discardableResult
     func grade(_ item: PracticeRules.Item, grade: Int, mode: String, correct: Bool?, typed: String, seconds: Int,
                now: Date = .now) -> Word.Level {
+        // Deleted on another device while the card was open: answering doesn't bring it back.
+        guard word(item.word.key) != nil else { return item.word.level_ }
         let rating = FSRS.Rating(rawValue: grade) ?? .good
         let card = FSRS.next(FSRS.decode(word(item.word.key)?.card ?? item.word.card, now: now), at: now, rating)
         let level = FSRS.level(card)
@@ -156,6 +158,7 @@ extension RecordStore {
 
     /// "I know this word": Known at once, back in a year.
     func know(_ item: PracticeRules.Item, now: Date = .now) {
+        guard word(item.word.key) != nil else { return }
         let card = FSRS.known(FSRS.decode(word(item.word.key)?.card ?? item.word.card, now: now), at: now)
         let at = Int(now.timeIntervalSince1970)
         saveCard(item.word, card: card, level: .known, practised: nil, at: at)
