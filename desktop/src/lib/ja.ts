@@ -1011,4 +1011,7 @@ export const ja: Record<string, string> = {
   "The recording couldn't start.": "録音を開始できませんでした。",
   "No microphone was found. Connect one and try again.": "マイクが見つかりません。接続してからもう一度お試しください。",
   "Eksigo isn't allowed to use the microphone. Allow it in System Settings › Privacy & Security › Microphone, then try again.": "Eksigo にマイクの使用が許可されていません。「システム設定 › プライバシーとセキュリティ › マイク」で許可してから、もう一度お試しください。",
+  "This recording is already being submitted.": "この録音はすでに送信中です。",
+  "A recording is already under way.": "すでに録音中です。",
+  "The recording was cancelled.": "録音はキャンセルされました。",
 };

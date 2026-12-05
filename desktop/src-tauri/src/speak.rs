@@ -14,7 +14,7 @@
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock},
+    sync::{Arc, LazyLock, Mutex},
 };
 
 use anyhow::{anyhow, Result};
@@ -445,6 +445,32 @@ pub async fn expressions(db: &Db, lang: &str, item_id: i64, part: i64) -> Result
 
 // ---------------------------------------------------------------- tries
 
+/// Try ids currently being submitted (written down or marked): at most one at a time per try.
+#[derive(Default)]
+pub struct Submitting(Mutex<HashSet<i64>>);
+
+pub struct SubmitGuard<'a> {
+    set: &'a Mutex<HashSet<i64>>,
+    id: i64,
+}
+
+impl Drop for SubmitGuard<'_> {
+    fn drop(&mut self) {
+        self.set.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.id);
+    }
+}
+
+impl Submitting {
+    /// Claims `id` for submission until the guard is dropped; refuses a second concurrent submit of the same try.
+    pub fn claim(&self, id: i64) -> Result<SubmitGuard<'_>> {
+        let mut set = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if !set.insert(id) {
+            return Err(anyhow!("This recording is already being submitted."));
+        }
+        Ok(SubmitGuard { set: &self.0, id })
+    }
+}
+
 /// One recording of a part.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -463,6 +489,8 @@ pub struct Try {
     pub text: Option<String>,
     pub feedback: Option<Feedback>,
     pub submitted_at: Option<i64>,
+    /// The suggested expressions shown when this try was recorded; None for older tries.
+    pub expressions: Option<Vec<Expression>>,
 }
 
 /// Where recordings of an item are kept.
@@ -470,21 +498,23 @@ pub fn recordings_dir(data_dir: &Path, item_id: i64) -> PathBuf {
     data_dir.join("speaking").join(item_id.to_string())
 }
 
-pub fn add_try(conn: &Connection, item_id: i64, part: i64, file: &str, ms: i64) -> Result<i64> {
+pub fn add_try(conn: &Connection, item_id: i64, part: i64, file: &str, ms: i64, expressions: Option<&[Expression]>) -> Result<i64> {
+    let expressions = expressions.map(serde_json::to_string).transpose()?;
     conn.execute(
-        "INSERT INTO speak_tries (item_id, part, recorded_at, ms, file, state) VALUES (?1, ?2, ?3, ?4, ?5, 'recorded')",
-        params![item_id, part, now(), ms, file],
+        "INSERT INTO speak_tries (item_id, part, recorded_at, ms, file, state, expressions) VALUES (?1, ?2, ?3, ?4, ?5, 'recorded', ?6)",
+        params![item_id, part, now(), ms, file, expressions],
     )?;
     Ok(conn.last_insert_rowid())
 }
 
-const TRY_COLUMNS: &str = "id, item_id, part, recorded_at, ms, file, state, text, feedback, submitted_at,
+const TRY_COLUMNS: &str = "id, item_id, part, recorded_at, ms, file, state, text, feedback, submitted_at, expressions,
     (SELECT COUNT(*) FROM speak_tries o WHERE o.item_id = t.item_id AND o.part = t.part AND o.id <= t.id)";
 
 fn try_from(r: &rusqlite::Row, data_dir: &Path) -> rusqlite::Result<Try> {
     let item_id: i64 = r.get(1)?;
     let file: Option<String> = r.get(5)?;
     let feedback: Option<String> = r.get(8)?;
+    let expressions: Option<String> = r.get(10)?;
     Ok(Try {
         id: r.get(0)?,
         item_id,
@@ -496,7 +526,8 @@ fn try_from(r: &rusqlite::Row, data_dir: &Path) -> rusqlite::Result<Try> {
         text: r.get(7)?,
         feedback: feedback.and_then(|f| serde_json::from_str(&f).ok()),
         submitted_at: r.get(9)?,
-        n: r.get(10)?,
+        expressions: expressions.and_then(|e| serde_json::from_str(&e).ok()),
+        n: r.get(11)?,
     })
 }
 
@@ -523,14 +554,14 @@ pub fn discard(conn: &Connection, data_dir: &Path, id: i64) -> Result<Option<Pat
     Ok(t.path.map(PathBuf::from))
 }
 
-fn set_written(conn: &Connection, id: i64, words: &[Word]) -> Result<()> {
+fn set_written(conn: &Connection, id: i64, words: &[Word]) -> Result<bool> {
     let text = words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
     let json: Vec<(i64, i64, &str)> = words.iter().map(|w| (w.start_ms, w.end_ms, w.text.as_str())).collect();
-    conn.execute(
-        "UPDATE speak_tries SET state = 'written', text = ?2, words = ?3, submitted_at = ?4 WHERE id = ?1",
+    let changed = conn.execute(
+        "UPDATE speak_tries SET state = 'written', text = ?2, words = ?3, submitted_at = ?4 WHERE id = ?1 AND state = 'recorded'",
         params![id, text, serde_json::to_string(&json)?, now()],
     )?;
-    Ok(())
+    Ok(changed > 0)
 }
 
 fn words_of(conn: &Connection, id: i64) -> Result<Vec<Word>> {
@@ -548,8 +579,8 @@ pub fn write_down(model: &Path, wav: &Path) -> Result<Vec<Word>> {
     engine.words(&mut state, &samples, 0, LEARNER_PROMPT, &never)
 }
 
-/// Keeps what Whisper wrote down for a try.
-pub fn save_written(conn: &Connection, id: i64, words: &[Word]) -> Result<()> {
+/// Keeps what Whisper wrote down for a try, only while it is still `recorded`.
+pub fn save_written(conn: &Connection, id: i64, words: &[Word]) -> Result<bool> {
     set_written(conn, id, words)
 }
 
@@ -731,24 +762,52 @@ fn fixes_as_text(f: &Feedback) -> String {
     f.grammar.iter().chain(&f.natural).map(|g| format!("  {} → {}", unmarked(&g.said), unmarked(&g.fix))).collect::<Vec<_>>().join("\n")
 }
 
+/// Parses and checks the AI's feedback: an empty or unrelated answer (with no summary or revised version) is rejected
+/// so it isn't stored as perfect feedback.
+fn parse_feedback(answer: &str) -> Result<Feedback, AiError> {
+    let raw: Feedback = ai::json_in(answer)?;
+    if raw.summary.trim().is_empty() || raw.revised.trim().is_empty() {
+        return Err(AiError::Failed("The AI's answer wasn't in the expected form. Try again.".into()));
+    }
+    Ok(raw)
+}
+
+fn save_feedback(conn: &Connection, id: i64, feedback: &Feedback, lang: &str) -> Result<bool> {
+    let changed = conn.execute(
+        "UPDATE speak_tries SET state = 'done', feedback = ?2, lang = ?3 WHERE id = ?1 AND state != 'done'",
+        params![id, serde_json::to_string(feedback)?, lang],
+    )?;
+    Ok(changed > 0)
+}
+
+/// The expressions to check a try against: the ones saved with it, falling back to the part's stored list only when
+/// the try has none.
+fn expressions_for_try(conn: &Connection, t: &Try, lang: &str) -> Result<Vec<Expression>> {
+    match &t.expressions {
+        Some(list) => Ok(list.clone()),
+        None => Ok(stored_expressions(conn, t.item_id, t.part, lang)?.unwrap_or_default()),
+    }
+}
+
 /// Earlier tries that go to the AI with a new one: the last two with feedback, oldest first.
 const EARLIER: usize = 2;
 
 /// Asks for the feedback on a try that has been written down, and keeps it.
-pub async fn feedback(db: &Db, data_dir: &Path, lang: &str, id: i64) -> Result<Try, AiError> {
+pub async fn feedback(db: &Db, submitting: &Submitting, data_dir: &Path, lang: &str, id: i64) -> Result<Try, AiError> {
+    let _claim = submitting.claim(id).map_err(|e| AiError::Failed(format!("{e:#}")))?;
     let (input, expressions, words, sentences) = {
         let conn = db.conn();
         let t = get_try(&conn, data_dir, id)?;
-        let text = t.text.clone().filter(|_| t.state != "recorded").ok_or_else(|| AiError::Failed("The recording isn't written down yet.".into()))?;
         if t.state == "done" {
             return Ok(t);
         }
+        let text = t.text.clone().filter(|_| t.state != "recorded").ok_or_else(|| AiError::Failed("The recording isn't written down yet.".into()))?;
         if crate::dictionary::tokens(&text).len() < MIN_WORDS {
             return Err(AiError::Failed("The recording has almost no words in it. Discard it and record again, a little closer to the microphone.".into()));
         }
         let p = part(&conn, t.item_id, t.part)?;
         let sentences = part_sentences(&conn, t.item_id, &p)?;
-        let expressions = stored_expressions(&conn, t.item_id, t.part, lang)?.unwrap_or_default();
+        let expressions = expressions_for_try(&conn, &t, lang)?;
         let title: String = conn.query_row("SELECT title FROM items WHERE id = ?1", [t.item_id], |r| r.get(0)).unwrap_or_default();
         let mut input = format!("Episode: {title}\nPart: {}\n\nThe part's transcript:\n{}\n\n", p.title, numbered(&sentences));
         if !expressions.is_empty() {
@@ -797,14 +856,10 @@ pub async fn feedback(db: &Db, data_dir: &Path, lang: &str, id: i64) -> Result<T
          unnatural expressions, the most useful first; at most 4 points left out, main points only.",
         ai::learner(lang)
     );
-    let raw: Feedback = ai::json_in(&ai::ask(db, &instructions, &[ai::user(input)], &|_| {}).await?)?;
+    let raw = parse_feedback(&ai::ask(db, &instructions, &[ai::user(input)], &|_| {}).await?)?;
     let f = finish_feedback(raw, &expressions, &words, &sentences);
     let conn = db.conn();
-    conn.execute(
-        "UPDATE speak_tries SET state = 'done', feedback = ?2, lang = ?3 WHERE id = ?1",
-        params![id, serde_json::to_string(&f).map_err(anyhow::Error::from)?, lang],
-    )
-    .map_err(anyhow::Error::from)?;
+    save_feedback(&conn, id, &f, lang)?;
     Ok(get_try(&conn, data_dir, id)?)
 }
 
@@ -900,8 +955,8 @@ mod tests {
         )
         .unwrap();
         let dir = std::env::temp_dir();
-        let t1 = add_try(&c, 1, 0, "a.wav", 61_000).unwrap();
-        add_try(&c, 1, 0, "b.wav", 30_000).unwrap();
+        let t1 = add_try(&c, 1, 0, "a.wav", 61_000, None).unwrap();
+        add_try(&c, 1, 0, "b.wav", 30_000, None).unwrap();
         c.execute("UPDATE speak_tries SET state = 'done' WHERE id = ?1", [t1]).unwrap();
         let p = parts(&c, 1).unwrap();
         assert_eq!(p.parts.iter().map(|p| (p.title.as_str(), p.heard, p.tries)).collect::<Vec<_>>(), [("A", Some("dictation"), 1), ("B", Some("listen"), 0), ("C", None, 0)]);
@@ -1000,8 +1055,8 @@ mod tests {
         let db = setup();
         let c = db.conn();
         let dir = std::env::temp_dir();
-        let id = add_try(&c, 1, 2, "x.wav", 4_000).unwrap();
-        save_written(&c, id, &words("he go to the shop")).unwrap();
+        let id = add_try(&c, 1, 2, "x.wav", 4_000, None).unwrap();
+        assert!(save_written(&c, id, &words("he go to the shop")).unwrap());
         let t = get_try(&c, &dir, id).unwrap();
         assert_eq!((t.state.as_str(), t.text.as_deref(), t.n), ("written", Some("he go to the shop"), 1));
         assert!(t.submitted_at.is_some());
@@ -1009,9 +1064,141 @@ mod tests {
         // Not submitted yet (or waiting for feedback): can be discarded, and its file is named to delete.
         assert!(discard(&c, &dir, id).unwrap().unwrap().ends_with("x.wav"));
         assert!(get_try(&c, &dir, id).is_err());
-        let done = add_try(&c, 1, 2, "y.wav", 4_000).unwrap();
+        let done = add_try(&c, 1, 2, "y.wav", 4_000, None).unwrap();
         c.execute("UPDATE speak_tries SET state = 'done' WHERE id = ?1", [done]).unwrap();
         assert!(discard(&c, &dir, done).is_err(), "a try with feedback is kept");
+    }
+
+    #[test]
+    fn empty_or_unrelated_feedback_is_rejected() {
+        for bad in [
+            "{}",
+            r#"{"unrelated": true}"#,
+            r#"{"summary": "   ", "revised": "Better version."}"#,
+            r#"{"summary": "Good try.", "revised": " \n\t "}"#,
+        ] {
+            assert!(matches!(parse_feedback(bad), Err(AiError::Failed(_))), "expected rejection for {bad}");
+        }
+        let ok = parse_feedback(r#"{"summary": "Good try.", "revised": "A cleaner retelling."}"#).unwrap();
+        assert_eq!(ok.summary, "Good try.");
+        assert_eq!(ok.revised, "A cleaner retelling.");
+    }
+
+    #[test]
+    fn submitting_claim_prevents_concurrent_submit_and_releases_on_drop() {
+        let submitting = Submitting::default();
+        let g1 = submitting.claim(7).unwrap();
+        assert!(submitting.claim(7).is_err());
+        // Different try ids can run at the same time.
+        let g2 = submitting.claim(8).unwrap();
+        drop(g1);
+        assert!(submitting.claim(7).is_ok());
+        drop(g2);
+
+        // Dropping on an error path releases the id.
+        let err_path = || -> Result<()> {
+            let _g = submitting.claim(9)?;
+            assert!(submitting.claim(9).is_err());
+            Err(anyhow!("boom"))
+        };
+        assert!(err_path().is_err());
+        assert!(submitting.claim(9).is_ok());
+    }
+
+    #[tokio::test]
+    async fn feedback_refuses_concurrent_submit_and_rechecks_done_after_claim() {
+        let db = setup();
+        let dir = std::env::temp_dir();
+        let id = {
+            let c = db.conn();
+            let id = add_try(&c, 1, 0, "a.wav", 5_000, None).unwrap();
+            save_written(&c, id, &words("too short")).unwrap();
+            id
+        };
+        let submitting = Submitting::default();
+
+        // While already claimed, feedback refuses without touching the try or calling AI.
+        let held = submitting.claim(id).unwrap();
+        let err = feedback(&db, &submitting, &dir, "zh", id).await.unwrap_err();
+        assert!(matches!(err, AiError::Failed(ref m) if m == "This recording is already being submitted."));
+        drop(held);
+
+        // An error inside feedback (too few words) still releases the claim.
+        assert!(matches!(feedback(&db, &submitting, &dir, "zh", id).await, Err(AiError::Failed(_))));
+        assert!(submitting.claim(id).is_ok());
+
+        // Once done, feedback re-checks after taking the claim and returns the stored try without calling AI.
+        let f = Feedback { summary: "Done.".into(), revised: "Done revised.".into(), ..Default::default() };
+        save_feedback(&db.conn(), id, &f, "zh").unwrap();
+        let got = feedback(&db, &submitting, &dir, "zh", id).await.unwrap();
+        assert_eq!(got.state, "done");
+        assert_eq!(got.feedback, Some(f));
+        assert!(submitting.claim(id).is_ok());
+    }
+
+    #[test]
+    fn state_transitions_are_guarded() {
+        let db = setup();
+        let c = db.conn();
+        let dir = std::env::temp_dir();
+        let id = add_try(&c, 1, 0, "a.wav", 5_000, None).unwrap();
+
+        // recorded -> written succeeds once; a second set_written is a no-op.
+        assert!(save_written(&c, id, &words("first transcript here with enough words")).unwrap());
+        assert!(!save_written(&c, id, &words("second transcript should not overwrite")).unwrap());
+        assert_eq!(get_try(&c, &dir, id).unwrap().text.as_deref(), Some("first transcript here with enough words"));
+
+        // written -> done succeeds once; saving feedback again does not overwrite.
+        let f1 = Feedback { summary: "First.".into(), revised: "First revised.".into(), ..Default::default() };
+        let f2 = Feedback { summary: "Second.".into(), revised: "Second revised.".into(), ..Default::default() };
+        assert!(save_feedback(&c, id, &f1, "zh").unwrap());
+        assert!(!save_feedback(&c, id, &f2, "ja").unwrap());
+
+        // A late set_written cannot move a done try back to written.
+        assert!(!save_written(&c, id, &words("late transcript")).unwrap());
+        let t = get_try(&c, &dir, id).unwrap();
+        assert_eq!(t.state, "done");
+        assert_eq!(t.text.as_deref(), Some("first transcript here with enough words"));
+        assert_eq!(t.feedback.as_ref().map(|f| f.summary.as_str()), Some("First."));
+        let saved_lang: String = c.query_row("SELECT lang FROM speak_tries WHERE id = ?1", [id], |r| r.get(0)).unwrap();
+        assert_eq!(saved_lang, "zh");
+    }
+
+    #[test]
+    fn try_keeps_its_own_expressions_across_language_changes() {
+        let db = setup();
+        let c = db.conn();
+        let dir = std::env::temp_dir();
+        let exp = |text: &str, meaning: &str| Expression {
+            text: text.into(),
+            meaning: meaning.into(),
+            from_episode: false,
+            idx: None,
+            sentence: "Example.".into(),
+            start_ms: 0,
+            end_ms: 0,
+        };
+        let zh_list = vec![exp("wear off", "逐渐消退"), exp("knock you out", "让你很快睡着")];
+        let ja_list = vec![exp("as a rule of thumb", "経験則として")];
+        save_expressions(&c, 1, 0, "zh", &zh_list).unwrap();
+        save_expressions(&c, 1, 0, "ja", &ja_list).unwrap();
+
+        // A try saved with the expressions shown uses that exact list even if the language changes before Submit.
+        let id = add_try(&c, 1, 0, "a.wav", 5_000, Some(&zh_list)).unwrap();
+        let t = get_try(&c, &dir, id).unwrap();
+        assert_eq!(t.expressions.as_deref(), Some(zh_list.as_slice()));
+        assert_eq!(expressions_for_try(&c, &t, "ja").unwrap(), zh_list);
+
+        // A try recorded with no expressions shown (e.g. loading failed) stays empty instead of checking another list.
+        let empty_id = add_try(&c, 1, 0, "b.wav", 5_000, Some(&[])).unwrap();
+        let t_empty = get_try(&c, &dir, empty_id).unwrap();
+        assert_eq!(expressions_for_try(&c, &t_empty, "ja").unwrap(), Vec::<Expression>::new());
+
+        // An older try with NULL expressions falls back to the stored list for the current language.
+        let old_id = add_try(&c, 1, 0, "c.wav", 5_000, None).unwrap();
+        let t_old = get_try(&c, &dir, old_id).unwrap();
+        assert_eq!(t_old.expressions, None);
+        assert_eq!(expressions_for_try(&c, &t_old, "ja").unwrap(), ja_list);
     }
 
     #[test]
@@ -1026,7 +1213,7 @@ mod tests {
         let gone = recordings_dir(&data, 99);
         std::fs::create_dir_all(&gone).unwrap();
         std::fs::write(gone.join("a.wav"), b"x").unwrap();
-        let id = add_try(&c, 1, 0, "kept.wav", 1_000).unwrap();
+        let id = add_try(&c, 1, 0, "kept.wav", 1_000, None).unwrap();
 
         assert_eq!(remove_leftovers(&c, &data).unwrap(), 2);
         assert!(mine.join("kept.wav").exists() && !mine.join("stray.wav").exists() && !gone.exists());

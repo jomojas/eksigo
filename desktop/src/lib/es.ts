@@ -1011,4 +1011,7 @@ export const es: Record<string, string> = {
   "The recording couldn't start.": "La grabación no pudo empezar.",
   "No microphone was found. Connect one and try again.": "No se encontró ningún micrófono. Conecta uno e inténtalo de nuevo.",
   "Eksigo isn't allowed to use the microphone. Allow it in System Settings › Privacy & Security › Microphone, then try again.": "Eksigo no tiene permiso para usar el micrófono. Permítelo en Ajustes del Sistema › Privacidad y seguridad › Micrófono, y vuelve a intentarlo.",
+  "This recording is already being submitted.": "Esta grabación ya se está enviando.",
+  "A recording is already under way.": "Ya hay una grabación en curso.",
+  "The recording was cancelled.": "Se canceló la grabación.",
 };

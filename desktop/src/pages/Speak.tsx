@@ -445,6 +445,7 @@ function SpeakPart() {
   useEffect(() => {
     if (!using) return;
     let live = true;
+    setExpressions(null);
     setExProblem(null);
     backend.speakExpressions(lang, itemId, partNo).then(
       (list) => live && setExpressions(list),
@@ -454,6 +455,7 @@ function SpeakPart() {
       live = false;
     };
   }, [using, lang, itemId, partNo, exAgain]);
+  const loadingExpressions = expressions === null && exProblem === null;
 
   // The try shown (listen back or feedback), from the address.
   const [shown, setShown] = useState<SpeakTry | null>(null);
@@ -465,36 +467,59 @@ function SpeakPart() {
 
   // Recording.
   const [recording, setRecording] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [recError, setRecError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const startingRef = useRef(false);
+  const recordingRef = useRef(false);
+  recordingRef.current = recording;
   const start = useCallback(async () => {
+    if (loadingExpressions || startingRef.current || recordingRef.current) return;
+    startingRef.current = true;
+    setStarting(true);
     setRecError(null);
     try {
       await backend.recordStart(itemId);
+      if (!mountedRef.current) {
+        backend.recordCancel();
+        return;
+      }
+      recordingRef.current = true;
       setRecording(true);
     } catch (e) {
-      setRecError(String(e));
+      if (mountedRef.current) setRecError(String(e));
+    } finally {
+      startingRef.current = false;
+      if (mountedRef.current) setStarting(false);
     }
-  }, [itemId]);
+  }, [itemId, loadingExpressions]);
   const startedOnOpen = useRef(false);
   useEffect(() => {
-    if (recordNow && !startedOnOpen.current && tryId === null) {
+    if (recordNow && !loadingExpressions && !startedOnOpen.current && tryId === null) {
       startedOnOpen.current = true;
       navigate(location.pathname, { replace: true, state: null });
       start();
     }
-  }, [recordNow, tryId, start, navigate, location.pathname]);
-  // Leaving the page while recording throws the recording away.
-  const recordingRef = useRef(false);
-  recordingRef.current = recording;
-  useEffect(
-    () => () => {
+  }, [recordNow, loadingExpressions, tryId, start, navigate, location.pathname]);
+  // Leaving the page while recording (or while starting) throws the recording away.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       if (recordingRef.current) backend.recordCancel();
-    },
-    [],
-  );
+    };
+  }, []);
   const finished = (tr: SpeakTry) => {
+    recordingRef.current = false;
+    if (!mountedRef.current) return;
     setRecording(false);
     navigate(speakTryPath(itemId, partNo, tr.id), { replace: true });
+  };
+  const recordFailed = (message: string) => {
+    recordingRef.current = false;
+    if (!mountedRef.current) return;
+    setRecording(false);
+    setRecError(message);
   };
 
   const title = part?.title ?? "…";
@@ -514,7 +539,7 @@ function SpeakPart() {
   }
 
   if (view === "recording")
-    return <Recording crumbs={crumbs} partNo={partNo} total={total} title={title} itemId={itemId} expressions={expressions ?? []} onFinished={finished} />;
+    return <Recording crumbs={crumbs} partNo={partNo} total={total} title={title} itemId={itemId} expressions={expressions ?? []} onFinished={finished} onFailed={recordFailed} />;
 
   if (tryId !== null) {
     if (tryError)
@@ -531,6 +556,7 @@ function SpeakPart() {
         </Page>
       );
     if (!shown || !part) return <Page crumbs={crumbs}>{null}</Page>;
+    const tryExpressions = shown.expressions ?? expressions ?? [];
     if (view === "check")
       return (
         <Check
@@ -539,7 +565,7 @@ function SpeakPart() {
           total={total}
           tr={shown}
           lang={lang}
-          expressions={expressions ?? []}
+          expressions={tryExpressions}
           onChanged={(tr) => {
             setShown(tr);
             loadTries();
@@ -557,7 +583,7 @@ function SpeakPart() {
         tr={shown}
         tries={tries}
         lang={lang}
-        expressions={expressions ?? []}
+        expressions={tryExpressions}
         onRecordAgain={recordAgain}
         onNext={partNo + 1 < total ? () => navigate(speakPartPath(itemId, partNo + 1)) : null}
         onOpenTry={(id) => navigate(speakTryPath(itemId, partNo, id))}
@@ -577,6 +603,7 @@ function SpeakPart() {
       problem={exProblem}
       onRetry={() => setExAgain((n) => n + 1)}
       tries={tries}
+      waiting={loadingExpressions || starting}
       recError={recError}
       onRecord={start}
       onListen={() => part && navigate(listenPath(itemId), { state: { at: part.startMs } })}
@@ -627,6 +654,7 @@ function Prepare({
   problem,
   onRetry,
   tries,
+  waiting,
   recError,
   onRecord,
   onListen,
@@ -643,6 +671,7 @@ function Prepare({
   problem: AiProblem | null;
   onRetry: () => void;
   tries: SpeakTry[];
+  waiting: boolean;
   recError: string | null;
   onRecord: () => void;
   onListen: () => void;
@@ -653,8 +682,9 @@ function Prepare({
   const [playing, setPlaying] = useState<string | null>(null);
   usePageKeys((e) => {
     const k = e.key.toLowerCase();
-    if (k === "r") onRecord();
-    else if (k === "l") onListen();
+    if (k === "r") {
+      if (!waiting) onRecord();
+    } else if (k === "l") onListen();
     else if (e.key === "Escape") onBack();
     else return false;
     return true;
@@ -762,9 +792,9 @@ function Prepare({
               {t("Tell what this part was about, in your own words. There’s no time limit: take as long as you need.")}
             </p>
           </div>
-          <button type="button" className="btn btn-primary" style={{ height: 44, fontSize: 14 }} onClick={onRecord}>
-            <span className="sp-recdot" aria-hidden="true" />
-            {t("Start recording")} <Kbd keys="R" />
+          <button type="button" className="btn btn-primary" style={{ height: 44, fontSize: 14 }} disabled={waiting} onClick={onRecord}>
+            {waiting ? <span className="spin spin-sm" aria-hidden="true" /> : <span className="sp-recdot" aria-hidden="true" />}
+            {t("Start recording")} {!waiting && <Kbd keys="R" />}
           </button>
           {recError && (
             <p role="alert" style={{ fontSize: 13, lineHeight: 1.5, color: "var(--semantic-error)" }}>
@@ -848,6 +878,7 @@ function Recording({
   itemId,
   expressions,
   onFinished,
+  onFailed,
 }: {
   crumbs: Crumbs;
   partNo: number;
@@ -856,10 +887,10 @@ function Recording({
   itemId: number;
   expressions: SpeakExpression[];
   onFinished: (tr: SpeakTry) => void;
+  onFailed: (message: string) => void;
 }) {
   const [status, setStatus] = useState<RecordingStatus>({ ms: 0, level: 0, paused: false, silent: false });
   const [levels, setLevels] = useState<number[]>([]);
-  const [error, setError] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   useEffect(
     () =>
@@ -877,10 +908,9 @@ function Recording({
     if (stopping) return;
     setStopping(true);
     try {
-      onFinished(await backend.recordStop(itemId, partNo));
+      onFinished(await backend.recordStop(itemId, partNo, expressions));
     } catch (e) {
-      setError(String(e));
-      setStopping(false);
+      onFailed(String(e));
     }
   };
   usePageKeys((e) => {
@@ -948,11 +978,6 @@ function Recording({
                 <Icon name="check" size={14} />
                 {t("3 minutes so far: a good length. Carry on as long as you like.")}
               </div>
-            )}
-            {error && (
-              <p role="alert" style={{ color: "var(--semantic-error)", fontSize: 13 }}>
-                {t(error)}
-              </p>
             )}
           </div>
         </section>

@@ -459,11 +459,24 @@ export const speakSample = {
   recordPause(paused: boolean) {
     recording.paused = paused;
   },
-  recordStop(itemId: number, part: number): SpeakTry {
+  recordStop(itemId: number, part: number, expressions: SpeakExpression[]): SpeakTry {
     if (recordTimer) window.clearInterval(recordTimer);
     recordTimer = null;
     const n = speakTries.filter((t) => t.itemId === itemId && t.part === part).length + 1;
-    const tr: SpeakTry = { id: Date.now(), itemId, part, n, recordedAt: Math.floor(Date.now() / 1000), ms: Math.max(recording.ms, 1000), path: "/sample/recording.wav", state: "recorded", text: null, feedback: null, submittedAt: null };
+    const tr: SpeakTry = {
+      id: Date.now(),
+      itemId,
+      part,
+      n,
+      recordedAt: Math.floor(Date.now() / 1000),
+      ms: Math.max(recording.ms, 1000),
+      path: "/sample/recording.wav",
+      state: "recorded",
+      text: null,
+      feedback: null,
+      submittedAt: null,
+      expressions: [...expressions],
+    };
     speakTries.unshift(tr);
     return { ...tr };
   },
@@ -495,6 +508,7 @@ export const speakSample = {
     await new Promise((r) => setTimeout(r, 2500));
     const t = speakTries.find((t) => t.id === id);
     if (!t) throw notFound("recording");
+    const exps = t.expressions ?? sampleExpressions;
     t.state = "done";
     t.feedback = {
       summary: "You covered coffee and alcohol in the same order as the episode. The main things to work on are a few verb forms and some word-for-word phrasing.",
@@ -504,10 +518,11 @@ export const speakSample = {
         { said: "if you drink coffee ⟦at afternoon⟧", fix: "if you drink coffee ⟦in the afternoon⟧", why: "In the morning, in the afternoon; at night, at noon.", atMs: 8000, endMs: 10500 },
       ],
       natural: [{ said: "you will wake up many times", fix: "you get ⟦fragmented sleep⟧", why: "Said the way the episode says it.", atMs: 15000, endMs: 17000 }],
-      expressions: [
-        { text: "wear off", use: "notQuite", quote: "the caffeine stay in your body", atMs: 4000, endMs: 7000 },
-        ...sampleExpressions.filter((e) => e.text !== "wear off").map((e) => ({ text: e.text, use: "notUsed" as const, quote: "", atMs: null, endMs: null })),
-      ],
+      expressions: exps.map((e) =>
+        e.text === "wear off"
+          ? { text: e.text, use: "notQuite" as const, quote: "the caffeine stay in your body", atMs: 4000, endMs: 7000 }
+          : { text: e.text, use: "notUsed" as const, quote: "", atMs: null, endMs: null },
+      ),
       leftOut: [{ point: "The afternoon dip comes from the body clock, not from lunch.", sentence: 3, ms: 28 * 60_000 + 40_000 }],
       revised: "This part was about why we get sleepy in the afternoon. Most of us ⟦hit the afternoon dip⟧ around two, and ⟦it turns out⟧ it's the body clock. Caffeine stays in your body for five or six hours, so by the time it ⟦wears off⟧ it's late. A drink might ⟦knock you out⟧, but you end up with fragmented sleep.",
     };

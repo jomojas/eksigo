@@ -291,6 +291,9 @@ const MIGRATIONS: &[&str] = &[
         submitted_at INTEGER
     );
     CREATE INDEX speak_tries_by_part ON speak_tries (item_id, part, id);",
+    // 21: each Speak try keeps the suggested expressions shown when it was recorded, so feedback checks that exact
+    // list even if the learner changes the language before submitting.
+    "ALTER TABLE speak_tries ADD COLUMN expressions TEXT;",
 ];
 
 pub struct Db(pub Mutex<Connection>);

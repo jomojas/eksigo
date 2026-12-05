@@ -1103,4 +1103,7 @@ export const zh: Record<string, string> = {
   "The recording couldn't start.": "录音没能开始。",
   "No microphone was found. Connect one and try again.": "没有找到麦克风。请连接一个再试。",
   "Eksigo isn't allowed to use the microphone. Allow it in System Settings › Privacy & Security › Microphone, then try again.": "Eksigo 没有使用麦克风的权限。请在“系统设置 › 隐私与安全性 › 麦克风”中允许，然后再试。",
+  "This recording is already being submitted.": "这段录音已经在提交中了。",
+  "A recording is already under way.": "已经在录音了。",
+  "The recording was cancelled.": "录音已取消。",
 };

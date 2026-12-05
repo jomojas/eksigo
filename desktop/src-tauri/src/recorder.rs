@@ -61,15 +61,39 @@ enum Cmd {
     Cancel,
 }
 
+enum State {
+    Starting { cancelled: bool },
+    Recording(mpsc::Sender<Cmd>),
+}
+
+/// Clears `State::Starting` if `Recorder::start` exits before reaching `State::Recording`.
+struct StartingGuard<'a>(&'a Mutex<Option<State>>);
+
+impl Drop for StartingGuard<'_> {
+    fn drop(&mut self) {
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(*slot, Some(State::Starting { .. })) {
+            *slot = None;
+        }
+    }
+}
+
 /// The recording under way, if any.
 #[derive(Default)]
-pub struct Recorder(Mutex<Option<mpsc::Sender<Cmd>>>);
+pub struct Recorder(Mutex<Option<State>>);
 
 impl Recorder {
     /// Starts recording into `path` (a new WAV file). `on_status` is told how it goes, about ten times a second.
-    /// Fails at once when there is no microphone or it can't be opened.
+    /// Fails at once when a recording is already under way, or when there is no microphone or it can't be opened.
     pub fn start(&self, path: PathBuf, on_status: impl Fn(Status) + Send + 'static) -> Result<()> {
-        self.cancel();
+        {
+            let mut slot = self.0.lock().unwrap();
+            if slot.is_some() {
+                return Err(anyhow!("A recording is already under way."));
+            }
+            *slot = Some(State::Starting { cancelled: false });
+        }
+        let _guard = StartingGuard(&self.0);
         let (tx, rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
         std::thread::Builder::new()
@@ -100,19 +124,38 @@ impl Recorder {
             })
             .context("starting the recording")?;
         ready_rx.recv().unwrap_or_else(|_| Err(anyhow!("The recording couldn't start.")))?;
-        *self.0.lock().unwrap() = Some(tx);
-        Ok(())
+        let mut slot = self.0.lock().unwrap();
+        match *slot {
+            Some(State::Starting { cancelled: false }) => {
+                *slot = Some(State::Recording(tx));
+                Ok(())
+            }
+            _ => {
+                *slot = None;
+                let _ = tx.send(Cmd::Cancel);
+                Err(anyhow!("The recording was cancelled."))
+            }
+        }
     }
 
     pub fn pause(&self, paused: bool) {
-        if let Some(tx) = self.0.lock().unwrap().as_ref() {
+        if let Some(State::Recording(tx)) = self.0.lock().unwrap().as_ref() {
             let _ = tx.send(Cmd::Pause(paused));
         }
     }
 
     /// Finishes the recording and returns it.
     pub fn stop(&self) -> Result<Recorded> {
-        let tx = self.0.lock().unwrap().take().ok_or_else(|| anyhow!("Nothing is being recorded."))?;
+        let tx = {
+            let mut slot = self.0.lock().unwrap();
+            match slot.as_ref() {
+                Some(State::Recording(_)) => match slot.take() {
+                    Some(State::Recording(tx)) => tx,
+                    _ => unreachable!(),
+                },
+                _ => return Err(anyhow!("Nothing is being recorded.")),
+            }
+        };
         let (done_tx, done_rx) = mpsc::channel();
         tx.send(Cmd::Stop(done_tx)).map_err(|_| anyhow!("The recording stopped unexpectedly."))?;
         done_rx.recv().map_err(|_| anyhow!("The recording stopped unexpectedly."))?
@@ -120,8 +163,15 @@ impl Recorder {
 
     /// Stops any recording and deletes it.
     pub fn cancel(&self) {
-        if let Some(tx) = self.0.lock().unwrap().take() {
-            let _ = tx.send(Cmd::Cancel);
+        let mut slot = self.0.lock().unwrap();
+        match slot.as_mut() {
+            Some(State::Starting { cancelled }) => *cancelled = true,
+            Some(State::Recording(_)) => {
+                if let Some(State::Recording(tx)) = slot.take() {
+                    let _ = tx.send(Cmd::Cancel);
+                }
+            }
+            None => {}
         }
     }
 }
@@ -382,5 +432,23 @@ mod tests {
         assert!((p[0] - 0.25).abs() < 0.001 && (p[1] - 1.0).abs() < 0.001);
         assert_eq!(peaks(&[0.0; 10], 5), vec![0.0; 5]);
         assert!(peaks(&[], 5).is_empty());
+    }
+
+    #[test]
+    fn start_refuses_while_already_recording_or_starting() {
+        let rec = Recorder::default();
+        let (tx, rx) = mpsc::channel();
+        *rec.0.lock().unwrap() = Some(State::Recording(tx));
+        let err = rec.start(PathBuf::from("unused.wav"), |_| {}).unwrap_err();
+        assert_eq!(err.to_string(), "A recording is already under way.");
+        rec.cancel();
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Cancel)));
+        assert!(rec.0.lock().unwrap().is_none());
+
+        *rec.0.lock().unwrap() = Some(State::Starting { cancelled: false });
+        let err = rec.start(PathBuf::from("unused.wav"), |_| {}).unwrap_err();
+        assert_eq!(err.to_string(), "A recording is already under way.");
+        rec.cancel();
+        assert!(matches!(*rec.0.lock().unwrap(), Some(State::Starting { cancelled: true })));
     }
 }

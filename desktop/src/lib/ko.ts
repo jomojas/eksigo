@@ -1011,4 +1011,7 @@ export const ko: Record<string, string> = {
   "The recording couldn't start.": "녹음을 시작하지 못했습니다.",
   "No microphone was found. Connect one and try again.": "마이크를 찾을 수 없습니다. 마이크를 연결한 뒤 다시 시도하세요.",
   "Eksigo isn't allowed to use the microphone. Allow it in System Settings › Privacy & Security › Microphone, then try again.": "Eksigo에 마이크 사용 권한이 없습니다. 시스템 설정 › 개인정보 보호 및 보안 › 마이크에서 허용한 뒤 다시 시도하세요.",
+  "This recording is already being submitted.": "이 녹음은 이미 보내는 중입니다.",
+  "A recording is already under way.": "이미 녹음 중입니다.",
+  "The recording was cancelled.": "녹음이 취소되었습니다.",
 };

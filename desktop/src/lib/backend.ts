@@ -147,6 +147,7 @@ export type SpeakTry = {
   text: string | null;
   feedback: SpeakFeedback | null;
   submittedAt: number | null;
+  expressions: SpeakExpression[] | null;
 };
 /** The recording under way, about ten times a second. `silent`: nothing at all comes from the microphone. */
 export type RecordingStatus = { ms: number; level: number; paused: boolean; silent: boolean };
@@ -557,7 +558,8 @@ export const backend = {
     call<SpeakExpression[]>("speak_expressions", { lang, itemId, part }, () => sample.speakExpressions(part)),
   recordStart: (itemId: number) => call<void>("speak_record_start", { itemId }, () => sample.recordStart()),
   recordPause: (paused: boolean) => call<void>("speak_record_pause", { paused }, () => sample.recordPause(paused)),
-  recordStop: (itemId: number, part: number) => call<SpeakTry>("speak_record_stop", { itemId, part }, () => sample.recordStop(itemId, part)),
+  recordStop: (itemId: number, part: number, expressions: SpeakExpression[]) =>
+    call<SpeakTry>("speak_record_stop", { itemId, part, expressions }, () => sample.recordStop(itemId, part, expressions)),
   recordCancel: () => call<void>("speak_record_cancel", {}, () => sample.recordCancel()),
   speakTries: (itemId: number, part: number) => call<SpeakTry[]>("speak_tries", { itemId, part }, () => sample.speakTries(itemId, part)),
   speakTry: (id: number) => call<SpeakTry>("speak_try", { id }, () => sample.speakTry(id)),

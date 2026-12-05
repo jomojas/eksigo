@@ -394,7 +394,14 @@ fn speak_record_pause(recorder: State<recorder::Recorder>, paused: bool) {
 
 /// Finishes the recording and keeps it as a try at the part, not yet submitted. Time recorded counts as speaking.
 #[tauri::command]
-fn speak_record_stop(app: AppHandle, db: State<Db>, recorder: State<recorder::Recorder>, item_id: i64, part: i64) -> CmdResult<speak::Try> {
+fn speak_record_stop(
+    app: AppHandle,
+    db: State<Db>,
+    recorder: State<recorder::Recorder>,
+    item_id: i64,
+    part: i64,
+    expressions: Option<Vec<speak::Expression>>,
+) -> CmdResult<speak::Try> {
     let r = recorder.stop().map_err(err)?;
     if r.ms < 1_000 {
         let _ = std::fs::remove_file(&r.path);
@@ -402,7 +409,7 @@ fn speak_record_stop(app: AppHandle, db: State<Db>, recorder: State<recorder::Re
     }
     let file = r.path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
     let conn = db.conn();
-    let id = speak::add_try(&conn, item_id, part, &file, r.ms).map_err(err)?;
+    let id = speak::add_try(&conn, item_id, part, &file, r.ms, expressions.as_deref()).map_err(err)?;
     activity::add(&conn, &activity::today(), "speaking", (r.ms / 1000).min(4 * 3600)).map_err(err)?;
     let _ = app.emit("activity", ());
     speak::get_try(&conn, &data_dir(&app)?, id).map_err(err)
@@ -427,7 +434,8 @@ fn speak_try(app: AppHandle, db: State<Db>, id: i64) -> CmdResult<speak::Try> {
 
 /// Discards a recording that has no feedback.
 #[tauri::command]
-fn speak_discard(app: AppHandle, db: State<Db>, id: i64) -> CmdResult<()> {
+fn speak_discard(app: AppHandle, db: State<Db>, submitting: State<speak::Submitting>, id: i64) -> CmdResult<()> {
+    let _claim = submitting.claim(id).map_err(err)?;
     if let Some(f) = speak::discard(&db.conn(), &data_dir(&app)?, id).map_err(err)? {
         let _ = std::fs::remove_file(f);
     }
@@ -436,7 +444,8 @@ fn speak_discard(app: AppHandle, db: State<Db>, id: i64) -> CmdResult<()> {
 
 /// Submit, first step: writes the recording down word for word with Whisper, on this computer.
 #[tauri::command]
-async fn speak_write_down(app: AppHandle, id: i64) -> CmdResult<speak::Try> {
+async fn speak_write_down(app: AppHandle, submitting: State<'_, speak::Submitting>, id: i64) -> CmdResult<speak::Try> {
+    let _claim = submitting.claim(id).map_err(err)?;
     let dir = data_dir(&app)?;
     let t = speak::get_try(&app.state::<Db>().conn(), &dir, id).map_err(err)?;
     if t.state != "recorded" {
@@ -456,9 +465,15 @@ async fn speak_write_down(app: AppHandle, id: i64) -> CmdResult<speak::Try> {
 
 /// Submit, second step: the text goes to the AI for feedback, kept with the try.
 #[tauri::command]
-async fn speak_feedback(app: AppHandle, db: State<'_, Db>, lang: String, id: i64) -> Result<speak::Try, ai::AiError> {
+async fn speak_feedback(
+    app: AppHandle,
+    db: State<'_, Db>,
+    submitting: State<'_, speak::Submitting>,
+    lang: String,
+    id: i64,
+) -> Result<speak::Try, ai::AiError> {
     let dir = data_dir(&app).map_err(ai::AiError::Failed)?;
-    let r = speak::feedback(&db, &dir, &lang, id).await;
+    let r = speak::feedback(&db, &submitting, &dir, &lang, id).await;
     ai_result(&app, &db, r)
 }
 
@@ -1278,6 +1293,7 @@ pub fn run() {
             app.manage(account::SignIn::default());
             app.manage(ai::Connect::default());
             app.manage(recorder::Recorder::default());
+            app.manage(speak::Submitting::default());
             app.manage(dictionary::Dictionaries::default());
             app.manage(TranslationDownload::default());
             app.manage(translate::Translator::default());
