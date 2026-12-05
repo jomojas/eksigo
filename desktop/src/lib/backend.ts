@@ -99,6 +99,58 @@ export function aiProblem(e: unknown): AiProblem {
   return { kind: "failed", message: String(e) };
 }
 
+// ---------- Speak (speak.rs) ----------
+
+/** A part of an episode, by topic. `heard`: "dictation" or "listen" when some of it was heard; null: not heard yet. */
+export type SpeakPart = {
+  part: number;
+  first: number;
+  last: number;
+  startMs: number;
+  endMs: number;
+  title: string;
+  heard: "dictation" | "listen" | null;
+  heardAt: number | null;
+  tries: number;
+  lastTryAt: number | null;
+  expressions: number;
+};
+/** `adsMs`: where each ad marked in dictation starts (left out). Seconds spoken: this episode, and today. */
+export type SpeakParts = { parts: SpeakPart[]; adsMs: number[]; spokenSeconds: number; spokenToday: number };
+/** A suggested expression: from the episode (its sentence, to play as said) or also natural (the AI's example). */
+export type SpeakExpression = { text: string; meaning: string; fromEpisode: boolean; idx: number | null; sentence: string; startMs: number; endMs: number };
+/** `said` and `fix` mark the wrong and the changed words in ⟦ ⟧. `atMs`: where it is in the recording. */
+export type SpeakFix = { said: string; fix: string; why: string; atMs: number | null; endMs: number | null };
+export type SpeakUse = "well" | "notQuite" | "notUsed";
+export type SpeakUsed = { text: string; use: SpeakUse; quote: string; atMs: number | null; endMs: number | null };
+export type SpeakFeedback = {
+  summary: string;
+  improved: string;
+  grammar: SpeakFix[];
+  natural: SpeakFix[];
+  expressions: SpeakUsed[];
+  leftOut: { point: string; sentence: number; ms: number | null }[];
+  /** The suggested expressions in ⟦ ⟧. */
+  revised: string;
+};
+/** A recording of a part. `state`: "recorded" (not submitted), "written" (written down, feedback still to ask:
+ * Submit later) or "done". */
+export type SpeakTry = {
+  id: number;
+  itemId: number;
+  part: number;
+  n: number;
+  recordedAt: number;
+  ms: number;
+  path: string | null;
+  state: "recorded" | "written" | "done";
+  text: string | null;
+  feedback: SpeakFeedback | null;
+  submittedAt: number | null;
+};
+/** The recording under way, about ten times a second. `silent`: nothing at all comes from the microphone. */
+export type RecordingStatus = { ms: number; level: number; paused: boolean; silent: boolean };
+
 /** A show in search results, charts or recommendations. */
 export type Listing = {
   appleId: string | null;
@@ -498,6 +550,24 @@ export const backend = {
   aiReview: (lang: string, attemptId: number) => call<EpisodeReview | null>("ai_review", { lang, attemptId }, () => sample.aiReview()),
   manageUsage: () => (inApp ? openUrl(MANAGE_USAGE) : Promise.resolve(void window.open(MANAGE_USAGE, "_blank"))),
 
+  // Speak. Failures of `speakSplit`, `speakExpressions` and `speakFeedback` are AiProblem objects.
+  speakParts: (itemId: number) => call<SpeakParts>("speak_parts", { itemId }, () => sample.speakParts(itemId)),
+  speakSplit: (itemId: number) => call<SpeakParts>("speak_split", { itemId }, () => sample.speakSplit(itemId)),
+  speakExpressions: (lang: string, itemId: number, part: number) =>
+    call<SpeakExpression[]>("speak_expressions", { lang, itemId, part }, () => sample.speakExpressions(part)),
+  recordStart: (itemId: number) => call<void>("speak_record_start", { itemId }, () => sample.recordStart()),
+  recordPause: (paused: boolean) => call<void>("speak_record_pause", { paused }, () => sample.recordPause(paused)),
+  recordStop: (itemId: number, part: number) => call<SpeakTry>("speak_record_stop", { itemId, part }, () => sample.recordStop(itemId, part)),
+  recordCancel: () => call<void>("speak_record_cancel", {}, () => sample.recordCancel()),
+  speakTries: (itemId: number, part: number) => call<SpeakTry[]>("speak_tries", { itemId, part }, () => sample.speakTries(itemId, part)),
+  speakTry: (id: number) => call<SpeakTry>("speak_try", { id }, () => sample.speakTry(id)),
+  speakDiscard: (id: number) => call<void>("speak_discard", { id }, () => sample.speakDiscard(id)),
+  /** Submit, first step: the recording written down word for word on this computer. */
+  speakWriteDown: (id: number) => call<SpeakTry>("speak_write_down", { id }, () => sample.speakWriteDown(id)),
+  /** Submit, second step: only the text goes to ChatGPT. */
+  speakFeedback: (lang: string, id: number) => call<SpeakTry>("speak_feedback", { lang, id }, () => sample.speakFeedback(id)),
+  speakWaveform: (id: number, bars: number) => call<number[]>("speak_waveform", { id, bars }, () => sample.speakWaveform(bars)),
+
   translationModel: () => call<TranslationModel>("translation_model", {}, () => sample.translationModel()),
   downloadTranslation: () => call<void>("translation_download", {}, () => sample.downloadTranslation()),
   /** `sentence`: the words are read in this one (an AI answer's) rather than the episode's. */
@@ -618,6 +688,7 @@ type Events = {
   sync: SyncStatus;
   activity: null;
   heard: null;
+  recording: RecordingStatus;
 };
 
 /** Listens to an event from the Rust core (sample.ts plays them in a browser). Returns the unlisten function. */

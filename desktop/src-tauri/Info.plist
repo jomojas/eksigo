@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged by Tauri into the app's Info.plist. macOS shows this when Speak first asks for the microphone. -->
+<plist version="1.0">
+<dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Eksigo records you retelling an episode in Speak. The recording stays on this computer; only its text is sent to ChatGPT for feedback.</string>
+</dict>
+</plist>
