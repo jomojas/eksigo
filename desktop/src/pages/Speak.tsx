@@ -539,7 +539,7 @@ function SpeakPart() {
   }
 
   if (view === "recording")
-    return <Recording crumbs={crumbs} partNo={partNo} total={total} title={title} itemId={itemId} expressions={expressions ?? []} onFinished={finished} onFailed={recordFailed} />;
+    return <Recording crumbs={crumbs} partNo={partNo} total={total} title={title} itemId={itemId} expressions={expressions} onFinished={finished} onFailed={recordFailed} />;
 
   if (tryId !== null) {
     if (tryError)
@@ -885,7 +885,7 @@ function Recording({
   total: number;
   title: string;
   itemId: number;
-  expressions: SpeakExpression[];
+  expressions: SpeakExpression[] | null;
   onFinished: (tr: SpeakTry) => void;
   onFailed: (message: string) => void;
 }) {
@@ -984,7 +984,7 @@ function Recording({
         <aside className="insp" aria-label={t("Expressions")} style={{ gap: 14 }}>
           <div className="eyebrow">{t("Try to use")}</div>
           <div className="sp-mini" style={{ margin: "0 -10px" }}>
-            {expressions.map((e) => (
+            {(expressions ?? []).map((e) => (
               <div key={e.text}>
                 <span>{e.text}</span>
                 <span className="m">{e.meaning}</span>
@@ -1065,10 +1065,12 @@ function Check({
 
   // Submitting: written down on this computer, then marked by ChatGPT.
   const [step, setStep] = useState<"idle" | "writing" | "marking">("idle");
+  const [discarding, setDiscarding] = useState(false);
   const [problem, setProblem] = useState<AiProblem | null>(null);
+  const [problemAction, setProblemAction] = useState<"submit" | "discard">("submit");
   const [words, setWords] = useState<number | null>(tr.text ? tr.text.split(/\s+/).filter(Boolean).length : null);
   const submit = async () => {
-    if (step !== "idle") return;
+    if (step !== "idle" || discarding) return;
     player.stop();
     setProblem(null);
     try {
@@ -1082,15 +1084,24 @@ function Check({
       setStep("marking");
       onChanged(await backend.speakFeedback(lang, cur.id));
     } catch (e) {
+      setProblemAction("submit");
       setProblem(aiProblem(e));
       setStep("idle");
     }
   };
   const discard = async () => {
-    if (step !== "idle") return;
+    if (step !== "idle" || discarding) return;
     player.stop();
-    await backend.speakDiscard(tr.id).catch(() => {});
-    onDiscarded();
+    setProblem(null);
+    setDiscarding(true);
+    try {
+      await backend.speakDiscard(tr.id);
+      onDiscarded();
+    } catch (e) {
+      setProblemAction("discard");
+      setProblem(aiProblem(e));
+      setDiscarding(false);
+    }
   };
   usePageKeys((e) => {
     if (e.key === "Enter") submit();
@@ -1151,16 +1162,16 @@ function Check({
 
           {step === "idle" && !limit && (
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <button type="button" className="btn btn-primary" style={{ height: 40, padding: "0 16px" }} onClick={submit}>
+              <button type="button" className="btn btn-primary" style={{ height: 40, padding: "0 16px" }} onClick={submit} disabled={discarding}>
                 {t("Submit for feedback")} <Kbd keys="Enter" />
               </button>
-              <button type="button" className="btn" style={{ height: 40, padding: "0 16px" }} onClick={discard}>
+              <button type="button" className="btn" style={{ height: 40, padding: "0 16px" }} onClick={discard} disabled={discarding}>
                 <Icon name="replay" size={13} />
                 {t("Discard and record again")} <Kbd keys="Del" />
               </button>
             </div>
           )}
-          {problem && !limit && <AiProblemLine problem={problem} onRetry={submit} />}
+          {problem && !limit && <AiProblemLine problem={problem} onRetry={problemAction === "submit" ? submit : undefined} />}
 
           {step !== "idle" && (
             <div className="panel" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }} role="status">

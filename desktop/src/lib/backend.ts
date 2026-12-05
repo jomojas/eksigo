@@ -558,7 +558,7 @@ export const backend = {
     call<SpeakExpression[]>("speak_expressions", { lang, itemId, part }, () => sample.speakExpressions(part)),
   recordStart: (itemId: number) => call<void>("speak_record_start", { itemId }, () => sample.recordStart()),
   recordPause: (paused: boolean) => call<void>("speak_record_pause", { paused }, () => sample.recordPause(paused)),
-  recordStop: (itemId: number, part: number, expressions: SpeakExpression[]) =>
+  recordStop: (itemId: number, part: number, expressions: SpeakExpression[] | null) =>
     call<SpeakTry>("speak_record_stop", { itemId, part, expressions }, () => sample.recordStop(itemId, part, expressions)),
   recordCancel: () => call<void>("speak_record_cancel", {}, () => sample.recordCancel()),
   speakTries: (itemId: number, part: number) => call<SpeakTry[]>("speak_tries", { itemId, part }, () => sample.speakTries(itemId, part)),

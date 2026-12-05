@@ -459,7 +459,7 @@ export const speakSample = {
   recordPause(paused: boolean) {
     recording.paused = paused;
   },
-  recordStop(itemId: number, part: number, expressions: SpeakExpression[]): SpeakTry {
+  recordStop(itemId: number, part: number, expressions: SpeakExpression[] | null): SpeakTry {
     if (recordTimer) window.clearInterval(recordTimer);
     recordTimer = null;
     const n = speakTries.filter((t) => t.itemId === itemId && t.part === part).length + 1;
@@ -475,7 +475,7 @@ export const speakSample = {
       text: null,
       feedback: null,
       submittedAt: null,
-      expressions: [...expressions],
+      expressions: expressions ? [...expressions] : null,
     };
     speakTries.unshift(tr);
     return { ...tr };
