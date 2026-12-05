@@ -1105,7 +1105,7 @@ function Check({
                   <span>{clock(tr.ms / 1000)}</span>
                 </div>
               </div>
-              <div className="seg" role="group" aria-label={t("Speed")}>
+              <div className="seg" role="group" aria-label={t("Speed")} style={{ flexShrink: 0 }}>
                 {CHECK_SPEEDS.map((s) => (
                   <button
                     key={s}

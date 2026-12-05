@@ -2256,7 +2256,8 @@ body.watch-full .statusbar {
 }
 .sp-ptable .th,
 .sp-ptable .tr {
-  grid-template-columns: 36px minmax(0, 1fr) 128px 64px 120px 132px;
+  grid-template-columns: 24px minmax(0, 1fr) 100px 52px 108px 116px;
+  gap: 12px;
 }
 .sp-ptable .tr {
   height: 56px;
@@ -2331,7 +2332,15 @@ body.watch-full .statusbar {
 .sp-mini > .sp-mini-on {
   background: var(--selected);
 }
+.sp-mini > * > span:first-child {
+  flex-shrink: 0;
+  max-width: 62%;
+}
 .sp-mini .m {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   margin-left: auto;
   font-weight: 400;
   font-size: 12px;
