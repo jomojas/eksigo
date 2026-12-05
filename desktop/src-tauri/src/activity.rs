@@ -16,7 +16,7 @@ fn day_of(d: NaiveDate) -> String {
     d.format("%Y-%m-%d").to_string()
 }
 
-/// Adds `seconds` of practice of `kind` ("dictation", "words" or "listening") to `day`.
+/// Adds `seconds` of practice of `kind` ("dictation", "words", "listening" or "speaking") to `day`.
 pub fn add(conn: &Connection, day: &str, kind: &str, seconds: i64) -> Result<()> {
     if seconds <= 0 {
         return Ok(());
@@ -113,11 +113,13 @@ mod tests {
         add(&c, "2026-11-12", "dictation", 0).unwrap();
         add(&c, "2026-11-12", "dictation", 5).unwrap();
         add(&c, "2026-11-12", "listening", 40).unwrap();
+        add(&c, "2026-11-12", "speaking", 20).unwrap();
         assert_eq!(seconds_on(&c, "2026-11-12", "listening").unwrap(), 40);
         assert_eq!(seconds_on(&c, "2026-11-12", "dictation").unwrap(), 5);
+        assert_eq!(seconds_on(&c, "2026-11-12", "speaking").unwrap(), 20);
         assert_eq!(
             days(&c, "2026-11-01").unwrap(),
-            vec![Day { day: "2026-11-10".into(), seconds: 100 }, Day { day: "2026-11-12".into(), seconds: 45 }]
+            vec![Day { day: "2026-11-10".into(), seconds: 100 }, Day { day: "2026-11-12".into(), seconds: 65 }]
         );
         assert_eq!(days(&c, "2026-11-11").unwrap().len(), 1);
     }
@@ -139,12 +141,15 @@ mod tests {
         assert_eq!(w.days[6], Day { day: "2026-11-12".into(), seconds: 0 });
         add(&c, "2026-11-12", "words", 30).unwrap();
         assert_eq!(week(&c, day("2026-11-12")).unwrap().streak, 4);
+        // Speaking alone keeps the streak going, like the others.
+        add(&c, "2026-11-13", "speaking", 60).unwrap();
+        assert_eq!(week(&c, day("2026-11-13")).unwrap().streak, 5);
         // A day missed ends it.
-        assert_eq!(week(&c, day("2026-11-14")).unwrap().streak, 0);
-        assert_eq!(streaks(&c, day("2026-11-14")).unwrap(), (0, 4));
+        assert_eq!(week(&c, day("2026-11-15")).unwrap().streak, 0);
+        assert_eq!(streaks(&c, day("2026-11-14")).unwrap(), (5, 5));
         for d in ["2026-10-01", "2026-10-02", "2026-10-03", "2026-10-04", "2026-10-05"] {
             add(&c, d, "words", 60).unwrap();
         }
-        assert_eq!(streaks(&c, day("2026-11-12")).unwrap(), (4, 5));
+        assert_eq!(streaks(&c, day("2026-11-13")).unwrap(), (5, 5));
     }
 }

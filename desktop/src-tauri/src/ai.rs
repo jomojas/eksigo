@@ -677,7 +677,7 @@ pub struct Turn {
     pub text: String,
 }
 
-fn user(text: impl Into<String>) -> Turn {
+pub(crate) fn user(text: impl Into<String>) -> Turn {
     Turn { role: "user", text: text.into() }
 }
 
@@ -784,7 +784,7 @@ fn set_limit_and_model(db: &Db, limited_at: Option<i64>, forget_model: bool) -> 
 }
 
 /// Asks ChatGPT, the answer arriving piece by piece.
-async fn ask(db: &Db, instructions: &str, turns: &[Turn], on_text: OnText<'_>) -> Result<String, AiError> {
+pub(crate) async fn ask(db: &Db, instructions: &str, turns: &[Turn], on_text: OnText<'_>) -> Result<String, AiError> {
     let s = load(db);
     if s.chatgpt.is_none() {
         return Err(AiError::NotSetUp);
@@ -808,7 +808,7 @@ fn language(code: &str) -> &'static str {
     }
 }
 
-fn learner(lang: &str) -> String {
+pub(crate) fn learner(lang: &str) -> String {
     let l = language(lang);
     if l == "English" {
         "The learner listens to English podcasts to improve their listening. Write in plain, simple English.".into()
@@ -1102,7 +1102,7 @@ pub struct Pattern {
 }
 
 /// The JSON object in an answer, even with a sentence or a code fence around it.
-fn json_in<T: for<'de> Deserialize<'de>>(answer: &str) -> Result<T, AiError> {
+pub(crate) fn json_in<T: for<'de> Deserialize<'de>>(answer: &str) -> Result<T, AiError> {
     let (Some(a), Some(b)) = (answer.find('{'), answer.rfind('}')) else {
         return Err(AiError::Failed("The AI's answer wasn't in the expected form. Try again.".into()));
     };
