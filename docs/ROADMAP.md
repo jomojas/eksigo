@@ -112,7 +112,7 @@ Rough times; the order can change with feedback from the first users.
 
 ## Later
 
-- **Speaking (postponed 2026-11-13):** shadowing (record a sentence and compare it with local Whisper, free) and retelling the episode out loud with AI feedback.
+- **Speaking (postponed 2026-11-13; designed 2026-12-05):** *Speak*, retelling an episode part by part with expressions to use and AI feedback (DESIGN.md section 2). Shadowing after it.
 
 - Audio fingerprint matching on the phone
 - Automatic ad detection

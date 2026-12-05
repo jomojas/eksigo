@@ -140,9 +140,27 @@ Checking a typed translation needs an LLM, so it can only come later, as an AI f
 - **Scheduling:** FSRS (the `rs-fsrs` crate, MIT) in days, without the minute-long learning steps. Levels follow the interval: *Learning* under 3 days, *Familiar* 3 to 21, *Known* longer. *I know this* makes a word Known and brings it back in a year.
 - Each answer is kept (time, way, grade, what was typed) for Progress; practice time counts towards the day.
 
-**Speaking, after the review, optional:**
-- **Shadowing:** play a sentence, record yourself, then compare the two. Local Whisper turns the recording into text and shows which words came through clearly. Free.
-- **Retell:** summarise the episode out loud. *(AI)* feedback on content and grammar, plus a better version.
+**Speak: retell what you heard (decided 2026-12-05).** The learner retells an episode out loud, part by part, using expressions the AI suggests, and the AI marks the recording. It needs AI (*Sign in with ChatGPT*); without it, Speak shows what it does and **Connect ChatGPT**. Desktop only; the phone has no AI.
+- **Where:** a third way in on the Episode page beside Dictate and Listen, also offered at the end of the dictation results and when Listen reaches the end of the episode.
+- **Parts by topic.** Episodes can be two hours long, so the AI splits the transcript **by topic**, not by a fixed length: parts of about 10 minutes or more, each with a short title, never cutting a sentence. It is sent the numbered sentences with their times (ad sections marked in dictation left out) and answers with where each part starts. The split runs once the whole transcript is ready (until then: *Getting the episode ready…*) and is kept, so a long episode spends the learner's ChatGPT limit on it only once.
+- **No lock.** Any part can be opened. One not heard yet in dictation or Listen says *Not heard yet*, nothing more.
+- **Before recording**, the part shows its title and **8–10 suggested expressions**, asked for when the part is first opened and kept. Some are *from the episode* (▶ as said, and the sentence they came from), some are *also natural*: the AI's own, with a short example. Each has its meaning in the learner's language. The title and the expressions are the only help: no summary, which would give the content away. **Listen to this part again** plays the part (in Listen, from its first sentence).
+- **Recording** has no time limit. `Space` pauses and resumes the same recording. At 3 minutes a quiet line says *3 minutes so far: a good length. Carry on as long as you like.* once; it never stops or hurries the learner. The expressions stay in view while speaking.
+- **After recording:** the learner plays it back, then **Submit** for feedback or **Discard** and records again. Nothing is sent until Submit.
+- **Submit:** the recording is turned into text on the computer, **word for word** (mistakes, fillers and false starts kept, since a tidied-up text would hide the mistakes to be marked), then the text, the part's transcript, the suggested expressions and the learner's earlier attempts at this part go to the AI. Never the audio.
+- **Feedback**, in the learner's language with English kept in English:
+  1. **Grammar mistakes**, each quoted, corrected and explained in a line.
+  2. **Unnatural expressions** and what a native speaker would say instead.
+  3. **The suggested expressions**: which were used, and whether correctly.
+  4. **Points left out**: the main points of the part that the retelling missed, briefly.
+  5. **A revised version**: the learner's own retelling rewritten as a native speaker would say it, following their order and ideas but completed from the original, so they see how to organise and express it.
+
+  Each mistake and expression has ▶ to hear that moment of the learner's own recording (from the transcription's word timings). The native versions and the expressions can be added to My words one at a time or all at once (*Add these N to My words*).
+- **Again:** the same part can be recorded again as often as the learner likes. Every submitted attempt is kept with its feedback, and the next feedback says what improved (*last time "he go", this time right*).
+- **Kept:** each recording with its text and feedback, on the computer, removed when the episode's audio is cleaned up (section 4). A recording whose feedback couldn't be asked (the weekly limit, no connection) is kept with **Submit later**.
+- Time speaking counts towards the streak and Progress (kind `speaking`).
+- **Word for word (tested 2026-12-05):** the computer's voice read a retelling with mistakes to the *Fast* model. Left alone, Whisper corrected two verb endings (*talk → talked*, *decide → decided*) but kept *he go*, *he don't*, *two book*, *every days* and *to, to*. Given a short example of uncorrected speech as its prompt, it kept everything except one ending (and *buyed* as said). So Speak transcribes with that prompt, and the AI is told that verb and plural endings in the text may be wrong either way, so it doesn't mark or praise them with certainty. A learner's real accent still needs trying before building. Recording needs the microphone (a Rust audio library and the system's permission prompt).
+- **Later:** shadowing, sentence by sentence with the same recorder.
 
 **Progress (decided 2026-11-12):**
 - Four numbers: the current streak and the best (days in a row with any practice, dictation or words); time practised in the last seven days; **dictation accuracy** this calendar month and the change in points from last month; words known out of all saved words.
@@ -200,7 +218,6 @@ Checking a typed translation needs an LLM, so it can only come later, as an AI f
 | Basic word meanings | An offline dictionary in the app (ECDICT for Chinese is free; dictionaries for the other languages still to be found) |
 | Phrase translation | A small translation model on the computer, for phrases the dictionary lacks |
 | My words, history, progress, streaks | Local |
-| Shadowing with the speech check | Local Whisper |
 | Ad skipping, library management | Local |
 | Sync with the phone | Our server, small amounts of text (section 7). Free, because the phone needs it |
 | Phone: missed-sentence playlist, spaced-repetition word review | On the phone |
@@ -212,13 +229,13 @@ Checking a typed translation needs an LLM, so it can only come later, as an AI f
 | Episode review | Why sentences were misheard (linking, reductions), patterns, phrases to memorise | under $0.01 |
 | Word or phrase in context | Its meaning in this sentence, usage, examples, in the learner's language | ~$0.0005 |
 | Sentence explanation and translation | For a sentence still not understood after seeing the answer | ~$0.001 |
-| Retell feedback | Score, grammar corrections, a better version | ~$0.002 + transcription |
+| Speak | Parts by topic, expressions to use, feedback on each retelling (grammar, native expressions, a revised version) | a few cents per long episode + per attempt |
 | Weekly report | Across sessions: what's improving, what to focus on | ~$0.005 |
 | Server transcription (Premium only) | Groq Whisper for slow computers | ~$0.04 per audio hour |
 
 \*Rough figures at DeepSeek-class prices (2026-11-10). They need checking before the Premium price is set.
 
-Only the aligned mistakes go to the AI, never the whole transcript. That keeps it cheap and its answers reliable.
+Only the aligned mistakes go to the AI, never the whole transcript. That keeps it cheap and its answers reliable. **The exception is Speak**, which sends the transcript once to split it by topic, then one part at a time.
 
 ---
 
@@ -474,7 +491,7 @@ The detailed milestones are in [ROADMAP.md](ROADMAP.md).
 5. **Accounts and sync:** desktop sign-in, sync endpoints, *Today* from the phone's listening history.
 6. **iPhone v2:** new screens on the reused engine (tabs: Listen, Discover, Review, Me); missed-sentence playlist (hash match first), spaced-repetition review, My words and history.
 7. **Premium:** web checkout, *Eksigo (Premium)* as a provider, Groq transcription.
-8. **Speaking:** shadowing, then retell with AI feedback.
+8. **Speaking:** Speak, retelling by topic with AI feedback (section 2, designed 2026-12-05); shadowing later.
 9. **Later:**
    - audio fingerprint matching on the phone
    - automatic ad detection
