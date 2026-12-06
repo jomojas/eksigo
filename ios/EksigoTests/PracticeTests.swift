@@ -29,9 +29,9 @@ struct PracticeTests {
         heard.contexts.append(ai)
         #expect(heard.episodeContext?.title == "Ep")
         // The practice card uses the episode's sentence even when an AI answer's is newer.
-        #expect(PracticeRules.item(heard, all: [heard], now: Self.now, random: &rng)?.context.fromEpisode == true)
+        #expect(PracticeRules.item(heard, all: [heard], now: Self.now, random: &rng).context.fromEpisode == true)
         // A word only from an AI answer is still practised, without a sentence on its card.
-        #expect(PracticeRules.item(looked, all: [looked], now: Self.now, random: &rng)?.context.fromEpisode == false)
+        #expect(PracticeRules.item(looked, all: [looked], now: Self.now, random: &rng).context.fromEpisode == false)
     }
 
     @Test func reviewingAheadTakesTheSoonestWordsFirst() {
@@ -69,12 +69,12 @@ struct PracticeTests {
     @Test func newWordsPickFromFourMeanings() {
         let words = ["a", "b", "c", "d"].map { Self.word($0) }
         var rng = SystemRandomNumberGenerator()
-        let item = PracticeRules.item(words[0], all: words, now: Self.now, random: &rng)!
+        let item = PracticeRules.item(words[0], all: words, now: Self.now, random: &rng)
         #expect(item.mode == "pick")
         #expect(item.choices.count == 4)
         #expect(item.choices.contains(item.answer))
         // Too few other words: recall instead.
-        let alone = PracticeRules.item(words[0], all: Array(words.prefix(2)), now: Self.now, random: &rng)!
+        let alone = PracticeRules.item(words[0], all: Array(words.prefix(2)), now: Self.now, random: &rng)
         #expect(alone.mode == "recall")
     }
 
@@ -86,11 +86,11 @@ struct PracticeTests {
         // As the computer sent it, with a field this version doesn't know.
         var json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(w)) as? [String: Any])
         json["somethingNew"] = 7
-        store.apply([SyncChange(kind: "word", key: w.key, changedAt: 1, data: AnyJSON(json))])
+        try store.apply([SyncChange(kind: "word", key: w.key, changedAt: 1, data: AnyJSON(json))])
         #expect(store.records(dirtyOnly: true).isEmpty)
 
         var rng = SystemRandomNumberGenerator()
-        let item = PracticeRules.item(store.word(w.key)!, all: store.words, now: Self.now, random: &rng)!
+        let item = PracticeRules.item(store.word(w.key)!, all: store.words, now: Self.now, random: &rng)
         let level = store.grade(item, grade: 3, mode: "recall", correct: nil, typed: "", seconds: 12,
                                 now: Date(timeIntervalSince1970: TimeInterval(Self.now)))
         #expect(level == .familiar)
@@ -121,13 +121,38 @@ struct PracticeTests {
     @Test func aWordWhoseSentenceCantPlayIsAskedByItsMeaning() throws {
         let all = ["one", "two", "three", "four"].map { Self.word($0, level: "familiar", due: Self.now - 10) }
         var rng = SystemRandomNumberGenerator()
-        var item = try #require(PracticeRules.item(all[0], all: all, now: Self.now, random: &rng))
+        var item = PracticeRules.item(all[0], all: all, now: Self.now, random: &rng)
         #expect(item.mode == "recall")
         item.heard = false
         #expect(item.mode == "pick")
         // Too few other words for four meanings: still asked as a gap.
-        var alone = try #require(PracticeRules.item(all[0], all: [all[0]], now: Self.now, random: &rng))
+        var alone = PracticeRules.item(all[0], all: [all[0]], now: Self.now, random: &rng)
         alone.heard = false
         #expect(alone.mode == "recall")
+    }
+
+    /// The computer sends a word too large to sync with its sentences without them: it's practised as the word alone,
+    /// and such words don't take the places of other due words.
+    @Test func aWordWithoutSentencesIsPractisedAsTheWordAlone() {
+        var rng = SystemRandomNumberGenerator()
+        let bare = (0..<PracticeRules.perSession).map { i in
+            var w = Self.word("bare\(i)", level: "learning", due: Self.now - 1000 + i, added: i)
+            w.contexts = []
+            return w
+        }
+        let heard = Self.word("heard", level: "familiar", due: Self.now - 10, added: 50)
+        let words = bare + [heard]
+        let counts = PracticeRules.counts(words: words, reviews: [], now: Self.now, today: Self.today)
+        let queue = PracticeRules.queue(words: words, reviews: [], now: Self.now, today: Self.today, random: &rng)
+        #expect(queue.count == min(counts.total, PracticeRules.perSession))
+        #expect(queue.map(\.word.text) == bare.map(\.text))
+        let alone = queue[0]
+        #expect(!alone.context.fromEpisode)
+        #expect(!alone.context.playable)
+        #expect(alone.gap == nil)
+
+        let fewer = PracticeRules.queue(words: [bare[0], heard], reviews: [], now: Self.now, today: Self.today, random: &rng)
+        #expect(fewer.map(\.word.text) == ["bare0", "heard"])
+        #expect(PracticeRules.ahead(words: [bare[0]], now: Self.now, random: &rng).count == 1)
     }
 }

@@ -9,13 +9,18 @@ final class ClipPlayer {
     @ObservationIgnored private var boundary: Any?
     @ObservationIgnored private let voice = AVSpeechSynthesizer()
     @ObservationIgnored weak var center: PlaybackCenter?
+    /// A sentence waiting for its file's size to be checked before it plays; `stop` or a newer request drops it.
+    @ObservationIgnored private var pending: Task<Void, Never>?
+    /// Goes up with every request and every stop: a check that comes back after either doesn't play.
+    @ObservationIgnored private var request = 0
+    /// The size of the file an address serves (replaced in tests).
+    @ObservationIgnored var sizeOf: @Sendable (URL) async -> Int64? = { await ClipPlayer.size(of: $0) }
 
     /// Plays `[start, end]` of the audio; `id` tells the screen which one is playing.
     func play(_ url: URL, from startMs: Int, to endMs: Int, rate: Float = 1, id: String) {
         stop()
         center?.pauseAll()
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        AudioSession.activate()
         player.replaceCurrentItem(with: AVPlayerItem(url: url))
         player.seek(to: CMTime(value: CMTimeValue(startMs), timescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero)
         boundary = player.addBoundaryTimeObserver(forTimes: [NSValue(time: CMTime(value: CMTimeValue(endMs), timescale: 1000))], queue: .main) { [weak self] in
@@ -50,11 +55,17 @@ final class ClipPlayer {
         if let same = checked[address] {
             return same ? play(url, from: start, to: end, rate: rate, id: id) : refuse(address)
         }
-        Task {
-            let size = await Self.size(of: url)
+        // What played before stops now; this one starts once its file is checked, unless something else came first.
+        stop()
+        let mine = request
+        let sizeOf = sizeOf
+        pending = Task {
+            let size = await sizeOf(url)
             // Unknown (no connection, a server that won't say): try it rather than refuse.
             let same = size.map { $0 == want } ?? true
             if size != nil { checked[address] = same }
+            guard !Task.isCancelled, mine == request else { return }
+            pending = nil
             same ? play(url, from: start, to: end, rate: rate, id: id) : refuse(address)
         }
     }
@@ -69,12 +80,23 @@ final class ClipPlayer {
             wanted[address] = want
         }
         guard !wanted.isEmpty else { return }
+        let sizeOf = sizeOf
         let sizes = await withTaskGroup(of: (String, Int64?).self) { group in
-            for address in wanted.keys {
-                group.addTask { (address, await Self.size(of: URL(string: address)!)) }
+            // A few at a time, not every episode at once.
+            var addresses = wanted.keys.makeIterator()
+            func next() -> Bool {
+                guard let address = addresses.next() else { return false }
+                group.addTask { (address, await sizeOf(URL(string: address)!)) }
+                return true
+            }
+            for _ in 0..<Self.checksAtOnce {
+                if !next() { break }
             }
             var out: [String: Int64?] = [:]
-            for await (address, size) in group { out[address] = size }
+            for await (address, size) in group {
+                out[address] = size
+                _ = next()
+            }
             return out
         }
         for (address, size) in sizes {
@@ -90,11 +112,16 @@ final class ClipPlayer {
 
     private func episode(_ url: URL) -> PodcastEpisode { PodcastEpisode(audioUrl: url, title: "", summary: "", showTitle: "") }
 
-    /// The size of the file an address serves now, from its first byte's answer.
+    static let checksAtOnce = 4
+
+    /// The size of the file an address serves now, from its first byte's answer. Only the answer's headers are read:
+    /// a server that ignores the range and sends the whole file is cut off there.
     nonisolated static func size(of url: URL) async -> Int64? {
         var request = URLRequest(url: url, timeoutInterval: 8)
         request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
-        guard let (_, response) = try? await URLSession.shared.data(for: request), let http = response as? HTTPURLResponse else { return nil }
+        guard let (body, response) = try? await URLSession.shared.bytes(for: request) else { return nil }
+        body.task.cancel()
+        guard let http = response as? HTTPURLResponse else { return nil }
         if http.statusCode == 206, let range = http.value(forHTTPHeaderField: "Content-Range"),
            let total = range.split(separator: "/").last.flatMap({ Int64($0) }) {
             return total
@@ -112,6 +139,9 @@ final class ClipPlayer {
     }
 
     func stop() {
+        pending?.cancel()
+        pending = nil
+        request &+= 1
         player.pause()
         if let boundary { player.removeTimeObserver(boundary) }
         boundary = nil

@@ -60,7 +60,7 @@ enum Sample {
             add("day", "\(day)|dictation|desktop-sample", ["day": day, "kind": "dictation", "seconds": [2460, 1800, 0, 3000, 1200, 2400][back],
                                                            "device": "desktop-sample"])
         }
-        store.apply(changes)
+        try? store.apply(changes)
     }
 }
 #endif
