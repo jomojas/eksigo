@@ -18,6 +18,7 @@ import { dictationPath, percent, useDictationSettings } from "../lib/dictation";
 import { clock, plural } from "../lib/format";
 import { usePlayer } from "../lib/playback";
 import { useMissed } from "./Missed";
+import { SpeakOffer } from "./Speak";
 import { t, tn } from "../lib/i18n";
 
 type Filter = "all" | "flagged" | "mistakes";
@@ -335,6 +336,7 @@ export function Review({
           </div>
         )}
       </div>
+      {finished && <SpeakOffer itemId={item.id} />}
     </div>
   );
 }

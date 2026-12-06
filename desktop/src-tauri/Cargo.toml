@@ -46,6 +46,8 @@ chrono = "0.4.45"
 futures-util = "0.3.34"
 signalsmith-stretch = "0.1.3"
 rodio = { version = "0.23.0", default-features = false, features = ["playback"] }
+# The microphone, for Speak (recorder.rs); the same version rodio plays through.
+cpal = "0.18.2"
 tokio = { version = "1.54.1", features = ["sync", "fs", "io-util", "net", "time", "macros"] }
 sha2 = "0.11.1"
 hex = "0.4.3"

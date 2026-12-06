@@ -22,6 +22,7 @@ import { isBusy, transcribed, useTranscript } from "../lib/transcripts";
 import { t } from "../lib/i18n";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isVideo, makeThumbnail, useVideoPlayer, useVideoSrc } from "../lib/video";
+import { SpeakOffer } from "./Speak";
 
 export const listenPath = (itemId: number) => `/library/${itemId}/listen`;
 
@@ -132,6 +133,12 @@ function ListenPage() {
   useEffect(() => {
     if (player.playing) setAt(player.positionMs);
   }, [player.playing, player.positionMs]);
+  // Played to the end: Speak is offered, to retell what was heard.
+  const [ended, setEnded] = useState(false);
+  useEffect(() => {
+    if (player.playing) setEnded(false);
+    else if (durMs > 0 && at >= durMs - 2000) setEnded(true);
+  }, [player.playing, at, durMs]);
 
   // Hidden by default every time; a sentence once shown stays shown.
   const [shown, setShown] = useState<Set<number>>(() => new Set());
@@ -581,6 +588,11 @@ function ListenPage() {
                   <Icon name="replay" size={13} />
                   {t("Start over")}
                 </button>
+              </div>
+            )}
+            {ended && !full && (
+              <div style={{ marginTop: 10 }}>
+                <SpeakOffer itemId={itemId} compact />
               </div>
             )}
           </div>

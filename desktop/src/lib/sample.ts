@@ -48,6 +48,9 @@ import type {
   ShowPage,
   Summary,
   TranscriptStatus,
+  SpeakParts,
+  SpeakExpression,
+  SpeakTry,
 } from "./backend";
 import learnersJson from "../../src-tauri/data/learners.json";
 
@@ -387,7 +390,149 @@ const installedDicts = new Map<string, Partial<DictInfo>>([
   ["en", { installedVersion: 0, installedBytes: 5_100_000 }],
 ]);
 
+// ---------- Speak ----------
+
+const speakTitles = ["Why we all think we sleep badly", "What happens in the first 90 minutes", "Caffeine, alcohol and the afternoon dip", "Naps, and who should take them"];
+let speakSplit = false;
+const speakTries: SpeakTry[] = [];
+let recordTimer: number | null = null;
+let recording = { ms: 0, paused: false };
+
+function speakPartsOf(itemId: number): SpeakParts {
+  const quarter = 15 * 60_000;
+  return {
+    parts: speakSplit
+      ? speakTitles.map((title, part) => {
+          const tries = speakTries.filter((t) => t.itemId === itemId && t.part === part && t.state !== "recorded");
+          return {
+            part,
+            first: part * 10,
+            last: part * 10 + 9,
+            startMs: part * quarter,
+            endMs: (part + 1) * quarter,
+            title,
+            heard: part < 3 ? ("dictation" as const) : null,
+            heardAt: part < 3 ? Math.floor(Date.now() / 1000) - 86_400 : null,
+            tries: tries.length,
+            lastTryAt: tries[0]?.recordedAt ?? null,
+            expressions: part === 2 ? 5 : 0,
+          };
+        })
+      : [],
+    adsMs: [31 * 60_000 + 20_000],
+    spokenSeconds: speakTries.filter((t) => t.itemId === itemId).reduce((n, t) => n + Math.round(t.ms / 1000), 0),
+    spokenToday: 0,
+  };
+}
+
+const sampleExpressions: SpeakExpression[] = [
+  { text: "the afternoon dip", meaning: "afternoon sleepiness", fromEpisode: true, idx: 0, sentence: "Most of us hit the afternoon dip somewhere around two or three.", startMs: 0, endMs: 4000 },
+  { text: "wear off", meaning: "slowly stop having an effect", fromEpisode: true, idx: 1, sentence: "By the time the coffee wears off, you've already lost an hour of deep sleep.", startMs: 4000, endMs: 9000 },
+  { text: "knock you out", meaning: "make you fall asleep fast", fromEpisode: true, idx: 2, sentence: "A glass of wine might knock you out, but it won't keep you under.", startMs: 9000, endMs: 13000 },
+  { text: "it turns out (that)", meaning: "as it was found", fromEpisode: false, idx: null, sentence: "It turns out the coffee wasn't the real problem.", startMs: 0, endMs: 0 },
+  { text: "as a rule of thumb", meaning: "as a rough guide", fromEpisode: false, idx: null, sentence: "As a rule of thumb, no coffee after noon.", startMs: 0, endMs: 0 },
+];
+
+export const speakSample = {
+  async speakParts(itemId: number): Promise<SpeakParts> {
+    return speakPartsOf(itemId);
+  },
+  async speakSplit(itemId: number): Promise<SpeakParts> {
+    if (!sampleAi.using) throw { kind: "notSetUp" };
+    await new Promise((r) => setTimeout(r, 1500));
+    speakSplit = true;
+    return speakPartsOf(itemId);
+  },
+  async speakExpressions(_part: number): Promise<SpeakExpression[]> {
+    if (!sampleAi.using) throw { kind: "notSetUp" };
+    await new Promise((r) => setTimeout(r, 1200));
+    return sampleExpressions;
+  },
+  recordStart() {
+    recording = { ms: 0, paused: false };
+    if (recordTimer) window.clearInterval(recordTimer);
+    recordTimer = window.setInterval(() => {
+      if (!recording.paused) recording.ms += 100;
+      emit("recording", { ms: recording.ms, level: recording.paused ? 0 : Math.random() * 0.8, paused: recording.paused, silent: false });
+    }, 100);
+  },
+  recordPause(paused: boolean) {
+    recording.paused = paused;
+  },
+  recordStop(itemId: number, part: number, expressions: SpeakExpression[] | null): SpeakTry {
+    if (recordTimer) window.clearInterval(recordTimer);
+    recordTimer = null;
+    const n = speakTries.filter((t) => t.itemId === itemId && t.part === part).length + 1;
+    const tr: SpeakTry = {
+      id: Date.now(),
+      itemId,
+      part,
+      n,
+      recordedAt: Math.floor(Date.now() / 1000),
+      ms: Math.max(recording.ms, 1000),
+      path: "/sample/recording.wav",
+      state: "recorded",
+      text: null,
+      feedback: null,
+      submittedAt: null,
+      expressions: expressions ? [...expressions] : null,
+    };
+    speakTries.unshift(tr);
+    return { ...tr };
+  },
+  recordCancel() {
+    if (recordTimer) window.clearInterval(recordTimer);
+    recordTimer = null;
+  },
+  speakTries: (itemId: number, part: number): SpeakTry[] => speakTries.filter((t) => t.itemId === itemId && t.part === part).map((t) => ({ ...t })),
+  speakTry(id: number): SpeakTry {
+    const t = speakTries.find((t) => t.id === id);
+    if (!t) throw notFound("recording");
+    return { ...t };
+  },
+  speakDiscard(id: number) {
+    const i = speakTries.findIndex((t) => t.id === id);
+    if (i >= 0) speakTries.splice(i, 1);
+  },
+  async speakWriteDown(id: number): Promise<SpeakTry> {
+    await new Promise((r) => setTimeout(r, 1500));
+    const t = speakTries.find((t) => t.id === id);
+    if (!t) throw notFound("recording");
+    t.state = "written";
+    t.text = "Um, so this part is about coffee and alcohol. So the caffeine stay in your body for six hours, and if you drink coffee at afternoon you can't sleep well. And alcohol make you sleep fast but you will wake up many times.";
+    t.submittedAt = Math.floor(Date.now() / 1000);
+    return { ...t };
+  },
+  async speakFeedback(id: number): Promise<SpeakTry> {
+    if (!sampleAi.using) throw { kind: "notSetUp" };
+    await new Promise((r) => setTimeout(r, 2500));
+    const t = speakTries.find((t) => t.id === id);
+    if (!t) throw notFound("recording");
+    const exps = t.expressions ?? sampleExpressions;
+    t.state = "done";
+    t.feedback = {
+      summary: "You covered coffee and alcohol in the same order as the episode. The main things to work on are a few verb forms and some word-for-word phrasing.",
+      improved: t.n > 1 ? "Last time \"he go\", this time right. Still the same: \"at afternoon\"." : "",
+      grammar: [
+        { said: "the caffeine ⟦stay⟧ in your body", fix: "caffeine ⟦stays⟧ in your body", why: "Caffeine is singular: the verb takes -s. This ending may be the transcription; listen to yourself.", atMs: 4000, endMs: 7000 },
+        { said: "if you drink coffee ⟦at afternoon⟧", fix: "if you drink coffee ⟦in the afternoon⟧", why: "In the morning, in the afternoon; at night, at noon.", atMs: 8000, endMs: 10500 },
+      ],
+      natural: [{ said: "you will wake up many times", fix: "you get ⟦fragmented sleep⟧", why: "Said the way the episode says it.", atMs: 15000, endMs: 17000 }],
+      expressions: exps.map((e) =>
+        e.text === "wear off"
+          ? { text: e.text, use: "notQuite" as const, quote: "the caffeine stay in your body", atMs: 4000, endMs: 7000 }
+          : { text: e.text, use: "notUsed" as const, quote: "", atMs: null, endMs: null },
+      ),
+      leftOut: [{ point: "The afternoon dip comes from the body clock, not from lunch.", sentence: 3, ms: 28 * 60_000 + 40_000 }],
+      revised: "This part was about why we get sleepy in the afternoon. Most of us ⟦hit the afternoon dip⟧ around two, and ⟦it turns out⟧ it's the body clock. Caffeine stays in your body for five or six hours, so by the time it ⟦wears off⟧ it's late. A drink might ⟦knock you out⟧, but you end up with fragmented sleep.",
+    };
+    return { ...t };
+  },
+  speakWaveform: (bars: number): number[] => Array.from({ length: bars }, (_, i) => 0.25 + 0.6 * Math.abs(Math.sin(i * 1.7) * Math.cos(i * 0.31))),
+};
+
 export const sample = {
+  ...speakSample,
   learners,
 
   search(term: string): Listing[] {

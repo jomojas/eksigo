@@ -27,6 +27,7 @@ import { Podcasts } from "./pages/Podcasts";
 import { Settings } from "./pages/Settings";
 import { Practice } from "./pages/Practice";
 import { ShowScreen } from "./pages/Show";
+import { SpeakPartScreen, SpeakScreen } from "./pages/Speak";
 
 const router = createHashRouter([
   {
@@ -43,6 +44,9 @@ const router = createHashRouter([
       { path: "library/:itemId/dictation", element: <DictationScreen /> },
       { path: "library/:itemId/listen", element: <ListenScreen /> },
       { path: "library/:itemId/review/:attemptId", element: <ReviewScreen /> },
+      { path: "library/:itemId/speak", element: <SpeakScreen /> },
+      { path: "library/:itemId/speak/:part", element: <SpeakPartScreen /> },
+      { path: "library/:itemId/speak/:part/try/:tryId", element: <SpeakPartScreen /> },
       { path: "words", element: <Words /> },
       { path: "words/practice", element: <Practice /> },
       { path: "progress", element: <Progress /> },

@@ -14,7 +14,9 @@ pub mod podcasts;
 mod practice;
 mod mishear;
 mod progress;
+mod recorder;
 pub mod sentences;
+mod speak;
 mod storage;
 mod subtitles;
 mod sync;
@@ -332,6 +334,155 @@ async fn ai_ask(
 async fn ai_review(app: AppHandle, db: State<'_, Db>, lang: String, attempt_id: i64) -> Result<Option<ai::Review>, ai::AiError> {
     let r = ai::review(&db, &lang, attempt_id).await;
     ai_result(&app, &db, r)
+}
+
+// ---------- Speak (speak.rs, recorder.rs) ----------
+
+fn data_dir(app: &AppHandle) -> CmdResult<PathBuf> {
+    app.path().app_data_dir().map_err(err)
+}
+
+/// The parts of an episode, once split, with today's time speaking.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SpeakParts {
+    #[serde(flatten)]
+    parts: speak::Parts,
+    spoken_today: i64,
+}
+
+fn speak_page(conn: &rusqlite::Connection, parts: speak::Parts) -> CmdResult<SpeakParts> {
+    let spoken_today = activity::seconds_on(conn, &activity::today(), "speaking").map_err(err)?;
+    Ok(SpeakParts { parts, spoken_today })
+}
+
+#[tauri::command]
+fn speak_parts(db: State<Db>, item_id: i64) -> CmdResult<SpeakParts> {
+    let conn = db.conn();
+    let parts = speak::parts(&conn, item_id).map_err(err)?;
+    speak_page(&conn, parts)
+}
+
+/// Splits the episode into parts by topic (once; the kept parts after that).
+#[tauri::command]
+async fn speak_split(app: AppHandle, db: State<'_, Db>, item_id: i64) -> Result<SpeakParts, ai::AiError> {
+    let r = speak::split(&db, item_id).await;
+    let parts = ai_result(&app, &db, r)?;
+    speak_page(&db.conn(), parts).map_err(ai::AiError::Failed)
+}
+
+/// A part's suggested expressions in `lang`: kept ones, or asked for now.
+#[tauri::command]
+async fn speak_expressions(app: AppHandle, db: State<'_, Db>, lang: String, item_id: i64, part: i64) -> Result<Vec<speak::Expression>, ai::AiError> {
+    let r = speak::expressions(&db, &lang, item_id, part).await;
+    ai_result(&app, &db, r)
+}
+
+/// Starts recording a part; how it goes arrives as `recording` events.
+#[tauri::command]
+fn speak_record_start(app: AppHandle, recorder: State<recorder::Recorder>, item_id: i64) -> CmdResult<()> {
+    let dir = speak::recordings_dir(&data_dir(&app)?, item_id);
+    let file = dir.join(format!("{}.wav", chrono::Local::now().format("%Y%m%d-%H%M%S-%3f")));
+    let a = app.clone();
+    recorder.start(file, move |s| drop(a.emit("recording", s))).map_err(err)
+}
+
+#[tauri::command]
+fn speak_record_pause(recorder: State<recorder::Recorder>, paused: bool) {
+    recorder.pause(paused);
+}
+
+/// Finishes the recording and keeps it as a try at the part, not yet submitted. Time recorded counts as speaking.
+#[tauri::command]
+fn speak_record_stop(
+    app: AppHandle,
+    db: State<Db>,
+    recorder: State<recorder::Recorder>,
+    item_id: i64,
+    part: i64,
+    expressions: Option<Vec<speak::Expression>>,
+) -> CmdResult<speak::Try> {
+    let r = recorder.stop().map_err(err)?;
+    if r.ms < 1_000 {
+        let _ = std::fs::remove_file(&r.path);
+        return Err(err("That recording was too short. Record again."));
+    }
+    let file = r.path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    let conn = db.conn();
+    let id = speak::add_try(&conn, item_id, part, &file, r.ms, expressions.as_deref()).map_err(err)?;
+    activity::add(&conn, &activity::today(), "speaking", (r.ms / 1000).min(4 * 3600)).map_err(err)?;
+    let _ = app.emit("activity", ());
+    speak::get_try(&conn, &data_dir(&app)?, id).map_err(err)
+}
+
+/// Stops recording and throws it away.
+#[tauri::command]
+fn speak_record_cancel(recorder: State<recorder::Recorder>) {
+    recorder.cancel();
+}
+
+/// The tries at a part, newest first.
+#[tauri::command]
+fn speak_tries(app: AppHandle, db: State<Db>, item_id: i64, part: i64) -> CmdResult<Vec<speak::Try>> {
+    speak::tries(&db.conn(), &data_dir(&app)?, item_id, part).map_err(err)
+}
+
+#[tauri::command]
+fn speak_try(app: AppHandle, db: State<Db>, id: i64) -> CmdResult<speak::Try> {
+    speak::get_try(&db.conn(), &data_dir(&app)?, id).map_err(err)
+}
+
+/// Discards a recording that has no feedback.
+#[tauri::command]
+fn speak_discard(app: AppHandle, db: State<Db>, submitting: State<speak::Submitting>, id: i64) -> CmdResult<()> {
+    let _claim = submitting.claim(id).map_err(err)?;
+    if let Some(f) = speak::discard(&db.conn(), &data_dir(&app)?, id).map_err(err)? {
+        let _ = std::fs::remove_file(f);
+    }
+    Ok(())
+}
+
+/// Submit, first step: writes the recording down word for word with Whisper, on this computer.
+#[tauri::command]
+async fn speak_write_down(app: AppHandle, submitting: State<'_, speak::Submitting>, id: i64) -> CmdResult<speak::Try> {
+    let _claim = submitting.claim(id).map_err(err)?;
+    let dir = data_dir(&app)?;
+    let t = speak::get_try(&app.state::<Db>().conn(), &dir, id).map_err(err)?;
+    if t.state != "recorded" {
+        return Ok(t);
+    }
+    let wav = PathBuf::from(t.path.ok_or_else(|| err("The recording isn't on this computer any more."))?);
+    let model_dir = transcribe::model_dir(&app).map_err(err)?;
+    let m = models::find(models::DEFAULT).map_err(err)?;
+    let a = app.clone();
+    let model = models::download(&model_dir, m, &AtomicBool::new(false), &move |p| drop(a.emit("model-download", p))).await.map_err(err)?;
+    let words = tauri::async_runtime::spawn_blocking(move || speak::write_down(&model, &wav)).await.map_err(err)?.map_err(err)?;
+    let db = app.state::<Db>();
+    let conn = db.conn();
+    speak::save_written(&conn, id, &words).map_err(err)?;
+    speak::get_try(&conn, &dir, id).map_err(err)
+}
+
+/// Submit, second step: the text goes to the AI for feedback, kept with the try.
+#[tauri::command]
+async fn speak_feedback(
+    app: AppHandle,
+    db: State<'_, Db>,
+    submitting: State<'_, speak::Submitting>,
+    lang: String,
+    id: i64,
+) -> Result<speak::Try, ai::AiError> {
+    let dir = data_dir(&app).map_err(ai::AiError::Failed)?;
+    let r = speak::feedback(&db, &submitting, &dir, &lang, id).await;
+    ai_result(&app, &db, r)
+}
+
+/// The loudness of a recording over its length, `bars` values from 0 to 1.
+#[tauri::command]
+async fn speak_waveform(app: AppHandle, id: i64, bars: usize) -> CmdResult<Vec<f32>> {
+    let t = speak::get_try(&app.state::<Db>().conn(), &data_dir(&app)?, id).map_err(err)?;
+    let Some(path) = t.path else { return Ok(Vec::new()) };
+    tauri::async_runtime::spawn_blocking(move || recorder::waveform(Path::new(&path), bars.clamp(1, 400))).await.map_err(err)?.map_err(err)
 }
 
 // ---------- speech models and transcripts ----------
@@ -780,6 +931,9 @@ async fn library_relink(app: AppHandle, id: i64, path: String) -> CmdResult<Item
 fn library_remove(app: AppHandle, db: State<Db>, downloads: State<Downloads>, transcriber: State<Transcriber>, id: i64) -> CmdResult<()> {
     downloads.cancel(id);
     transcriber.cancel(id);
+    if let Ok(dir) = app.path().app_data_dir() {
+        let _ = speak::remove_recordings(&db.conn(), &dir, id);
+    }
     let file = library::remove_item(&db.conn(), id).map_err(err)?;
     if let Some(f) = file {
         let _ = std::fs::remove_file(f);
@@ -1125,6 +1279,10 @@ pub fn run() {
             if let Err(e) = ai::forget_old_key(&db) {
                 eprintln!("removing the old AI key: {e:#}");
             }
+            // Recordings of items no longer in the Library, or never kept (the app closed while recording).
+            if let Err(e) = speak::remove_leftovers(&db.conn(), &dir) {
+                eprintln!("removing old recordings: {e:#}");
+            }
             app.manage(db);
             app.manage(Downloads::default());
             let handle = app.handle().clone();
@@ -1134,6 +1292,8 @@ pub fn run() {
             app.manage(ModelCancel::default());
             app.manage(account::SignIn::default());
             app.manage(ai::Connect::default());
+            app.manage(recorder::Recorder::default());
+            app.manage(speak::Submitting::default());
             app.manage(dictionary::Dictionaries::default());
             app.manage(TranslationDownload::default());
             app.manage(translate::Translator::default());
@@ -1196,6 +1356,19 @@ pub fn run() {
             ai_asked,
             ai_ask,
             ai_review,
+            speak_parts,
+            speak_split,
+            speak_expressions,
+            speak_record_start,
+            speak_record_pause,
+            speak_record_stop,
+            speak_record_cancel,
+            speak_tries,
+            speak_try,
+            speak_discard,
+            speak_write_down,
+            speak_feedback,
+            speak_waveform,
             models_list,
             model_download,
             model_cancel,

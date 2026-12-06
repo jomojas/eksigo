@@ -254,6 +254,46 @@ const MIGRATIONS: &[&str] = &[
             bytes = (SELECT bytes FROM items WHERE id = word_contexts.item_id)
         WHERE item_id IN (SELECT id FROM items WHERE episode_id = old.id);
     END;",
+    // 20: Speak (speak.rs). An episode's parts by topic, split once by the AI (sentences `first..=last`, titles in
+    // English); each part's suggested expressions, asked for once per language; and each recording of a part with
+    // its word-for-word text and feedback. `file` is the recording in the data folder, NULL once it's removed.
+    "CREATE TABLE speak_parts (
+        item_id  INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        part     INTEGER NOT NULL,
+        first    INTEGER NOT NULL,
+        last     INTEGER NOT NULL,
+        start_ms INTEGER NOT NULL,
+        end_ms   INTEGER NOT NULL,
+        title    TEXT NOT NULL,
+        created  INTEGER NOT NULL,
+        PRIMARY KEY (item_id, part)
+    );
+    CREATE TABLE speak_expressions (
+        item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        part    INTEGER NOT NULL,
+        lang    TEXT NOT NULL,
+        json    TEXT NOT NULL,
+        created INTEGER NOT NULL,
+        PRIMARY KEY (item_id, part, lang)
+    );
+    CREATE TABLE speak_tries (
+        id           INTEGER PRIMARY KEY,
+        item_id      INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        part         INTEGER NOT NULL,
+        recorded_at  INTEGER NOT NULL,
+        ms           INTEGER NOT NULL,
+        file         TEXT,
+        state        TEXT NOT NULL,        -- 'recorded', 'written' (text, no feedback yet) or 'done'
+        text         TEXT,
+        words        TEXT,                 -- JSON: [[start_ms, end_ms, \"word\"], ...] of the recording
+        feedback     TEXT,                 -- JSON (speak.rs Feedback)
+        lang         TEXT,
+        submitted_at INTEGER
+    );
+    CREATE INDEX speak_tries_by_part ON speak_tries (item_id, part, id);",
+    // 21: each Speak try keeps the suggested expressions shown when it was recorded, so feedback checks that exact
+    // list even if the learner changes the language before submitting.
+    "ALTER TABLE speak_tries ADD COLUMN expressions TEXT;",
 ];
 
 pub struct Db(pub Mutex<Connection>);

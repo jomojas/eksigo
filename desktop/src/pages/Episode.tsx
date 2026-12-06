@@ -10,6 +10,7 @@ import { Kbd, Page } from "../components/Shell";
 import { backend, on, type Episode, type Item, type Show, type Summary, type TranscriptStatus } from "../lib/backend";
 import { reviewPath } from "./Review";
 import { listenPath } from "./Listen";
+import { speakPath } from "../lib/speak";
 import { dictationPath, percent, progressLabel } from "../lib/dictation";
 import { fraction, useDownloads, useLibraryChanged } from "../lib/downloads";
 import { bytes, clock, plural, shortDate, whenDay } from "../lib/format";
@@ -202,6 +203,10 @@ function Actions({ episode, item, onChange, onError }: { episode: Episode | null
           <Icon name={video ? "video" : "headphones"} size={14} />
           {t(video ? "Watch" : "Listen")} <Kbd keys="L" />
         </button>
+        <button type="button" className="btn" onClick={() => navigate(speakPath(item.id))}>
+          <Icon name="podcasts" size={14} />
+          {t("Speak")}
+        </button>
         {inProgress && (
           <button type="button" className="btn btn-ghost" onClick={() => open(true)}>
             {t("Start dictation over")}
@@ -222,6 +227,9 @@ function Actions({ episode, item, onChange, onError }: { episode: Episode | null
             <b style={{ fontWeight: 500, color: "var(--ink-muted)" }}>{t("Listen:")}</b> {t("straight through, sentences hidden until you show them; save words as you go.")}
           </span>
         )}
+        <span>
+          <b style={{ fontWeight: 500, color: "var(--ink-muted)" }}>{t("Speak:")}</b> {t("retell it out loud, part by part; ChatGPT marks what you said.")}
+        </span>
       </div>
     </div>
   );

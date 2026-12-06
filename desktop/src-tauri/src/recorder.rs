@@ -1,0 +1,454 @@
+//! Recording the learner's voice from the microphone for Speak (DESIGN.md section 2, "Speak"). One recording at a
+//! time, with no time limit; pausing keeps it one recording. The microphone's audio is made mono, resampled to
+//! Whisper's 16 kHz a few seconds at a time and written straight to a WAV file, so a long recording never sits in
+//! memory and a crash loses at most the last few seconds.
+//!
+//! 16 kHz mono 16-bit PCM is about 1.9 MB a minute: small enough to keep, and what Whisper and the player read
+//! without any further step.
+
+use std::{
+    fs::File,
+    io::{BufWriter, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Mutex,
+    },
+    time::{Duration, Instant},
+};
+
+use anyhow::{anyhow, Context, Result};
+use cpal::{
+    traits::{DeviceTrait, HostTrait, StreamTrait},
+    FromSample, SampleFormat, SizedSample,
+};
+use serde::Serialize;
+
+use crate::audio::{self, WHISPER_RATE};
+
+/// The audio is resampled and written in blocks this long.
+const BLOCK_S: usize = 2;
+/// Silence for this long from the start, with not one sample above zero, means the system gives Eksigo no sound:
+/// usually the microphone permission was refused.
+const SILENT_AFTER_MS: i64 = 2_500;
+
+/// What the recording page shows, about ten times a second.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    /// Recorded so far, pauses left out.
+    pub ms: i64,
+    /// How loud the last tenth of a second was, 0 to 1, for the moving bars.
+    pub level: f32,
+    pub paused: bool,
+    /// Nothing at all has come from the microphone: it is probably not allowed (or muted).
+    pub silent: bool,
+}
+
+/// A finished recording.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Recorded {
+    pub path: PathBuf,
+    pub ms: i64,
+}
+
+enum Cmd {
+    Pause(bool),
+    /// Finish and keep the file.
+    Stop(mpsc::Sender<Result<Recorded>>),
+    /// Finish and delete the file.
+    Cancel,
+}
+
+enum State {
+    Starting { cancelled: bool },
+    Recording(mpsc::Sender<Cmd>),
+}
+
+/// Clears `State::Starting` if `Recorder::start` exits before reaching `State::Recording`.
+struct StartingGuard<'a>(&'a Mutex<Option<State>>);
+
+impl Drop for StartingGuard<'_> {
+    fn drop(&mut self) {
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(*slot, Some(State::Starting { .. })) {
+            *slot = None;
+        }
+    }
+}
+
+/// The recording under way, if any.
+#[derive(Default)]
+pub struct Recorder(Mutex<Option<State>>);
+
+impl Recorder {
+    /// Starts recording into `path` (a new WAV file). `on_status` is told how it goes, about ten times a second.
+    /// Fails at once when a recording is already under way, or when there is no microphone or it can't be opened.
+    pub fn start(&self, path: PathBuf, on_status: impl Fn(Status) + Send + 'static) -> Result<()> {
+        {
+            let mut slot = self.0.lock().unwrap();
+            if slot.is_some() {
+                return Err(anyhow!("A recording is already under way."));
+            }
+            *slot = Some(State::Starting { cancelled: false });
+        }
+        let _guard = StartingGuard(&self.0);
+        let (tx, rx) = mpsc::channel();
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
+        std::thread::Builder::new()
+            .name("eksigo-record".into())
+            .spawn(move || {
+                // The stream lives and dies on this thread: on some systems it can't be moved between threads.
+                let opened = open_microphone();
+                let (stream, input) = match opened {
+                    Ok(x) => x,
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(e));
+                        return;
+                    }
+                };
+                let writer = match WavWriter::create(&path) {
+                    Ok(w) => w,
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(e));
+                        return;
+                    }
+                };
+                if let Err(e) = stream.play() {
+                    let _ = ready_tx.send(Err(microphone_error(e)));
+                    return;
+                }
+                let _ = ready_tx.send(Ok(()));
+                run(stream, input, writer, &path, rx, on_status);
+            })
+            .context("starting the recording")?;
+        ready_rx.recv().unwrap_or_else(|_| Err(anyhow!("The recording couldn't start.")))?;
+        let mut slot = self.0.lock().unwrap();
+        match *slot {
+            Some(State::Starting { cancelled: false }) => {
+                *slot = Some(State::Recording(tx));
+                Ok(())
+            }
+            _ => {
+                *slot = None;
+                let _ = tx.send(Cmd::Cancel);
+                Err(anyhow!("The recording was cancelled."))
+            }
+        }
+    }
+
+    pub fn pause(&self, paused: bool) {
+        if let Some(State::Recording(tx)) = self.0.lock().unwrap().as_ref() {
+            let _ = tx.send(Cmd::Pause(paused));
+        }
+    }
+
+    /// Finishes the recording and returns it.
+    pub fn stop(&self) -> Result<Recorded> {
+        let tx = {
+            let mut slot = self.0.lock().unwrap();
+            match slot.as_ref() {
+                Some(State::Recording(_)) => match slot.take() {
+                    Some(State::Recording(tx)) => tx,
+                    _ => unreachable!(),
+                },
+                _ => return Err(anyhow!("Nothing is being recorded.")),
+            }
+        };
+        let (done_tx, done_rx) = mpsc::channel();
+        tx.send(Cmd::Stop(done_tx)).map_err(|_| anyhow!("The recording stopped unexpectedly."))?;
+        done_rx.recv().map_err(|_| anyhow!("The recording stopped unexpectedly."))?
+    }
+
+    /// Stops any recording and deletes it.
+    pub fn cancel(&self) {
+        let mut slot = self.0.lock().unwrap();
+        match slot.as_mut() {
+            Some(State::Starting { cancelled }) => *cancelled = true,
+            Some(State::Recording(_)) => {
+                if let Some(State::Recording(tx)) = slot.take() {
+                    let _ = tx.send(Cmd::Cancel);
+                }
+            }
+            None => {}
+        }
+    }
+}
+
+/// What the microphone callback hands over: mono samples at the device's rate.
+struct Input {
+    rate: u32,
+    samples: Arc<Mutex<Vec<f32>>>,
+    paused: Arc<AtomicBool>,
+}
+
+fn microphone_error(e: impl std::fmt::Display) -> anyhow::Error {
+    let m = e.to_string();
+    if m.to_lowercase().contains("permission") || m.to_lowercase().contains("denied") {
+        anyhow!("Eksigo isn't allowed to use the microphone. Allow it in System Settings › Privacy & Security › Microphone, then try again.")
+    } else {
+        anyhow!("The microphone couldn't be opened ({m}).")
+    }
+}
+
+fn open_microphone() -> Result<(cpal::Stream, Input)> {
+    let host = cpal::default_host();
+    let device = host.default_input_device().ok_or_else(|| anyhow!("No microphone was found. Connect one and try again."))?;
+    let config = device.default_input_config().map_err(microphone_error)?;
+    let channels = config.channels().max(1) as usize;
+    let rate = config.sample_rate();
+    let samples = Arc::new(Mutex::new(Vec::<f32>::new()));
+    let paused = Arc::new(AtomicBool::new(false));
+    let format = config.sample_format();
+    let stream_config: cpal::StreamConfig = config.into();
+    let (s, p) = (samples.clone(), paused.clone());
+    let stream = match format {
+        SampleFormat::F32 => build::<f32>(&device, stream_config, channels, s, p),
+        SampleFormat::I16 => build::<i16>(&device, stream_config, channels, s, p),
+        SampleFormat::I32 => build::<i32>(&device, stream_config, channels, s, p),
+        SampleFormat::U16 => build::<u16>(&device, stream_config, channels, s, p),
+        SampleFormat::I8 => build::<i8>(&device, stream_config, channels, s, p),
+        SampleFormat::U8 => build::<u8>(&device, stream_config, channels, s, p),
+        other => return Err(anyhow!("The microphone gives sound in a form Eksigo can't read ({other}).")),
+    }?;
+    Ok((stream, Input { rate, samples, paused }))
+}
+
+fn build<T>(device: &cpal::Device, config: cpal::StreamConfig, channels: usize, out: Arc<Mutex<Vec<f32>>>, paused: Arc<AtomicBool>) -> Result<cpal::Stream>
+where
+    T: SizedSample,
+    f32: FromSample<T>,
+{
+    device
+        .build_input_stream(
+            config,
+            move |data: &[T], _: &cpal::InputCallbackInfo| {
+                if paused.load(Ordering::Relaxed) {
+                    return;
+                }
+                let mut buf = out.lock().unwrap();
+                mix_down(data, channels, &mut buf);
+            },
+            |e| eprintln!("microphone: {e}"),
+            None,
+        )
+        .map_err(microphone_error)
+}
+
+/// Interleaved frames of `channels` samples, averaged to one channel.
+fn mix_down<T>(data: &[T], channels: usize, out: &mut Vec<f32>)
+where
+    T: SizedSample,
+    f32: FromSample<T>,
+{
+    for frame in data.chunks(channels) {
+        let sum: f32 = frame.iter().map(|s| s.to_sample::<f32>()).sum();
+        out.push(sum / frame.len() as f32);
+    }
+}
+
+fn run(stream: cpal::Stream, input: Input, mut writer: WavWriter, path: &Path, rx: mpsc::Receiver<Cmd>, on_status: impl Fn(Status)) {
+    let mut pending: Vec<f32> = Vec::new();
+    let block = input.rate as usize * BLOCK_S;
+    let mut paused = false;
+    let mut heard_any = false;
+    let mut level = 0f32;
+    let mut failed: Option<anyhow::Error> = None;
+    // Time recorded comes from the samples received, so it is right even when the thread is late.
+    let mut received: usize = 0;
+    let started = Instant::now();
+    let finish = |writer: &mut WavWriter, pending: &mut Vec<f32>, failed: &mut Option<anyhow::Error>| {
+        if !pending.is_empty() && failed.is_none() {
+            if let Err(e) = audio::resample(std::mem::take(pending), input.rate, WHISPER_RATE).and_then(|s| writer.write(&s)) {
+                *failed = Some(e);
+            }
+        }
+    };
+    loop {
+        let cmd = rx.recv_timeout(Duration::from_millis(100));
+        let fresh = std::mem::take(&mut *input.samples.lock().unwrap());
+        if !fresh.is_empty() {
+            let peak = fresh.iter().fold(0f32, |m, s| m.max(s.abs()));
+            heard_any |= peak > 0.0;
+            level = peak.min(1.0);
+            received += fresh.len();
+            pending.extend(fresh);
+        } else if paused {
+            level = 0.0;
+        }
+        if pending.len() >= block && failed.is_none() {
+            let piece: Vec<f32> = pending.drain(..block).collect();
+            if let Err(e) = audio::resample(piece, input.rate, WHISPER_RATE).and_then(|s| writer.write(&s)) {
+                failed = Some(e);
+            }
+        }
+        let ms = (received as i64 * 1000) / input.rate.max(1) as i64;
+        match cmd {
+            Ok(Cmd::Pause(p)) => {
+                paused = p;
+                input.paused.store(p, Ordering::Relaxed);
+            }
+            Ok(Cmd::Stop(done)) => {
+                input.paused.store(true, Ordering::Relaxed);
+                drop(stream);
+                pending.extend(std::mem::take(&mut *input.samples.lock().unwrap()));
+                finish(&mut writer, &mut pending, &mut failed);
+                let result = match failed {
+                    Some(e) => Err(e.context("saving the recording")),
+                    None => writer.finish().map(|ms| Recorded { path: path.to_path_buf(), ms }),
+                };
+                if result.is_err() {
+                    let _ = std::fs::remove_file(path);
+                }
+                let _ = done.send(result);
+                return;
+            }
+            Ok(Cmd::Cancel) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                drop(stream);
+                drop(writer);
+                let _ = std::fs::remove_file(path);
+                return;
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        let silent = !heard_any && (ms >= SILENT_AFTER_MS || (received == 0 && !paused && started.elapsed().as_millis() as i64 >= SILENT_AFTER_MS));
+        on_status(Status { ms, level, paused, silent });
+    }
+}
+
+// ---------- the WAV file ----------
+
+/// 16 kHz mono 16-bit PCM, written as it comes; the sizes in the header are filled in at the end.
+pub struct WavWriter {
+    out: BufWriter<File>,
+    samples: u32,
+}
+
+impl WavWriter {
+    pub fn create(path: &Path) -> Result<Self> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let mut out = BufWriter::new(File::create(path).with_context(|| format!("creating {}", path.display()))?);
+        out.write_all(&header(0))?;
+        Ok(WavWriter { out, samples: 0 })
+    }
+
+    pub fn write(&mut self, samples: &[f32]) -> Result<()> {
+        let mut bytes = Vec::with_capacity(samples.len() * 2);
+        for s in samples {
+            bytes.extend_from_slice(&((s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16).to_le_bytes());
+        }
+        self.out.write_all(&bytes)?;
+        self.samples = self.samples.saturating_add(samples.len() as u32);
+        Ok(())
+    }
+
+    /// Completes the header and returns the length in ms.
+    pub fn finish(mut self) -> Result<i64> {
+        self.out.seek(SeekFrom::Start(0))?;
+        self.out.write_all(&header(self.samples))?;
+        self.out.flush()?;
+        Ok(self.samples as i64 * 1000 / WHISPER_RATE as i64)
+    }
+}
+
+fn header(samples: u32) -> [u8; 44] {
+    let data = samples.saturating_mul(2);
+    let mut h = [0u8; 44];
+    h[0..4].copy_from_slice(b"RIFF");
+    h[4..8].copy_from_slice(&data.saturating_add(36).to_le_bytes());
+    h[8..12].copy_from_slice(b"WAVE");
+    h[12..16].copy_from_slice(b"fmt ");
+    h[16..20].copy_from_slice(&16u32.to_le_bytes());
+    h[20..22].copy_from_slice(&1u16.to_le_bytes()); // PCM
+    h[22..24].copy_from_slice(&1u16.to_le_bytes()); // mono
+    h[24..28].copy_from_slice(&WHISPER_RATE.to_le_bytes());
+    h[28..32].copy_from_slice(&(WHISPER_RATE * 2).to_le_bytes());
+    h[32..34].copy_from_slice(&2u16.to_le_bytes());
+    h[34..36].copy_from_slice(&16u16.to_le_bytes());
+    h[36..40].copy_from_slice(b"data");
+    h[40..44].copy_from_slice(&data.to_le_bytes());
+    h
+}
+
+/// The loudness of a recording over its length, `bars` values from 0 to 1, for the picture of it on the page.
+pub fn waveform(path: &Path, bars: usize) -> Result<Vec<f32>> {
+    let (samples, _) = audio::decode_mono(path)?;
+    Ok(peaks(&samples, bars))
+}
+
+fn peaks(samples: &[f32], bars: usize) -> Vec<f32> {
+    if samples.is_empty() || bars == 0 {
+        return Vec::new();
+    }
+    let per = samples.len().div_ceil(bars);
+    let raw: Vec<f32> = samples.chunks(per).map(|c| (c.iter().map(|s| s * s).sum::<f32>() / c.len() as f32).sqrt()).collect();
+    let top = raw.iter().cloned().fold(0f32, f32::max);
+    if top <= 0.0 {
+        return vec![0.0; raw.len()];
+    }
+    raw.iter().map(|v| v / top).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_recording_is_a_wav_file_whisper_can_read() {
+        let dir = audio::tests::temp_dir("recorder");
+        let path = dir.join("sub/one.wav");
+        let mut w = WavWriter::create(&path).unwrap();
+        // Two blocks of a 440 Hz tone, 1.5 s in all.
+        let tone: Vec<f32> = (0..24_000).map(|i| (i as f32 * 440.0 * std::f32::consts::TAU / 16_000.0).sin() * 0.5).collect();
+        w.write(&tone[..8_000]).unwrap();
+        w.write(&tone[8_000..]).unwrap();
+        assert_eq!(w.finish().unwrap(), 1_500);
+        let back = audio::load_for_whisper(&path).unwrap();
+        assert_eq!(back.len(), 24_000);
+        assert!((back[4] - tone[4]).abs() < 0.001);
+        assert!((audio::duration(&path).unwrap() - 1.5).abs() < 0.01);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn stereo_is_mixed_to_mono() {
+        let mut out = Vec::new();
+        mix_down(&[0.5f32, -0.5, 1.0, 0.0], 2, &mut out);
+        assert_eq!(out, [0.0, 0.5]);
+        let mut out = Vec::new();
+        mix_down(&[i16::MAX, i16::MAX], 1, &mut out);
+        assert!(out.iter().all(|v| (*v - 1.0).abs() < 0.001));
+    }
+
+    #[test]
+    fn the_waveform_is_scaled_to_the_loudest_part() {
+        let mut s = vec![0.1f32; 100];
+        s.extend(vec![0.4f32; 100]);
+        let p = peaks(&s, 2);
+        assert_eq!(p.len(), 2);
+        assert!((p[0] - 0.25).abs() < 0.001 && (p[1] - 1.0).abs() < 0.001);
+        assert_eq!(peaks(&[0.0; 10], 5), vec![0.0; 5]);
+        assert!(peaks(&[], 5).is_empty());
+    }
+
+    #[test]
+    fn start_refuses_while_already_recording_or_starting() {
+        let rec = Recorder::default();
+        let (tx, rx) = mpsc::channel();
+        *rec.0.lock().unwrap() = Some(State::Recording(tx));
+        let err = rec.start(PathBuf::from("unused.wav"), |_| {}).unwrap_err();
+        assert_eq!(err.to_string(), "A recording is already under way.");
+        rec.cancel();
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Cancel)));
+        assert!(rec.0.lock().unwrap().is_none());
+
+        *rec.0.lock().unwrap() = Some(State::Starting { cancelled: false });
+        let err = rec.start(PathBuf::from("unused.wav"), |_| {}).unwrap_err();
+        assert_eq!(err.to_string(), "A recording is already under way.");
+        rec.cancel();
+        assert!(matches!(*rec.0.lock().unwrap(), Some(State::Starting { cancelled: true })));
+    }
+}
