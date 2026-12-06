@@ -6,6 +6,8 @@ import SwiftUI
 struct SearchView: View {
     @Query(sort: \Subscription.subscribedAt) private var subscriptions: [Subscription]
     @State private var top: [Listing] = []
+    /// Why Apple's top shows couldn't be shown (no connection, or an empty chart); nil while they load.
+    @State private var topError: String?
     @State private var text = ""
     @State private var kind = 0
     @State private var shows: [PodcastShow] = []
@@ -41,7 +43,16 @@ struct SearchView: View {
             await search()
         }
         .task {
-            if top.isEmpty { top = (try? await Directory.top()) ?? [] }
+            guard top.isEmpty else { return }
+            topError = nil
+            do {
+                top = try await Directory.top()
+                if top.isEmpty { topError = L("No shows in this chart right now.") }
+            } catch is CancellationError {
+            } catch let e as URLError where e.code == .cancelled {
+            } catch {
+                topError = L("Couldn't load the chart: %@", error.localizedDescription)
+            }
         }
     }
 
@@ -57,7 +68,9 @@ struct SearchView: View {
         }
 
         Block("Top shows", trailing: { NavigationLink("See All", value: Route.topShows(nil)) }) {
-            if top.isEmpty {
+            if let topError, top.isEmpty {
+                Note(topError)
+            } else if top.isEmpty {
                 HStack { Spacer(); ProgressView(); Spacer() }.frame(height: 192)
             } else {
                 ChartColumns(listings: Array(top.prefix(12)))
@@ -289,6 +302,7 @@ struct TopShowsView: View {
     @State var genre: Int?
     @State private var shows: [Listing] = []
     @State private var error: String?
+    @State private var loaded = false
 
     var body: some View {
         Page(title: "Top shows") {
@@ -296,6 +310,8 @@ struct TopShowsView: View {
             Note("Apple Podcasts chart · United States")
             if let error {
                 Note(error)
+            } else if shows.isEmpty && loaded {
+                Note("No shows in this chart right now.")
             } else if shows.isEmpty {
                 HStack { Spacer(); ProgressView(); Spacer() }.padding(.vertical, 30)
             } else {
@@ -307,7 +323,15 @@ struct TopShowsView: View {
         .task(id: genre) {
             shows = []
             error = nil
-            do { shows = try await Directory.top(genre: genre) } catch { self.error = L("Couldn't load the chart: %@", error.localizedDescription) }
+            loaded = false
+            do {
+                shows = try await Directory.top(genre: genre)
+                loaded = true
+            } catch is CancellationError {
+            } catch let e as URLError where e.code == .cancelled {
+            } catch {
+                self.error = L("Couldn't load the chart: %@", error.localizedDescription)
+            }
         }
     }
 }

@@ -82,7 +82,14 @@ struct ListenView: View {
             let episodes = feeds.newest(urls, limit: 6)
             Block("New from your shows", trailing: { Button("All") { ui.tab = .library } }) {
                 if episodes.isEmpty {
-                    HStack { Spacer(); ProgressView(); Spacer() }.padding(.vertical, 20)
+                    // Waiting for the shows' feeds; once they're all read (or couldn't be), it says what happened.
+                    if urls.contains(where: { feeds.feed($0) == nil && !feeds.failed.contains($0) }) {
+                        HStack { Spacer(); ProgressView(); Spacer() }.padding(.vertical, 20)
+                    } else if urls.contains(where: feeds.failed.contains) {
+                        Note("Couldn't load new episodes. Pull down to try again.")
+                    } else {
+                        Note("No new episodes from your shows yet.")
+                    }
                 } else {
                     PlainRows {
                         ForEach(episodes) { e in EpisodeRow(episode: e, showArt: true, swipe: true, plain: true) }

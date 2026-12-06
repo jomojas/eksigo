@@ -58,7 +58,7 @@ nonisolated enum PracticeRules {
             .prefix(perSession)
         let fresh = words.filter { $0.level == "new" }.sorted { ($0.addedAt, $0.text) < ($1.addedAt, $1.text) }
             .prefix(min(c.new, perSession - due.count))
-        return (Array(due) + Array(fresh)).compactMap { item($0, all: words, now: now, random: &random) }
+        return (Array(due) + Array(fresh)).map { item($0, all: words, now: now, random: &random) }
     }
 
     /// Nothing is due: the words that come back soonest, then new words past today's limit, for practice ahead of time.
@@ -66,16 +66,17 @@ nonisolated enum PracticeRules {
         let soon = words.filter { $0.level == "learning" || $0.level == "familiar" }
             .sorted { (($0.dueAt ?? 0), $0.addedAt) < (($1.dueAt ?? 0), $1.addedAt) }
         let fresh = words.filter { $0.level == "new" }.sorted { ($0.addedAt, $0.text) < ($1.addedAt, $1.text) }
-        return (soon + fresh).prefix(perSession).compactMap { item($0, all: words, now: now, random: &random) }
+        return (soon + fresh).prefix(perSession).map { item($0, all: words, now: now, random: &random) }
     }
 
-    static func item(_ word: Word, all: [Word], now: Int, random: inout some RandomNumberGenerator) -> Item? {
+    /// A word without sentences (the computer sends none for a word too large to sync with them) is just the word.
+    static func item(_ word: Word, all: [Word], now: Int, random: inout some RandomNumberGenerator) -> Item {
         // The sentence practised longest ago (or never), the newest first among those.
         // A sentence heard in an episode before one from an AI answer.
         let heard = word.contexts.filter(\.fromEpisode)
-        guard let context = (heard.isEmpty ? word.contexts : heard).min(by: { a, b in
+        let context = (heard.isEmpty ? word.contexts : heard).min(by: { a, b in
             ((a.practisedAt ?? 0), -a.addedAt) < ((b.practisedAt ?? 0), -b.addedAt)
-        }) else { return nil }
+        }) ?? WordContext()
         let answer = word.answer
         var others = Array(Set(all.filter { $0.key != word.key }.map(\.answer).filter { !$0.isEmpty && $0 != answer })).sorted()
         var choices: [String] = []

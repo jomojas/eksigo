@@ -70,4 +70,34 @@ struct FSRSTests {
         #expect(FSRS.decode(nil, now: now) == .new(at: now))
         #expect(FSRS.decode("not json", now: now) == .new(at: now))
     }
+
+    /// A last review later than now (a computer's clock ahead, or this phone's put back) counts as just now, and a card
+    /// whose numbers can't be used starts again as new: neither stops the practice.
+    @Test func aReviewInTheFutureOrABrokenCardStillSchedules() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var card = FSRS.next(.new(at: now), at: now, .good)
+        card.last_review = now.addingTimeInterval(30 * 86400)
+        #expect(card.retrievability(at: now) == 1)
+        var justNow = card
+        justNow.last_review = now
+        let preview = FSRS.preview(card, at: now), expected = FSRS.preview(justNow, at: now)
+        for r in FSRS.Rating.allCases {
+            #expect(preview[r]!.due == expected[r]!.due)
+            #expect(preview[r]!.elapsed_days == 0)
+        }
+        var rng = SystemRandomNumberGenerator()
+        let item = PracticeRules.item(Word(text: "gist", card: FSRS.encode(card), level: "learning"), all: [], now: 1_800_000_000,
+                                      random: &rng)
+        #expect(item.next.allSatisfy { $0 >= 86400 })
+
+        for stability in [Double.nan, .infinity, 0, -1] {
+            var broken = card
+            broken.stability = stability
+            #expect(FSRS.preview(broken, at: now)[.good]!.stability == FSRS.initStability(.good))
+            #expect(FSRS.known(broken, at: now).stability == 365)
+        }
+        var broken = card
+        broken.difficulty = .nan
+        #expect(FSRS.preview(broken, at: now)[.good]!.difficulty == FSRS.initDifficulty(.good))
+    }
 }

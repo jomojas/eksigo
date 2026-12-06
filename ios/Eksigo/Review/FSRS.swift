@@ -23,8 +23,26 @@ nonisolated enum FSRS {
         /// A word never reviewed (the desktop's `card_of` for a missing card).
         static func new(at now: Date) -> Card { Card(due: now, last_review: now) }
 
+        /// A last review in the future (another device's clock ahead, or this one's put back) counts as just now.
         func retrievability(at now: Date) -> Double {
-            state == .New ? 0 : forgettingCurve(Double(days(from: last_review, to: now)), stability)
+            guard state != .New, stability.isFinite, stability > 0 else { return 0 }
+            let r = forgettingCurve(Double(max(0, days(from: last_review, to: now))), stability)
+            return r.isFinite ? min(max(r, 0), 1) : 0
+        }
+
+        /// The card as it can be scheduled: one reviewed before whose stability or difficulty can't be used (not a
+        /// number, or none) starts again as a new card; difficulty stays between 1 and 10.
+        var repaired: Card {
+            guard state != .New else { return self }
+            var c = self
+            guard stability.isFinite, stability > 0, difficulty.isFinite else {
+                c.state = .New
+                c.stability = 0
+                c.difficulty = 0
+                return c
+            }
+            c.difficulty = min(max(difficulty, 1), 10)
+            return c
         }
     }
 
@@ -48,6 +66,8 @@ nonisolated enum FSRS {
 
     static func nextInterval(_ stability: Double) -> Double {
         let i = (stability / factor * (pow(requestRetention, 1 / decay) - 1)).rounded()
+        // Never NaN or infinite: the interval becomes whole days.
+        guard !i.isNaN else { return 1 }
         return min(max(i, 1), maximumInterval)
     }
 
@@ -73,8 +93,9 @@ nonisolated enum FSRS {
 
     /// The card after each of the four answers, now.
     static func preview(_ card: Card, at now: Date) -> [Rating: Card] {
+        let card = card.repaired
         var current = card
-        current.elapsed_days = card.state == .New ? 0 : days(from: card.last_review, to: now)
+        current.elapsed_days = card.state == .New ? 0 : max(0, days(from: card.last_review, to: now))
         current.last_review = now
         current.reps += 1
         var next = Dictionary(uniqueKeysWithValues: Rating.allCases.map { ($0, current) })
@@ -124,7 +145,7 @@ nonisolated enum FSRS {
 
     /// "I know this": Known at once, back in a year to check (the desktop's `know`).
     static func known(_ card: Card, at now: Date) -> Card {
-        var c = card
+        var c = card.repaired
         c.state = .Review
         c.stability = max(c.stability, 365)
         c.difficulty = c.difficulty > 0 ? c.difficulty : 5

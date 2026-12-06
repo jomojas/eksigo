@@ -12,12 +12,15 @@ final class RecordStore {
     private(set) var version = 0
     /// Called after a change worth sending soon (words and reviews; listening goes with the next sync).
     @ObservationIgnored var onChange: (() -> Void)?
+    /// Writes the changes to disk (replaced in tests, to fail).
+    @ObservationIgnored var save: () throws -> Void
 
     /// This phone in `day` records, so the devices' days add up.
     let device: String
 
     init(context: ModelContext, defaults: UserDefaults = .standard) {
         self.context = context
+        save = { try context.save() }
         if let d = defaults.string(forKey: "sync.device"), !d.isEmpty {
             device = d
         } else {
@@ -121,7 +124,7 @@ final class RecordStore {
 
     private func changed(soon: Bool) {
         version += 1
-        try? context.save()
+        try? save()
         if soon { onChange?() }
     }
 
@@ -174,25 +177,30 @@ final class RecordStore {
 
     // MARK: From the server
 
-    /// The other devices' changes. One changed here since, and later, stays as it is and is sent.
-    func apply(_ incoming: [SyncChange]) {
+    /// The other devices' changes. One changed here since, and later, stays as it is and is sent. Throws when they
+    /// couldn't be written to disk: then the sync doesn't move on past them, and they come again next time.
+    func apply(_ incoming: [SyncChange]) throws {
         guard !incoming.isEmpty else { return }
         for c in incoming {
             let id = SyncRecord.id(c.kind, c.key)
             let here = byId[id]
-            // A word changed on both: the newer copy wins, and each keeps the other's sentences (DESIGN.md section 7).
-            if let here, here.dirty, !here.deleted, !c.deleted, c.kind == "word", let theirs = c.data?.value as? [String: Any] {
+            // A word here and from elsewhere: the newer copy wins, and each keeps the other's sentences (DESIGN.md
+            // section 7). The computer sends a word too large without its oldest sentences or with shortened texts;
+            // what this phone has of them stays.
+            if let here, !here.deleted, !c.deleted, c.kind == "word", let theirs = c.data?.value as? [String: Any] {
                 let mine = here.json
-                if here.changedAt > c.changedAt {
+                if here.dirty && here.changedAt > c.changedAt {
                     let merged = Self.mergingSentences(mine, from: theirs)
                     here.data = (try? JSONSerialization.data(withJSONObject: merged, options: [.sortedKeys])) ?? here.data
                 } else {
-                    let merged = Self.mergingSentences(theirs, from: mine)
+                    let merged = Self.mergingWord(theirs, keeping: mine)
                     here.data = (try? JSONSerialization.data(withJSONObject: merged, options: [.sortedKeys])) ?? here.data
-                    // Only what came: nothing more to send. Otherwise this phone's sentences go back, as the newest copy.
-                    let same = AnyJSON(merged) == AnyJSON(theirs)
-                    here.changedAt = same ? c.changedAt : c.changedAt + 1
-                    here.dirty = !same
+                    // Sent back, as the newest copy, only when a sentence was practised here since and the copy that
+                    // came doesn't know: sentences and texts it only left out to fit stay here and aren't sent again
+                    // (the computer keeps its own), so the two never send each other the same word over and over.
+                    let newer = here.dirty && Self.practisedLater(mine, than: theirs)
+                    here.changedAt = newer ? c.changedAt + 1 : c.changedAt
+                    here.dirty = newer
                 }
                 continue
             }
@@ -216,7 +224,37 @@ final class RecordStore {
                 byId[id] = r
             }
         }
-        changed(soon: false)
+        version += 1
+        try save()
+    }
+
+    /// The most a record may take on the server is 16 KB; the computer keeps its words a little under.
+    static let maxRecord = 15 * 1024
+
+    /// A word that came, with what this phone has of it that the copy left out to fit (the desktop's `apply_word`):
+    /// the sentences only here, and a meaning, note or explanation that the copy has only the start of.
+    static func mergingWord(_ theirs: [String: Any], keeping mine: [String: Any]) -> [String: Any] {
+        var out = mergingSentences(theirs, from: mine)
+        // Only a copy near the limit may have been shortened.
+        let size = (try? JSONSerialization.data(withJSONObject: theirs))?.count ?? 0
+        guard size + 512 >= maxRecord else { return out }
+        for field in ["meaning", "note", "explanation"] {
+            guard let full = mine[field] as? String else { continue }
+            let came = theirs[field] as? String ?? ""
+            if full.count > came.count && full.hasPrefix(came) { out[field] = full }
+        }
+        return out
+    }
+
+    /// A sentence both copies have was practised later in `mine`.
+    static func practisedLater(_ mine: [String: Any], than theirs: [String: Any]) -> Bool {
+        func id(_ c: [String: Any]) -> String { "\((c["idx"] as? NSNumber)?.intValue ?? 0)|\(c["sentence"] as? String ?? "")" }
+        var at: [String: Int64] = [:]
+        for c in theirs["contexts"] as? [[String: Any]] ?? [] { at[id(c)] = (c["practisedAt"] as? NSNumber)?.int64Value ?? 0 }
+        return (mine["contexts"] as? [[String: Any]] ?? []).contains { c in
+            guard let theirs = at[id(c)] else { return false }
+            return ((c["practisedAt"] as? NSNumber)?.int64Value ?? 0) > theirs
+        }
     }
 
     /// `word` with the sentences only `other` has added (after its own), and each sentence practised at the later time.
@@ -241,7 +279,7 @@ final class RecordStore {
     }
 
     /// The server took these changes: they're no longer dirty, unless they changed again meanwhile.
-    func sent(_ changes: [SyncChange]) {
+    func sent(_ changes: [SyncChange]) throws {
         for c in changes {
             let id = SyncRecord.id(c.kind, c.key)
             guard let r = byId[id], r.changedAt == c.changedAt else { continue }
@@ -252,17 +290,17 @@ final class RecordStore {
                 r.dirty = false
             }
         }
-        try? context.save()
+        try save()
     }
 
     /// Everything is to be sent again (the server lost its copy).
-    func markAllDirty() {
+    func markAllDirty() throws {
         for r in byId.values { r.dirty = true }
-        try? context.save()
+        try save()
     }
 
     /// Another account signed in: what came from the old one goes; this phone's listening and days stay, to be sent.
-    func startOver() {
+    func startOver() throws {
         for (id, r) in byId {
             let mine = r.kind == "listen" || (r.kind == "day" && r.key.hasSuffix("|\(device)"))
             if mine {
@@ -272,7 +310,8 @@ final class RecordStore {
                 byId[id] = nil
             }
         }
-        changed(soon: false)
+        version += 1
+        try save()
     }
 }
 

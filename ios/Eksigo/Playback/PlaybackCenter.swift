@@ -119,6 +119,8 @@ final class PlaybackCenter {
         let record = Store.record(for: episode, in: context)
         let url = localFile(record) ?? episode.audioUrl
         if loadedURL != url { load(url, at: position) }
+        // Played to the end (or marked played) and started again: it's being listened to again.
+        if record.played { record.played = false }
         activate()
         player.playImmediately(atRate: rate)
         isPlaying = true
@@ -135,6 +137,9 @@ final class PlaybackCenter {
     }
 
     @ObservationIgnored private var seeking = false
+
+    /// Where the loaded file is now (the tests read it).
+    var playhead: Double { player.currentTime().seconds }
 
     func skip(_ seconds: Double) { seek(to: position + seconds) }
 
@@ -232,6 +237,8 @@ final class PlaybackCenter {
         saveProgress(force: true)
         record.position = 0
         position = 0
+        // Play again starts at the beginning, where the player shows it, not at the end where it stopped.
+        if loadedURL != nil { player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) }
         let stop = sleepAtEnd
         sleepAtEnd = false
         removeOldDownloads()
@@ -431,10 +438,7 @@ final class PlaybackCenter {
 
     // MARK: System
 
-    private func activate() {
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
-        try? AVAudioSession.sharedInstance().setActive(true)
-    }
+    private func activate() { AudioSession.activate() }
 
     private func restoreLast() {
         guard let key = UserDefaults.standard.string(forKey: "lastEpisode"),
@@ -588,4 +592,15 @@ final class PlaybackCenter {
 /// The lock screen asks for the image on a background queue, so the closure must not be main-actor isolated.
 nonisolated private func lockScreenArtwork(_ image: UIImage) -> MPMediaItemArtwork {
     MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
+}
+
+/// The audio session, for episodes and sentences alike. Turning it on can block for a moment (Apple warns of a hang
+/// on the main thread), so that happens on a queue of its own; the category is set first, before anything plays.
+nonisolated enum AudioSession {
+    private static let queue = DispatchQueue(label: "com.eksigo.app.audio-session", qos: .userInitiated)
+
+    static func activate() {
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+        queue.async { try? AVAudioSession.sharedInstance().setActive(true) }
+    }
 }

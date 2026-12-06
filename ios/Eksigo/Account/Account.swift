@@ -32,9 +32,12 @@ final class Account {
         if user == nil { restore() }
         guard let token = Keychain.token else { return }
         do {
-            set(try await API.shared.me(token: token))
+            let user = try await API.shared.me(token: token)
+            // Signed out, or into another account, while it was asked: the answer is the old session's.
+            guard Keychain.token == token else { return }
+            set(user)
         } catch let e as APIError where e.signedOut {
-            forget()
+            forget(token: token)
         } catch {}
     }
 
@@ -81,14 +84,15 @@ final class Account {
 
     /// Signs out here; words and history stay on this phone.
     func signOut() async {
-        if let token = Keychain.token { try? await API.shared.signOut(token: token) }
-        forget()
+        guard let token = Keychain.token else { return forget() }
+        try? await API.shared.signOut(token: token)
+        forget(token: token)
     }
 
     func deleteAccount() async throws {
         guard let token = Keychain.token else { return forget() }
         try await API.shared.deleteAccount(token: token)
-        forget()
+        forget(token: token)
     }
 
     // MARK: Storage
@@ -108,6 +112,13 @@ final class Account {
         Keychain.token = nil
         user = nil
         UserDefaults.standard.removeObject(forKey: "accountUser")
+    }
+
+    /// Forgets the session of `token` only if it's still this phone's: an answer that comes after another sign-in
+    /// doesn't sign out the newer session.
+    func forget(token: String) {
+        guard Keychain.token == token else { return }
+        forget()
     }
 
     var initial: String { String((user?.name?.trimmingCharacters(in: .whitespaces).first ?? user?.email?.first ?? "E")).uppercased() }

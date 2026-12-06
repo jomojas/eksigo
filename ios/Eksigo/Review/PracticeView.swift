@@ -22,6 +22,8 @@ struct PracticeView: View {
     /// Each word's first answer in this session: true when it was known (a second try doesn't change it).
     @State private var results: [String: Bool] = [:]
     @State private var againCount: [String: Int] = [:]
+    /// Checking the sentences' files; stopped when the practice closes, so no sentence starts after it.
+    @State private var preparing: Task<Void, Never>?
 
     private static let maxAgain = 2
     /// How far a card goes before it counts as swiped.
@@ -55,7 +57,11 @@ struct PracticeView: View {
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .sensoryFeedback(.impact(weight: .light), trigger: pos)
         .onAppear(perform: load)
-        .onDisappear { clips.stop() }
+        .onDisappear {
+            preparing?.cancel()
+            preparing = nil
+            clips.stop()
+        }
     }
 
     // MARK: Pieces
@@ -159,9 +165,12 @@ struct PracticeView: View {
         if queue.isEmpty && ui.reviewAhead { queue = PracticeRules.ahead(words: store.words, now: now, random: &rng) }
         ui.reviewAhead = false
         loaded = true
-        Task {
+        preparing?.cancel()
+        preparing = Task {
             // Whether each sentence plays here decides its card, so the files are checked before the first one.
             await clips.prepare(queue.map(\.context))
+            guard !Task.isCancelled else { return }
+            preparing = nil
             for i in queue.indices { queue[i].heard = clips.canPlay(queue[i].context) }
             ready = true
             cardShown()
@@ -222,7 +231,7 @@ struct PracticeView: View {
             var again = item
             if let w = store.word(item.word.key) {
                 var rng = SystemRandomNumberGenerator()
-                again = PracticeRules.item(w, all: store.words, now: Int(Date.now.timeIntervalSince1970), random: &rng) ?? item
+                again = PracticeRules.item(w, all: store.words, now: Int(Date.now.timeIntervalSince1970), random: &rng)
                 again.heard = clips.canPlay(again.context)
             }
             queue.append(again)

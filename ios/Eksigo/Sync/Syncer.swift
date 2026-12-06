@@ -90,12 +90,12 @@ final class Syncer {
         }
     }
 
-    private var cursorKey: String { "sync.cursor" }
+    static let cursorKey = "sync.cursor"
 
     /// The kinds the server takes (backend/app/sync.py `KINDS`).
     static let kinds: Set<String> = ["word", "review", "missed", "practice", "day", "listen"]
     /// The most a record may take on the server is 16 KB; kept a little under.
-    static let maxRecord = 15 * 1024
+    static let maxRecord = RecordStore.maxRecord
 
     /// A record as it can be sent: a word too large loses its oldest sentences in what is sent (as the computer does;
     /// they stay on this phone). Nil when it can't be made small enough.
@@ -111,20 +111,36 @@ final class Syncer {
         return size(j) > maxRecord ? nil : j
     }
 
+    /// This phone couldn't write what came to disk (full storage): the sync stops there and tries again later.
+    struct SaveFailed: Error {}
+
+    /// One answer of the server: what it took is no longer dirty, what came is kept here, and only then does the
+    /// cursor move on. When it couldn't be kept, the cursor stays and the same changes come again next time.
+    static func take(_ answer: API.SyncAnswer, for part: [SyncChange], into store: RecordStore, defaults: UserDefaults) throws {
+        do {
+            let came = Set(answer.changes.map { SyncRecord.id($0.kind, $0.key) })
+            try store.sent(part.filter { !came.contains(SyncRecord.id($0.kind, $0.key)) })
+            try store.apply(answer.changes)
+        } catch {
+            throw SaveFailed()
+        }
+        defaults.set(NSNumber(value: answer.cursor), forKey: cursorKey)
+    }
+
     private func runOnce() async {
         guard let token = account.token, let user = account.user else { return }
         state = .syncing
-        // Another account than last time: start over with it.
-        if defaults.object(forKey: "sync.account") as? Int != user.id {
-            store.startOver()
-            defaults.removeObject(forKey: cursorKey)
-            defaults.removeObject(forKey: "sync.last")
-            last = nil
-            defaults.set(user.id, forKey: "sync.account")
-        }
         do {
+            // Another account than last time: start over with it.
+            if defaults.object(forKey: "sync.account") as? Int != user.id {
+                do { try store.startOver() } catch { throw SaveFailed() }
+                defaults.removeObject(forKey: Self.cursorKey)
+                defaults.removeObject(forKey: "sync.last")
+                last = nil
+                defaults.set(user.id, forKey: "sync.account")
+            }
             for _ in 0..<2 {
-                var since = (defaults.object(forKey: cursorKey) as? NSNumber)?.int64Value ?? 0
+                var since = (defaults.object(forKey: Self.cursorKey) as? NSNumber)?.int64Value ?? 0
                 let outgoing = store.records(dirtyOnly: true).compactMap { r -> SyncChange? in
                     guard Self.kinds.contains(r.kind) else { return nil }
                     if r.deleted { return SyncChange(kind: r.kind, key: r.key, changedAt: r.changedAt, deleted: true) }
@@ -137,35 +153,42 @@ final class Syncer {
                 while true {
                     let part = Array(outgoing[min(start, outgoing.count)..<min(start + Self.chunk, outgoing.count)])
                     let answer = try await API.shared.sync(token: token, since: since, changes: part)
+                    // Signed out, or into another account, while it was on its way: the answer is the old session's.
+                    guard account.token == token else { return }
                     start += Self.chunk
                     reset = reset || answer.reset == true
-                    since = answer.cursor
                     // What the server took is no longer dirty; what it refused comes back newer and is applied.
-                    let came = Set(answer.changes.map { SyncRecord.id($0.kind, $0.key) })
-                    store.sent(part.filter { !came.contains(SyncRecord.id($0.kind, $0.key)) })
-                    store.apply(answer.changes)
-                    defaults.set(NSNumber(value: since), forKey: cursorKey)
+                    try Self.take(answer, for: part, into: store, defaults: defaults)
+                    since = answer.cursor
                     if start >= outgoing.count && !answer.more { break }
                 }
                 guard reset else { break }
                 // The server lost its copy: send everything again.
-                store.markAllDirty()
-                defaults.removeObject(forKey: cursorKey)
+                do { try store.markAllDirty() } catch { throw SaveFailed() }
+                defaults.removeObject(forKey: Self.cursorKey)
             }
             last = .now
             defaults.set(Date.now.timeIntervalSince1970, forKey: "sync.last")
             state = .synced
             retryDelay = 0
-        } catch let e as APIError where e.signedOut {
-            account.forget()
-            state = .off
-        } catch let e as APIError {
-            state = .failed(e.localizedDescription)
-            // The server had a problem; a full account won't get room by itself.
-            if e.status >= 500 { retryLater() }
         } catch {
-            state = .failed(L("Couldn't reach Eksigo. Your changes are kept here and sync when the connection is back."))
-            retryLater()
+            // The session changed meanwhile: what went wrong was the old one's.
+            guard account.token == token else { return }
+            switch error {
+            case let e as APIError where e.signedOut:
+                account.forget(token: token)
+                state = .off
+            case let e as APIError:
+                state = .failed(e.localizedDescription)
+                // The server had a problem; a full account won't get room by itself.
+                if e.status >= 500 { retryLater() }
+            case is SaveFailed:
+                state = .failed(L("Couldn't save the changes on this iPhone. Sync tries again soon."))
+                retryLater()
+            default:
+                state = .failed(L("Couldn't reach Eksigo. Your changes are kept here and sync when the connection is back."))
+                retryLater()
+            }
         }
     }
 }
