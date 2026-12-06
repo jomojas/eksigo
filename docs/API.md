@@ -28,10 +28,11 @@ Every error has the same shape:
 
 ### `POST /v1/auth/apple`
 ```json
-{"identity_token": "<Apple identity token>", "nonce": "<raw nonce>", "name": "Mei Lin"}
+{"identity_token": "<Apple identity token>", "nonce": "<raw nonce>", "name": "Mei Lin", "authorization_code": "<Apple authorization code>"}
 ```
 - **`nonce`:** the raw value whose SHA-256 the app put into Apple's request.
 - **`name`:** optional. Apple gives it only on the first sign-in, and the server keeps it.
+- **`authorization_code`:** optional (older app versions don't send it). With a Sign in with Apple key, the server trades it at Apple for a refresh token, under the token's audience (the app's bundle ID), and revokes that when the account is deleted. A failed trade doesn't fail the sign-in.
 
 Returns `{"token": "...", "user": User}`.
 

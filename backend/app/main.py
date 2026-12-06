@@ -28,6 +28,9 @@ class AppleSignIn(BaseModel):
     nonce: str | None = Field(default=None, max_length=200)
     # Apple gives the app the name only on the very first sign-in.
     name: str | None = Field(default=None, max_length=100)
+    # The sign-in's authorization code, traded for a token Apple revokes when the account is deleted. Older iPhone
+    # versions don't send it.
+    authorization_code: str | None = Field(default=None, max_length=2000)
 
 
 class GoogleSignIn(BaseModel):
@@ -104,6 +107,11 @@ def create_app(settings: Settings | None = None, cfg: Config | None = None) -> F
     def sign_in_apple(conn: DB, body: AppleSignIn):
         claims = auth.verify_apple_token(body.identity_token, body.nonce, cfg, apple_keys)
         user_id = auth.upsert_apple_user(conn, claims["sub"], claims.get("email"), (body.name or "").strip() or None)
+        # The code is the app's: its client ID is the token's audience (the bundle ID, checked against apple_audiences).
+        aud = claims.get("aud")
+        audiences = [aud] if isinstance(aud, str) else aud or []
+        client_id = next((a for a in audiences if a in cfg.auth.apple_audiences), "")
+        desktop_auth.save_apple_code(conn, cfg, settings, user_id, body.authorization_code, client_id)
         return signed_in(conn, auth.create_session(conn, user_id))
 
     @app.post("/v1/auth/google")

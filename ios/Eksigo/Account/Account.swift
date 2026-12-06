@@ -54,7 +54,9 @@ final class Account {
             throw APIError(status: 0, message: L("Apple didn't return a sign-in token."))
         }
         let name = credential.fullName.map { PersonNameComponentsFormatter.localizedString(from: $0, style: .default) }
-        let session = try await API.shared.signInWithApple(identityToken: token, nonce: nonce, name: name?.isEmpty == true ? nil : name)
+        let code = credential.authorizationCode.flatMap { String(data: $0, encoding: .utf8) }
+        let session = try await API.shared.signInWithApple(identityToken: token, nonce: nonce, name: name?.isEmpty == true ? nil : name,
+                                                           authorizationCode: code)
         nonce = nil
         start(session)
     }

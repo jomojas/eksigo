@@ -191,3 +191,56 @@ def test_the_done_page(client):
     assert "You're signed in" in ok.text and "Signed in with Google" in ok.text
     failed = client.get("/v1/auth/done", params={"provider": "apple"})
     assert "Apple didn't confirm" in failed.text
+
+
+# ---------------------------------------------------------------- the iPhone's Apple sign-in
+
+
+def test_iphone_apple_sign_in_trades_its_code_and_deleting_revokes(client, posts):
+    posts.answer = lambda url, data: {"refresh_token": "iphone-refresh"}
+    r = client.post("/v1/auth/apple", json={"identity_token": apple_token(sub="001.iphone"), "nonce": "n-1",
+                                            "authorization_code": "ios-code"})  # fmt: skip
+    assert r.status_code == 200, r.text
+    url, data = posts.calls[0]
+    # The code was given to the app: its bundle ID, without a return URL.
+    assert url == desktop_auth.APPLE_TOKEN and data["client_id"] == "com.eksigo.app" and data["code"] == "ios-code"
+    assert data["grant_type"] == "authorization_code" and "redirect_uri" not in data
+    secret = jwt.decode(data["client_secret"], options={"verify_signature": False})
+    assert secret["sub"] == "com.eksigo.app" and secret["iss"] == "TEAM123"
+
+    assert client.delete("/v1/me", headers=bearer(r.json()["token"])).status_code == 204
+    url, data = posts.calls[-1]
+    assert url == desktop_auth.APPLE_REVOKE and data["token"] == "iphone-refresh"
+    assert data["client_id"] == "com.eksigo.app"
+
+
+def test_iphone_apple_sign_in_without_a_code_still_works(client, posts):
+    r = client.post("/v1/auth/apple", json={"identity_token": apple_token(sub="001.old"), "nonce": "n-1"})
+    assert r.status_code == 200, r.text
+    assert posts.calls == []
+    # Nothing to revoke: deleting still works, and Apple isn't asked.
+    assert client.delete("/v1/me", headers=bearer(r.json()["token"])).status_code == 204
+    assert posts.calls == []
+
+
+def test_a_failed_code_trade_doesnt_fail_the_sign_in(client, posts, conn):
+    def refuse(url, data):
+        raise ValueError(f"{url}: 400 invalid_grant")
+
+    posts.answer = refuse
+    r = client.post("/v1/auth/apple", json={"identity_token": apple_token(sub="001.bad"), "nonce": "n-1",
+                                            "authorization_code": "used-code"})  # fmt: skip
+    assert r.status_code == 200, r.text
+    row = conn.execute("SELECT apple_refresh_token, apple_client_id FROM users WHERE apple_sub = '001.bad'").fetchone()
+    assert row["apple_refresh_token"] is None and row["apple_client_id"] is None
+    assert client.delete("/v1/me", headers=bearer(r.json()["token"])).status_code == 204
+    assert [u for u, _ in posts.calls] == [desktop_auth.APPLE_TOKEN]
+
+
+def test_without_an_apple_key_the_code_is_ignored(settings, cfg, monkeypatch, posts):
+    monkeypatch.setattr(auth.SigningKeys, "__init__", _init_keys)
+    with TestClient(create_app(settings, cfg)) as c:
+        r = c.post("/v1/auth/apple", json={"identity_token": apple_token(sub="001.nokey"), "nonce": "n-1",
+                                           "authorization_code": "ios-code"})  # fmt: skip
+    assert r.status_code == 200, r.text
+    assert posts.calls == []
