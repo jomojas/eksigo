@@ -145,16 +145,8 @@ def apple_user(conn: sqlite3.Connection, cfg: Config, settings: Settings, keys: 
     except (ValueError, AttributeError):
         pass
     user_id = auth.upsert_apple_user(conn, claims["sub"], claims.get("email"), name)
-    if apple_key_ready(cfg, settings) and form.get("code"):
-        try:
-            client_id = cfg.auth.apple_services_id
-            answer = http.post_form(APPLE_TOKEN, {"client_id": client_id, "client_secret": apple_secret(cfg, settings, client_id),
-                                                  "code": form["code"], "grant_type": "authorization_code",
-                                                  "redirect_uri": _callback(settings, "apple")})  # fmt: skip
-            if answer.get("refresh_token"):
-                auth.save_apple_refresh_token(conn, user_id, answer["refresh_token"], client_id)
-        except (ValueError, OSError) as e:  # signing in still works; only revoking on deletion is missed
-            log.warning("apple token exchange: %s", e)
+    client_id = cfg.auth.apple_services_id
+    save_apple_code(conn, cfg, settings, user_id, form.get("code"), client_id, _callback(settings, "apple"))
     return user_id
 
 
@@ -187,6 +179,25 @@ def apple_secret(cfg: Config, settings: Settings, client_id: str) -> str:
     now = int(time.time())
     claims = {"iss": cfg.auth.apple_team_id, "iat": now, "exp": now + 300, "aud": auth.APPLE_ISSUER, "sub": client_id}
     return jwt.encode(claims, settings.apple_private_key, algorithm="ES256", headers={"kid": cfg.auth.apple_key_id})
+
+
+def save_apple_code(conn: sqlite3.Connection, cfg: Config, settings: Settings, user_id: int, code: str | None,
+                    client_id: str, redirect_uri: str | None = None) -> None:  # fmt: skip
+    """Trade a sign-in's authorization code for Apple's refresh token, kept so deleting the account can revoke it.
+    `client_id` is the one the code was given to: the desktop's Services ID (with its return URL) or the iPhone app's
+    bundle ID (no return URL). Best effort: signing in works without it; only revoking on deletion is missed."""
+    if not code or not client_id or not apple_key_ready(cfg, settings):
+        return
+    try:
+        form = {"client_id": client_id, "client_secret": apple_secret(cfg, settings, client_id), "code": code,
+                "grant_type": "authorization_code"}  # fmt: skip
+        if redirect_uri:
+            form["redirect_uri"] = redirect_uri
+        answer = http.post_form(APPLE_TOKEN, form)
+        if answer.get("refresh_token"):
+            auth.save_apple_refresh_token(conn, user_id, answer["refresh_token"], client_id)
+    except (ValueError, OSError) as e:
+        log.warning("apple token exchange for %s: %s", client_id, e)
 
 
 def revoke_apple(cfg: Config, settings: Settings, user: sqlite3.Row) -> None:

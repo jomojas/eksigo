@@ -320,8 +320,7 @@ Accounts stay **optional** on every app. Listening on the phone and dictating on
 - **Where the session token lives:** the iPhone Keychain (this device only), and the macOS Keychain or Windows Credential Manager on the desktop. Never in a plain file.
 - **What the server stores:** the provider's user ID, the e-mail it shares, the name, the plan and the AI allowance use, plus the synced data in section 7.
 - **Sign out and delete:** in Settings on each app. Signing out or deleting leaves everything on the computer. Deleting removes the user, sessions, allowance use and synced data from the server (App Store guideline 5.1.1(v)).
-  - Desktop Apple sign-ins are also revoked at Apple, once the server has a Sign in with Apple key (`EKSIGO_APPLE_PRIVATE_KEY`).
-  - Still to do: the iPhone's Apple sign-ins (the app must send its authorization code).
+  - Apple sign-ins are also revoked at Apple, once the server has a Sign in with Apple key (`EKSIGO_APPLE_PRIVATE_KEY`): the desktop's through its Services ID, the iPhone's through the app's bundle ID (the app sends its authorization code with the sign-in).
 
 ---
 

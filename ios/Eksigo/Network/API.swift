@@ -39,8 +39,10 @@ nonisolated struct API: Sendable {
         let user: User
     }
 
-    func signInWithApple(identityToken: String, nonce: String?, name: String?) async throws -> Session {
-        try await post("auth/apple", ["identity_token": identityToken, "nonce": nonce, "name": name], token: nil)
+    /// `authorizationCode` lets the server revoke the sign-in at Apple when the account is deleted.
+    func signInWithApple(identityToken: String, nonce: String?, name: String?, authorizationCode: String?) async throws -> Session {
+        try await post("auth/apple", ["identity_token": identityToken, "nonce": nonce, "name": name,
+                                      "authorization_code": authorizationCode], token: nil)
     }
 
     func signInWithGoogle(idToken: String) async throws -> Session {
