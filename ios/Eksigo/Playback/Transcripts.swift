@@ -167,7 +167,10 @@ final class Transcripts {
                     if upTo.isFinite { self.transcript?.upTo = upTo }
                 }
                 if let self, self.key == key, !pending.isEmpty {
-                    self.transcript?.sentences.append(Transcript.Sentence(id: self.transcript?.sentences.count ?? 0, words: pending))
+                    // The id is read first: reading `transcript` inside the append, while it is being changed, stops
+                    // the app (Swift's exclusive access check) when an episode's transcript is finished.
+                    let id = self.transcript?.sentences.count ?? 0
+                    self.transcript?.sentences.append(Transcript.Sentence(id: id, words: pending))
                 }
             }
             if let last = try await analyzer.analyzeSequence(from: audio) {
