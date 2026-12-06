@@ -86,6 +86,12 @@ final class Transcripts {
     private(set) var supported = false
 
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// The number of the run in progress: work from an older run changes nothing.
+    @ObservationIgnored private var run = 0
+    /// The file the run in progress reads.
+    @ObservationIgnored private var running: (url: URL, bytes: Int64?)?
+    /// The finished transcript couldn't be saved yet.
+    @ObservationIgnored private var unsaved = false
     @ObservationIgnored private let log = Logger(subsystem: "com.eksigo.app", category: "transcripts")
 
     nonisolated static var dir: URL { URL.applicationSupportDirectory.appending(path: "transcripts", directoryHint: .isDirectory) }
@@ -115,41 +121,77 @@ final class Transcripts {
             transcript = Self.load(episode.key)
         }
         guard let file else {
-            // Streaming: only the episode's own file gives the right times, so it is downloaded first.
+            // The download was removed (its transcript went with it) or the episode streams: only the episode's own
+            // file gives the right times, so it is downloaded first.
+            if task != nil {
+                cancelRun()
+                transcript = Self.load(episode.key)
+                state = .idle
+            }
             if transcript?.done != true { state = .needsFile }
             return
         }
         let bytes = file.bytes ?? Self.size(file.url)
         if let t = transcript, t.bytes == bytes, t.done {
+            cancelRun()
+            if unsaved { keep(t, key: episode.key) }
             state = .done
             return
         }
-        guard task == nil else { return }
+        // Already being made from this very file.
+        if task != nil, running?.url == file.url, running?.bytes == bytes { return }
+        cancelRun()
         transcript = Transcript(bytes: bytes)
         state = .working
-        let key = episode.key
         if #available(iOS 26.0, *) {
-            task = Task { await make(key: key, file: file.url, bytes: bytes) }
+            run += 1
+            let run = run, key = episode.key
+            running = (file.url, bytes)
+            task = Task { await make(run: run, key: key, file: file.url) }
         }
     }
 
     private func stop() {
-        task?.cancel()
-        task = nil
+        cancelRun()
+        if unsaved, let key, let t = transcript, t.done { keep(t, key: key) }
+        unsaved = false
         key = nil
         transcript = nil
         state = .idle
     }
 
+    /// Ends the run in progress: whatever it still delivers is ignored, since each run checks its number.
+    private func cancelRun() {
+        run += 1
+        task?.cancel()
+        task = nil
+        running = nil
+    }
+
+    /// Whether `run` is still the one wanted: an episode switch, a removed download or a new file starts another.
+    private func current(_ run: Int) -> Bool { self.run == run && !Task.isCancelled }
+
     @available(iOS 26.0, *)
-    private func make(key: String, file: URL, bytes: Int64?) async {
+    private func make(run: Int, key: String, file: URL) async {
+        defer {
+            if self.run == run {
+                task = nil
+                running = nil
+            }
+        }
         do {
-            guard let locale = await Self.englishLocale() else { state = .idle; return }
+            guard let locale = await Self.englishLocale() else {
+                if current(run) { state = .idle }
+                return
+            }
+            guard current(run) else { return }
             let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [],
                                                 attributeOptions: [.audioTimeRange])
             if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+                guard current(run) else { return }
                 state = .preparingModel
                 try await request.downloadAndInstall()
+                guard current(run) else { return }
                 state = .working
             }
             let audio = try AVAudioFile(forReading: file)
@@ -158,34 +200,60 @@ final class Transcripts {
             let reader = Task { [weak self] in
                 var pending: [Transcript.Word] = []
                 for try await result in transcriber.results {
+                    guard let self, self.run == run else { return }
                     pending += Self.words(result.text)
-                    let (sentences, rest) = Transcript.sentences(from: pending, startingAt: self?.transcript?.sentences.count ?? 0)
+                    let next = self.transcript?.sentences.count ?? 0
+                    let (sentences, rest) = Transcript.sentences(from: pending, startingAt: next)
                     pending = rest
-                    let upTo = result.range.end.seconds
-                    guard let self, self.key == key else { return }
                     self.transcript?.sentences += sentences
+                    let upTo = result.range.end.seconds
                     if upTo.isFinite { self.transcript?.upTo = upTo }
                 }
-                if let self, self.key == key, !pending.isEmpty {
-                    self.transcript?.sentences.append(Transcript.Sentence(id: self.transcript?.sentences.count ?? 0, words: pending))
+                guard let self, self.run == run, !pending.isEmpty else { return }
+                // The id is read first: reading `transcript` inside the append, while it is being changed, stops the
+                // app (Swift's exclusive access check).
+                let next = self.transcript?.sentences.count ?? 0
+                self.transcript?.sentences.append(Transcript.Sentence(id: next, words: pending))
+            }
+            do {
+                try await withTaskCancellationHandler {
+                    if let last = try await analyzer.analyzeSequence(from: audio) {
+                        try await analyzer.finalizeAndFinish(through: last)
+                    } else {
+                        await analyzer.cancelAndFinishNow()
+                    }
+                    try await reader.value
+                } onCancel: {
+                    reader.cancel()
                 }
-            }
-            if let last = try await analyzer.analyzeSequence(from: audio) {
-                try await analyzer.finalizeAndFinish(through: last)
-            } else {
+            } catch {
+                // Stopped or failed: the analyzer stops reading the file and the reader ends with it.
+                reader.cancel()
                 await analyzer.cancelAndFinishNow()
+                throw error
             }
-            try await reader.value
-            guard self.key == key, !Task.isCancelled else { return }
-            transcript?.done = true
-            if let t = transcript { Self.save(t, key: key) }
+            guard current(run), var t = transcript else { return }
+            t.done = true
+            transcript = t
+            keep(t, key: key)
             state = .done
         } catch is CancellationError {
         } catch {
             log.error("transcript failed: \(error.localizedDescription)")
-            if self.key == key { state = .failed(error.localizedDescription) }
+            if current(run) { state = .failed(error.localizedDescription) }
         }
-        if self.key == key { task = nil }
+    }
+
+    /// Saves a finished transcript; when that fails (a full phone), it is kept in memory and saved again later
+    /// instead of being made again from the file.
+    private func keep(_ t: Transcript, key: String) {
+        do {
+            try Self.save(t, key: key)
+            if self.key == key { unsaved = false }
+        } catch {
+            log.error("transcript not saved: \(error.localizedDescription)")
+            if self.key == key { unsaved = true }
+        }
     }
 
     /// The words of a result, each with its time.
@@ -194,19 +262,19 @@ final class Transcripts {
         var out: [Transcript.Word] = []
         for run in text.runs {
             guard let range = run[AttributeScopes.SpeechAttributes.TimeRangeAttribute.self] else { continue }
-            let piece = String(text[run.range].characters)
-            for (i, part) in piece.split(whereSeparator: \.isWhitespace).enumerated() {
-                let start = range.start.seconds, end = range.end.seconds
-                guard start.isFinite, end.isFinite else { continue }
-                // A run is normally one word; when it holds more, they share its time in turn.
-                if i == 0 || out.isEmpty {
-                    out.append(Transcript.Word(text: String(part), start: start, end: end))
-                } else {
-                    out.append(Transcript.Word(text: String(part), start: out[out.count - 1].end, end: end))
-                }
-            }
+            let parts = String(text[run.range].characters).split(whereSeparator: \.isWhitespace).map(String.init)
+            out += spread(parts, start: range.start.seconds, end: range.end.seconds)
         }
         return out
+    }
+
+    /// The words of one timed run: normally one word; when it holds more, they share its time in turn.
+    nonisolated static func spread(_ parts: [String], start: Double, end: Double) -> [Transcript.Word] {
+        guard !parts.isEmpty, start.isFinite, end.isFinite else { return [] }
+        let step = max(0, end - start) / Double(parts.count)
+        return parts.enumerated().map { i, part in
+            Transcript.Word(text: part, start: start + step * Double(i), end: start + step * Double(i + 1))
+        }
     }
 
     @available(iOS 26.0, *)
@@ -229,9 +297,9 @@ final class Transcripts {
         try? FileManager.default.removeItem(at: url(key))
     }
 
-    nonisolated private static func save(_ t: Transcript, key: String) {
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(t).write(to: url(key), options: .atomic)
+    nonisolated private static func save(_ t: Transcript, key: String) throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try JSONEncoder().encode(t).write(to: url(key), options: .atomic)
     }
 
     nonisolated private static func size(_ url: URL) -> Int64? {

@@ -35,4 +35,18 @@ struct TranscriptTests {
         #expect(t.index(at: 99) == 2)
         #expect(Transcript().index(at: 3) == nil)
     }
+
+    @Test func wordsSharingATimedRunShareItsTime() {
+        let words = Transcripts.spread(["hello", "there", "world"], start: 1, end: 2.5)
+        #expect(words.map(\.text) == ["hello", "there", "world"])
+        #expect(words.map(\.start) == [1, 1.5, 2])
+        #expect(words.map(\.end) == [1.5, 2, 2.5])
+        #expect(words.allSatisfy { $0.end > $0.start })
+    }
+
+    @Test func aRunWithoutATimeGivesNoWords() {
+        #expect(Transcripts.spread(["a"], start: .nan, end: 1).isEmpty)
+        #expect(Transcripts.spread([], start: 0, end: 1).isEmpty)
+        #expect(Transcripts.spread(["a", "b"], start: 2, end: 1).map(\.end) == [2, 2])
+    }
 }

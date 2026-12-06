@@ -26,7 +26,9 @@ struct RootView: View {
         .fullScreenCover(isPresented: $ui.showPlayer) { NowPlayingView() }
         // The transcript follows the episode playing; a streamed one downloads by itself on Wi-Fi, since only its own
         // file gives the right times.
-        .task(id: TranscriptWatch(key: center.episode?.key, file: center.episode.flatMap { center.isDownloaded($0) ? center.download(of: $0)?.url : nil },
+        .task(id: TranscriptWatch(key: center.episode?.key,
+                                  file: center.episode.flatMap { center.isDownloaded($0) ? center.download(of: $0)?.url : nil },
+                                  bytes: center.episode.flatMap { center.download(of: $0)?.bytes },
                                   cheap: center.cheapNetwork, supported: transcripts.supported)) {
             let file = center.episode.flatMap { center.download(of: $0) }
             transcripts.follow(center.episode, file: file)
@@ -77,6 +79,7 @@ private extension View {
 private struct TranscriptWatch: Hashable {
     let key: String?
     let file: URL?
+    let bytes: Int64?
     let cheap: Bool
     let supported: Bool
 }
