@@ -3,6 +3,7 @@
 // (a show's name, a word) comes back as it is.
 
 import { useEffect, useState } from "react";
+import { demoLanguage } from "./demo";
 import { es } from "./es";
 import { fr } from "./fr";
 import { ja } from "./ja";
@@ -31,6 +32,8 @@ const LOCALES: Record<Language, string> = { en: "en-GB", zh: "zh-CN", ja: "ja-JP
 const isLanguage = (v: string | null): v is Language => !!v && v in LOCALES;
 
 function stored(): UiLanguage {
+  const asked = demoLanguage();
+  if (isLanguage(asked)) return asked;
   try {
     const v = localStorage.getItem(KEY);
     return isLanguage(v) ? v : "system";

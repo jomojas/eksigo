@@ -160,6 +160,7 @@ export const ja: Record<string, string> = {
   "Add audio": "音声を追加",
   "Add audio or video": "音声・動画を追加",
   "Browser preview · no speech engine": "ブラウザプレビュー · 音声認識なし",
+  "Demo · sample data": "デモ · サンプルデータ",
   "Whisper · {backend} on this computer": "Whisper · このコンピュータの {backend}",
   "Syncing": "同期中",
   "Syncing…": "同期中…",

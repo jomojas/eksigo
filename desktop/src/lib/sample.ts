@@ -58,17 +58,32 @@ import type {
   SpeakExpression,
   SpeakTry,
 } from "./backend";
-import learnersJson from "../../src-tauri/data/learners.json";
+import { demo } from "./demo";
 
-type Learner = { appleId: string; title: string; author: string; feedUrl: string; artworkUrl: string; blurb: string };
+// Made-up shows with drawn covers, so the sample (and the demo on eksigo.com) never borrows a real show's name,
+// cover or words.
+const cover = (bg: string, fg: string, letters: string) =>
+  "data:image/svg+xml," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300"><rect width="300" height="300" fill="${bg}"/>` +
+      `<circle cx="236" cy="64" r="34" fill="${fg}" opacity=".18"/>` +
+      `<text x="28" y="262" font-family="Helvetica,Arial,sans-serif" font-size="104" font-weight="700" fill="${fg}">${letters}</text></svg>`,
+  );
 
-const learners: Listing[] = (learnersJson as Learner[]).map((l) => ({
-  appleId: l.appleId,
-  title: l.title,
-  author: l.author,
-  feedUrl: l.feedUrl,
-  artworkUrl: l.artworkUrl,
-  note: l.blurb,
+const learners: Listing[] = [
+  ["Slow Stories", "Short true stories, told slowly and clearly.", "#2f4a3a", "#e9f2dc", "Ss"],
+  ["Small Science", "One curious question about the world, in ten minutes.", "#1f3550", "#d8e8ff", "S²"],
+  ["Ordinary Money", "How everyday money works, without the jargon.", "#5a3a1e", "#ffe7c7", "O$"],
+  ["Morning Walks", "Two friends talk about life on the way to work.", "#4a2f52", "#f3dcff", "Mw"],
+  ["The Word Box", "One English expression a day, and where it comes from.", "#523030", "#ffdcdc", "Wb"],
+  ["Kitchen Table Talk", "Unscripted conversations at natural speed.", "#3d4a24", "#eef7c9", "Kt"],
+].map(([title, note, bg, fg, letters], i) => ({
+  appleId: `sample-${i + 1}`,
+  title,
+  author: title,
+  feedUrl: `https://example.com/show-${i + 1}.rss`,
+  artworkUrl: cover(bg, fg, letters),
+  note,
 }));
 
 const DAY = 86_400;
@@ -78,7 +93,7 @@ const shows: Show[] = [];
 const episodes: Episode[] = [];
 const items: Item[] = [];
 
-function makeShow(l: Listing, subscribed: boolean): Show {
+function makeShow(l: Listing, subscribed: boolean, titles: string[] = TITLES[0]): Show {
   const show: Show = {
     id: shows.length + 1,
     feedUrl: l.feedUrl ?? `https://example.com/${shows.length + 1}.rss`,
@@ -93,16 +108,6 @@ function makeShow(l: Listing, subscribed: boolean): Show {
     newCount: subscribed ? 1 : 0,
   };
   shows.push(show);
-  const titles = [
-    "Why mornings feel shorter in winter",
-    "Why small habits beat big plans",
-    "The case for doing one thing at a time",
-    "What a walk does to your thinking",
-    "Sleep, coffee and the afternoon dip",
-    "Saying no without feeling bad",
-    "The two-minute rule, tested",
-    "How octopuses taste with their arms",
-  ];
   titles.forEach((title, i) =>
     episodes.push({
       id: episodes.length + 1,
@@ -123,9 +128,14 @@ function makeShow(l: Listing, subscribed: boolean): Show {
   return show;
 }
 
-makeShow(learners[0], true);
-makeShow(learners[2], true);
-makeShow(learners[3], true);
+const TITLES = [
+  ["Why small habits beat big plans", "A market that only opens at dawn", "The town that gave up cars", "Letters to a stranger", "The last lighthouse keeper"],
+  ["How octopuses taste with their arms", "Why mornings feel shorter in winter", "What a walk does to your thinking", "Sleep, coffee and the afternoon dip", "Why cats knock things off tables"],
+  ["Why prices end in 99", "The quiet economics of public libraries", "Saying no to a bargain", "The two-minute rule, tested", "What a coffee really costs"],
+];
+makeShow(learners[0], true, TITLES[0]);
+makeShow(learners[1], true, TITLES[1]);
+makeShow(learners[2], true, TITLES[2]);
 
 function addItem(ep: Episode, state: Item["state"], lastPractisedDaysAgo: number | null): Item {
   const show = shows.find((s) => s.id === ep.showId)!;
@@ -154,17 +164,17 @@ function addItem(ep: Episode, state: Item["state"], lastPractisedDaysAgo: number
   return item;
 }
 
-addItem(episodes[1], "ready", 1);
-addItem(episodes[9], "ready", 3);
-addItem(episodes[17], "ready", null);
+addItem(episodes[0], "ready", 1);
+addItem(episodes[5], "ready", 3);
+addItem(episodes[10], "ready", null);
 items.push({
   id: items.length + 1,
   episodeId: null,
   showId: null,
-  title: "IELTS listening test 4.mp3",
+  title: "Listening test 4.mp3",
   source: "My files",
   ownFile: true,
-  path: "/Users/you/Music/IELTS listening test 4.mp3",
+  path: "/Users/you/Music/Listening test 4.mp3",
   bytes: 28_000_000,
   durationS: 1800,
   state: "ready",
@@ -180,17 +190,22 @@ items.push({
 
 // ---------- transcripts ----------
 
+// "Why small habits beat big plans", written for the sample.
 const SAMPLE_TEXT = [
-  "Hello, welcome to 6 Minute English from BBC Learning English.",
-  "I'm Phil. And I'm Georgie.",
-  "When was the last time you had a vaccination, and what was it for?",
-  "Many of us get vaccinations when we are children or when we go travelling.",
-  "But did you know that scientists have been developing vaccines that can be personalised?",
-  "They help your body keep itself clear of some specific cancer types.",
-  "Tom says that the development of the cancer vaccine has been a long time coming.",
-  "This means that it's taken a lot of time to achieve.",
-  "Tom also says there have been some false dawns.",
-  "An expression meaning that something looks like it's improving when it's actually not.",
+  "Most people wait for motivation, but it usually comes later.",
+  "You start a new habit full of energy, and a week later the plan begins to fade.",
+  "So today we're going to talk about why small steps work better than big plans.",
+  "Researchers followed a group of people who wanted to exercise more.",
+  "Half of them set ambitious goals, like running every single morning.",
+  "The other half promised to put on their running shoes, and nothing else.",
+  "Guess which group was still going after two months?",
+  "The small promise felt almost too easy, and that was the point.",
+  "Once the shoes were on, most people went for a run anyway.",
+  "When a habit is that small, you don't have to argue with yourself.",
+  "It also helps to tie the new habit to something you already do.",
+  "After I pour my morning coffee, I read one page of a book.",
+  "It sounds boring, but boring is exactly what lets you follow through.",
+  "Motivation arrives once you've already started, not before.",
 ];
 
 const transcripts = new Map<number, { state: TranscriptStatus["state"]; sentences: Sentence[]; doneMs: number }>();
@@ -250,14 +265,14 @@ const phonePicks = new Map<number, Map<number, boolean>>();
 // A few saved words, so My words and practice have something to show in a browser. Their episode isn't
 // in the sample Library, so practice reads them with the computer's voice.
 const SEED_WORDS: [string, string, number][] = [
-  ["false dawns", "虚假的希望；空欢喜", 8],
-  ["a long time coming", "姗姗来迟；酝酿已久", 6],
-  ["personalised", "个性化的；为个人定制的", 4],
-  ["vaccination", "接种疫苗", 2],
-  ["keep itself clear of", "使自身远离", 5],
-  ["achieve", "达到；实现", 7],
-  ["specific", "特定的；具体的", 5],
-  ["travelling", "旅行", 3],
+  ["follow through", "坚持到底；贯彻执行", 12],
+  ["fade", "逐渐消失；变淡", 1],
+  ["ambitious", "雄心勃勃的；野心大的", 4],
+  ["argue with yourself", "跟自己较劲", 9],
+  ["tie to", "把…与…联系起来", 10],
+  ["anyway", "反正；无论如何", 8],
+  ["the point", "关键；要点", 7],
+  ["pour", "倒（液体）", 11],
 ];
 const savedWords: SavedWord[] = SEED_WORDS.map(([text, meaning, idx], i) => {
   const sentence = SAMPLE_TEXT[idx];
@@ -276,7 +291,7 @@ const savedWords: SavedWord[] = SEED_WORDS.map(([text, meaning, idx], i) => {
     contexts: [
       {
         itemId: null,
-        itemTitle: "6 Minute English",
+        itemTitle: "Why small habits beat big plans",
         path: null,
         idx,
         sentence,
@@ -298,18 +313,22 @@ const looseWords = (t: string) =>
     .split(/[^\p{L}\p{N}'-]+/u)
     .map((w) => w.replace(/^['-]+|['-]+$/g, ""))
     .filter(Boolean);
-const SAMPLE_FORMS: Record<string, string> = { followed: "follow", arrives: "arrive", habits: "habit", talking: "talk" };
+const SAMPLE_FORMS: Record<string, string> = { followed: "follow", arrives: "arrive", habits: "habit", talking: "talk", promised: "promise" };
 const SAMPLE_DICT: Record<string, [string, string, string]> = {
   "follow through": ["", "坚持到底", ""],
   "talk about": ["/tɔ:k əˈbaut/", "讨论, 谈论; 考虑（做…）", ""],
   follow: ["/ˈfɒləʊ/", "v. 跟随, 接着, 遵循", "to travel behind, go after, come after"],
   arrive: ["/əˈraɪv/", "vi. 到达, 抵达", "reach a destination"],
   habit: ["/ˈhæbɪt/", "n. 习惯, 习性", "an established custom"],
-  welcome: ["/ˈwelkəm/", "n. 欢迎\nv. 欢迎\na. 受欢迎的", "the state of being welcome"],
-  minute: ["/ˈmɪnɪt/", "n. 分钟, 片刻", "a unit of time equal to 60 seconds"],
-  english: ["/ˈɪŋɡlɪʃ/", "n. 英语", "an Indo-European language"],
-  learning: ["/ˈlɜːnɪŋ/", "n. 学习, 学问", "the cognitive process of acquiring skill or knowledge"],
-  hello: ["/həˈləʊ/", "int. 你好", "an expression of greeting"],
+  motivation: ["/ˌməʊtɪˈveɪʃn/", "n. 动力, 积极性", "the reason or wish to do something"],
+  usually: ["/ˈjuːʒuəli/", "adv. 通常, 一般", "under normal conditions"],
+  fade: ["/feɪd/", "v. 逐渐消失, 变淡", "to slowly disappear"],
+  ambitious: ["/æmˈbɪʃəs/", "a. 雄心勃勃的", "having a strong wish to succeed"],
+  promise: ["/ˈprɒmɪs/", "n. 承诺\nv. 答应, 承诺", "a statement that you will do something"],
+  anyway: ["/ˈeniweɪ/", "adv. 反正, 无论如何", "in any case"],
+  argue: ["/ˈɑːɡjuː/", "v. 争论, 争辩", "to disagree in words"],
+  pour: ["/pɔː/", "v. 倒, 灌", "to make a liquid flow from a container"],
+  boring: ["/ˈbɔːrɪŋ/", "a. 无聊的, 乏味的", "not interesting"],
   to: ["/tuː/", "prep. 到, 向", ""],
   from: ["/frɒm/", "prep. 从, 来自", ""],
   talk: ["/tɔːk/", "v. 说话, 谈论", "exchange thoughts; talk with"],
@@ -839,7 +858,7 @@ export const sample = {
     return new Promise((resolve) => {
       const t = window.setTimeout(() => {
         cancelSampleSignIn = null;
-        sampleAccount = { id: 1, name: "Alex Lin", email: provider === "google" ? "alex.lin@gmail.com" : "x7k2@privaterelay.appleid.com", plan: "free", provider };
+        sampleAccount = { id: 1, name: "Alex Lin", email: provider === "google" ? "alex@example.com" : "x7k2@privaterelay.appleid.com", plan: "free", provider };
         emit("account", sampleAccount);
         resolve(sampleAccount);
       }, 2000);
@@ -862,7 +881,7 @@ export const sample = {
     return new Promise((resolve) => {
       const t = window.setTimeout(() => {
         cancelSampleAi = null;
-        sampleAi = { ...sampleAi, using: "chatgpt", chatgpt: { email: "alex.lin@gmail.com", plan: "plus", limited: false, reconnect: false, model: "gpt-5-mini", chosen: false } };
+        sampleAi = { ...sampleAi, using: "chatgpt", chatgpt: { email: "alex@example.com", plan: "plus", limited: false, reconnect: false, model: "gpt-5-mini", chosen: false } };
         emit("ai", sampleAi);
         resolve(sampleAi);
       }, 2000);
@@ -976,8 +995,8 @@ export const sample = {
     sampleAccount
       ? [
           { audioUrl: "https://sample/dawn.mp3", feedUrl: null, guid: null, title: "A market that only opens at dawn", show: "Slow Stories", artworkUrl: null, durationS: 1080, positionS: 1080, finished: true, listenedAt: Date.now() - 3 * 3600_000, practised: false },
-          { audioUrl: "https://sample/octopus.mp3", feedUrl: null, guid: null, title: "How octopuses taste with their arms", show: "City Science", artworkUrl: null, durationS: 1860, positionS: 724, finished: false, listenedAt: Date.now() - 4 * 3600_000, practised: false },
-          { audioUrl: "https://sample/libraries.mp3", feedUrl: null, guid: null, title: "The quiet economics of public libraries", show: "Money Talks", artworkUrl: null, durationS: 1620, positionS: 1620, finished: true, listenedAt: Date.now() - 26 * 3600_000, practised: true },
+          { audioUrl: "https://sample/octopus.mp3", feedUrl: null, guid: null, title: "How octopuses taste with their arms", show: "Small Science", artworkUrl: null, durationS: 1860, positionS: 724, finished: false, listenedAt: Date.now() - 4 * 3600_000, practised: false },
+          { audioUrl: "https://sample/libraries.mp3", feedUrl: null, guid: null, title: "The quiet economics of public libraries", show: "Ordinary Money", artworkUrl: null, durationS: 1620, positionS: 1620, finished: true, listenedAt: Date.now() - 26 * 3600_000, practised: true },
         ]
       : [],
 
@@ -1418,14 +1437,16 @@ export const sample = {
         };
       }),
 
-  play(args: { id: number; startMs: number; endMs: number | null; speed: number }) {
+  play(args: { id: number; path?: string; startMs: number; endMs: number | null; speed: number }) {
     sample.stop();
     let pos = args.startMs;
     const end = args.endMs ?? args.startMs + 5 * 60_000;
+    const speaking = demo ? speakSentences(args.path, args.startMs, end, args.speed) : null;
     emit("playback", { id: args.id, playing: true, positionMs: pos, error: null } satisfies PlaybackEvent);
     playTimer = window.setInterval(() => {
       pos += 100 * args.speed;
-      const done = pos >= end;
+      // In the demo the voice sets the pace: the sentence isn't over until it has been read out.
+      const done = pos >= end && !speaking?.busy();
       emit("playback", { id: args.id, playing: !done, positionMs: Math.min(pos, end), error: null } satisfies PlaybackEvent);
       if (done) sample.stop();
     }, 100);
@@ -1434,6 +1455,7 @@ export const sample = {
   stop() {
     if (playTimer !== null) window.clearInterval(playTimer);
     playTimer = null;
+    if (demo) window.speechSynthesis?.cancel();
   },
 
   on(event: string, handler: (p: unknown) => void): () => void {
@@ -1442,3 +1464,60 @@ export const sample = {
     return () => listeners.get(event)?.delete(handler);
   },
 };
+
+// ---------- the demo on eksigo.com ----------
+
+/** Reads the sentences between `startMs` and `endMs` aloud with the browser's own voice: the demo has no audio. */
+function speakSentences(path: string | undefined, startMs: number, endMs: number, speed: number): { busy: () => boolean } | null {
+  const synth = window.speechSynthesis;
+  const item = items.find((i) => i.path === path);
+  const sentences = item ? transcripts.get(item.id)?.sentences ?? [] : [];
+  const text = sentences
+    .filter((x) => x.endMs > startMs + 50 && x.startMs < endMs - 50)
+    .map((x) => x.text)
+    .join(" ");
+  if (!synth || !text) return null;
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = "en-US";
+  u.rate = Math.min(1.5, Math.max(0.5, 0.95 * speed));
+  const english = synth.getVoices().filter((v) => /^en[-_]/i.test(v.lang));
+  const voice =
+    english.find((v) => /premium|enhanced|natural|neural/i.test(v.name)) ?? english.find((v) => /en[-_]us/i.test(v.lang)) ?? english[0];
+  if (voice) u.voice = voice;
+  let busy = true;
+  u.onend = u.onerror = () => {
+    busy = false;
+  };
+  synth.speak(u);
+  return { busy: () => busy };
+}
+
+/** The app as someone a week in would have it: an episode transcribed and half dictated, ChatGPT connected,
+ * Real Talk set up with conversations, the speech model in place. */
+function seedDemo() {
+  modelInstalled = true;
+  translationInstalled = true;
+  const first = items[0];
+  const sentences = makeSentences(600_000, 600_000).slice(0, SAMPLE_TEXT.length);
+  first.durationS = Math.ceil(sentences[sentences.length - 1].endMs / 1000) + 1;
+  transcripts.set(first.id, { state: "done", sentences, doneMs: first.durationS * 1000 });
+  first.transcriptState = "done";
+  first.transcriptDoneMs = first.durationS * 1000;
+  const ep = episodes.find((e) => e.id === first.episodeId);
+  if (ep) ep.durationS = first.durationS;
+
+  const session = sample.startDictation(first.id, false);
+  const typed = [
+    "Most people wait for motivation but it usual comes later",
+    "You start a new habit full of energy and a week later the plan begin to fade",
+    "So today we're going to talk about why small steps work better than big plans",
+    "Researchers follow a group of people who want to exercise more",
+  ];
+  typed.forEach((text, i) => sample.answer(session.attempt.id, i, "typed", text, 2, 40));
+
+  sampleAi = { using: "chatgpt", chatgpt: { email: "alex@example.com", plan: "plus", limited: false, reconnect: false, model: "gpt-5-mini", chosen: false } };
+  rtSetUp = true;
+  rtModels = "ready";
+}
+
+if (demo) seedDemo();
