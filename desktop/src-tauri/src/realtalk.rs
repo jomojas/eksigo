@@ -4,13 +4,15 @@
 //!
 //! - **Pieces.** While it records, the audio is written a few minutes at a time (`Pieces`). Each piece is worked
 //!   through as soon as it is finished and then deleted (`process_piece`), so little audio is ever on disk. A piece
-//!   left by a crash or quit is worked through at the next start.
+//!   left by a crash or quit is worked through at the next start. Audio that can't be deleted or completed is never
+//!   forgotten: each pass of the worker (`work_through`) tries again.
 //! - **Only English is kept.** The silences are cut out (voice.rs) and each utterance's language is detected by a
 //!   small multilingual model. Only what is heard as English reaches the English model: told the language is English,
 //!   Whisper translates Chinese speech, which would then be marked as the learner's own English.
 //! - **Kept:** the text, utterance by utterance with times in the conversation, on this computer only.
 
 use std::{
+    collections::HashSet,
     ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
@@ -274,11 +276,30 @@ impl recorder::Output for Pieces {
     }
 }
 
-/// Works through one piece: writes down its English, keeps it, and **deletes the audio**. An audio file that can't
-/// be read is deleted too, as it never could be; if the models fail, it stays to be tried again.
-pub fn process_piece(db: &Db, id: i64, path: &Path, ear: &mut dyn Ear) -> Result<()> {
+/// Why a stopped conversation isn't ready yet (shown on its page; translated there).
+pub const CANT_SAVE: &str = "Part of the audio couldn't be saved yet. Free some space on this computer, then try again.";
+pub const CANT_LOAD: &str = "The speech models couldn't be loaded. Eksigo keeps trying.";
+const STOPPED_ON_AN_ERROR: &str = "Writing it down stopped on an error.";
+
+/// Deletes a piece of audio. False when it is still there.
+fn remove_audio(path: &Path) -> bool {
+    match std::fs::remove_file(path) {
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) => {
+            eprintln!("real talk: a piece of audio couldn't be deleted yet: {e}");
+            false
+        }
+    }
+}
+
+/// Works through one piece: writes down its English, keeps it, and **deletes the audio**. False when the text is kept
+/// but the audio couldn't be deleted. An audio file that can't be read is deleted too, as it never could be; if the
+/// models fail (an error), it stays to be tried again.
+pub fn process_piece(db: &Db, id: i64, path: &Path, ear: &mut dyn Ear) -> Result<bool> {
     let start = piece_ms(path).ok_or_else(|| anyhow!("not a piece of a conversation"))?;
-    let exists: bool = db.conn().query_row("SELECT EXISTS (SELECT 1 FROM conversations WHERE id = ?1)", [id], |r| r.get(0))?;
+    let exists: bool =
+        db.conn().query_row("SELECT EXISTS (SELECT 1 FROM conversations WHERE id = ?1 AND state != 'deleted')", [id], |r| r.get(0))?;
     let samples = match audio::load_for_whisper(path) {
         Ok(s) if exists => s,
         Ok(_) => Vec::new(),
@@ -292,15 +313,118 @@ pub fn process_piece(db: &Db, id: i64, path: &Path, ear: &mut dyn Ear) -> Result
         let heard = hear(&samples, start, ear)?;
         save_piece(&mut db.conn(), id, start, start + ms_of(samples.len()), &heard)?;
     }
-    std::fs::remove_file(path)?;
+    Ok(remove_audio(path))
+}
+
+/// Completes the pieces a stopped conversation still has half written (a full disk or a failed rename when it was
+/// closed, or the app quitting), so they can be worked through. Returns the conversations where that didn't work.
+fn complete_pieces(conn: &Connection, data_dir: &Path) -> Result<Vec<i64>> {
+    let mut st = conn.prepare("SELECT id FROM conversations WHERE state = 'processing'")?;
+    let ids: Vec<i64> = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    let mut left = Vec::new();
+    for id in ids {
+        let mut failed = false;
+        for part in files(&audio_dir(data_dir, id), "rec") {
+            if let Err(e) = recorder::repair(&part).and_then(|_| Ok(std::fs::rename(&part, part.with_extension("wav"))?)) {
+                eprintln!("real talk: a piece couldn't be completed yet: {e:#}");
+                failed = true;
+            }
+        }
+        if failed {
+            left.push(id);
+        } else {
+            conn.execute("UPDATE conversations SET error = NULL WHERE id = ?1 AND error = ?2", params![id, CANT_SAVE])?;
+        }
+    }
+    Ok(left)
+}
+
+fn note(conn: &Connection, id: i64, error: &str) -> Result<()> {
+    conn.execute("UPDATE conversations SET error = ?2 WHERE id = ?1 AND state != 'deleted'", params![id, error])?;
     Ok(())
+}
+
+/// What the worker remembers between passes.
+#[derive(Default)]
+pub struct Backlog {
+    /// Pieces that are done with but whose audio couldn't be deleted yet. They aren't worked through again, and
+    /// don't hold their conversation back.
+    held: HashSet<PathBuf>,
+    /// The piece that last failed to be written down, and how many times.
+    failed: Option<(PathBuf, u32)>,
+}
+
+/// One pass of the worker: completes and writes down what is waiting, closes the conversations that are ready, and
+/// deletes audio that should be gone. It returns the conversations closed. It never goes round on the same piece:
+/// after a failure the next try is the next pass. `changed` is told when the pages have something new to show.
+pub fn work_through<E: Ear>(
+    db: &Db,
+    data_dir: &Path,
+    backlog: &mut Backlog,
+    ear: &mut Option<E>,
+    load: &dyn Fn() -> Result<E>,
+    changed: &dyn Fn(),
+) -> Result<Vec<i64>> {
+    backlog.held.retain(|p| !remove_audio(p));
+    let incomplete = complete_pieces(&db.conn(), data_dir)?;
+    loop {
+        // Its own statement, so the database is free again while the piece is worked through.
+        let next = next_piece(&db.conn(), data_dir, &backlog.held)?;
+        let Some((id, path)) = next else { break };
+        if ear.is_none() {
+            match load() {
+                Ok(e) => *ear = Some(e),
+                Err(e) => {
+                    eprintln!("real talk: the speech models: {e:#}");
+                    note(&db.conn(), id, CANT_LOAD)?;
+                    changed();
+                    break;
+                }
+            }
+        }
+        let listening = ear.as_mut().expect("loaded above");
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| process_piece(db, id, &path, listening)))
+            .unwrap_or_else(|_| Err(anyhow!(STOPPED_ON_AN_ERROR)));
+        let deleted = match result {
+            Ok(deleted) => deleted,
+            Err(e) => {
+                eprintln!("real talk: writing a piece down: {e:#}");
+                *ear = None;
+                let times = match &backlog.failed {
+                    Some((p, n)) if *p == path => n + 1,
+                    _ => 1,
+                };
+                backlog.failed = Some((path.clone(), times));
+                // After three it is given up, so audio never piles up behind it.
+                if times < 3 {
+                    note(&db.conn(), id, STOPPED_ON_AN_ERROR)?;
+                    changed();
+                    break;
+                }
+                remove_audio(&path)
+            }
+        };
+        if !deleted {
+            backlog.held.insert(path);
+        }
+        changed();
+    }
+    for id in incomplete {
+        note(&db.conn(), id, CANT_SAVE)?;
+        changed();
+    }
+    let closed = finish_processed(&mut db.conn(), data_dir, &backlog.held)?;
+    if sweep(&db.conn(), data_dir)? > 0 {
+        changed();
+    }
+    Ok(closed)
 }
 
 /// Keeps what was said in one piece, in place of anything kept for it before (the app quit before the audio was
 /// deleted).
 fn save_piece(conn: &mut Connection, id: i64, piece: i64, end_ms: i64, heard: &[Utterance]) -> Result<()> {
     let tx = conn.transaction()?;
-    let exists: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM conversations WHERE id = ?1)", [id], |r| r.get(0))?;
+    let exists: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM conversations WHERE id = ?1 AND state != 'deleted')", [id], |r| r.get(0))?;
     if !exists {
         return Ok(()); // deleted while it was being worked through
     }
@@ -333,7 +457,8 @@ pub struct Conversation {
     pub ms: i64,
     pub english_ms: i64,
     pub done_ms: i64,
-    /// "listening", "processing" or "asking" (*Getting it ready*), "waiting", "done" or "short".
+    /// "listening", "processing" or "asking" (*Getting it ready*), "waiting", "done" or "short". A row may also be
+    /// "deleted": removed for the learner, kept until its audio is gone, and never returned.
     pub state: String,
     pub title: String,
     pub error: Option<String>,
@@ -347,6 +472,8 @@ pub struct Detail {
     pub conversation: Conversation,
     pub feedback: Option<Feedback>,
     pub utterances: Vec<Utterance>,
+    /// Some of its audio is still on this computer.
+    pub audio_left: bool,
 }
 
 pub fn create(conn: &Connection, started_at: i64) -> Result<i64> {
@@ -370,14 +497,14 @@ fn conversation_from(r: &rusqlite::Row) -> rusqlite::Result<Conversation> {
 }
 
 pub fn get(conn: &Connection, id: i64) -> Result<Conversation> {
-    conn.query_row(&format!("SELECT {COLUMNS} FROM conversations WHERE id = ?1"), [id], conversation_from)
+    conn.query_row(&format!("SELECT {COLUMNS} FROM conversations WHERE id = ?1 AND state != 'deleted'"), [id], conversation_from)
         .optional()?
         .ok_or_else(|| anyhow!("That conversation isn't there any more."))
 }
 
 /// The conversations that have been saved, newest first (the one being listened to isn't one yet).
 pub fn list(conn: &Connection) -> Result<Vec<Conversation>> {
-    let mut st = conn.prepare(&format!("SELECT {COLUMNS} FROM conversations WHERE state != 'listening' ORDER BY started_at DESC, id DESC"))?;
+    let mut st = conn.prepare(&format!("SELECT {COLUMNS} FROM conversations WHERE state NOT IN ('listening', 'deleted') ORDER BY started_at DESC, id DESC"))?;
     let rows = st.query_map([], conversation_from)?.collect::<rusqlite::Result<_>>()?;
     Ok(rows)
 }
@@ -385,7 +512,7 @@ pub fn list(conn: &Connection) -> Result<Vec<Conversation>> {
 /// (conversations, English ms) since `from`, for "this week".
 pub fn since(conn: &Connection, from: i64) -> Result<(i64, i64)> {
     Ok(conn.query_row(
-        "SELECT COUNT(*), COALESCE(SUM(english_ms), 0) FROM conversations WHERE started_at >= ?1 AND state != 'listening'",
+        "SELECT COUNT(*), COALESCE(SUM(english_ms), 0) FROM conversations WHERE started_at >= ?1 AND state NOT IN ('listening', 'deleted')",
         [from],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?)
@@ -413,8 +540,17 @@ pub fn feedback(conn: &Connection, id: i64) -> Result<Option<Feedback>> {
     Ok(json.and_then(|j| serde_json::from_str(&j).ok()))
 }
 
-pub fn detail(conn: &Connection, id: i64) -> Result<Detail> {
-    Ok(Detail { conversation: get(conn, id)?, feedback: feedback(conn, id)?, utterances: utterances(conn, id)? })
+pub fn detail(conn: &Connection, data_dir: &Path, id: i64) -> Result<Detail> {
+    let (conversation, feedback, utterances) = (get(conn, id)?, feedback(conn, id)?, utterances(conn, id)?);
+    Ok(Detail { conversation, feedback, utterances, audio_left: has_audio(&audio_dir(data_dir, id)) })
+}
+
+/// Whether a folder of audio has anything in it. One that can't be looked into counts: it can't be said to be empty.
+fn has_audio(dir: &Path) -> bool {
+    match std::fs::read_dir(dir) {
+        Ok(mut files) => files.next().is_some(),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
 }
 
 /// How long the conversation being listened to is by now, so it is known even after a crash.
@@ -429,26 +565,73 @@ pub fn stopped(conn: &Connection, id: i64, ms: i64) -> Result<()> {
     Ok(())
 }
 
-/// Removes a conversation: its text, feedback and any audio still waiting.
+/// Removes a conversation: its text and feedback at once, and any audio still waiting. If the audio can't be deleted
+/// now (another program holds it), the empty row stays as the note that it still has to be (`sweep`).
 pub fn delete(conn: &Connection, data_dir: &Path, id: i64) -> Result<()> {
-    conn.execute("DELETE FROM conversations WHERE id = ?1", [id])?;
-    let dir = audio_dir(data_dir, id);
-    if dir.exists() {
-        std::fs::remove_dir_all(dir)?;
-    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("DELETE FROM utterances WHERE conversation_id = ?1", [id])?;
+    tx.execute("UPDATE conversations SET state = 'deleted', title = '', feedback = NULL, parts = NULL, error = NULL WHERE id = ?1", [id])?;
+    tx.commit()?;
+    sweep(conn, data_dir)?;
     Ok(())
 }
 
-/// The next piece waiting to be worked through, the oldest conversation's first.
-pub fn next_piece(conn: &Connection, data_dir: &Path) -> Result<Option<(i64, PathBuf)>> {
+/// The folders of audio whose conversation no longer needs it: deleted, finished, or not there at all.
+fn unneeded(conn: &Connection, data_dir: &Path) -> Result<Vec<PathBuf>> {
+    let Ok(entries) = std::fs::read_dir(data_dir.join("realtalk")) else { return Ok(Vec::new()) };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let needed = match entry.file_name().to_str().and_then(|n| n.parse::<i64>().ok()) {
+            Some(id) => conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM conversations WHERE id = ?1 AND state IN ('listening', 'processing'))",
+                [id],
+                |r| r.get(0),
+            )?,
+            None => false,
+        };
+        if !needed {
+            out.push(entry.path());
+        }
+    }
+    Ok(out)
+}
+
+/// Deletes the audio nothing needs any more, then forgets the deleted conversations whose audio is gone. Run at the
+/// start and at every pass of the worker, so what couldn't be deleted is tried again. Returns how much was removed.
+pub fn sweep(conn: &Connection, data_dir: &Path) -> Result<usize> {
+    let mut removed = 0;
+    for path in unneeded(conn, data_dir)? {
+        let result = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+        match result {
+            Ok(()) => removed += 1,
+            Err(e) => eprintln!("real talk: audio couldn't be deleted yet: {e}"),
+        }
+    }
+    let mut st = conn.prepare("SELECT id FROM conversations WHERE state = 'deleted'")?;
+    let deleted: Vec<i64> = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    for id in deleted {
+        if !audio_dir(data_dir, id).exists() {
+            conn.execute("DELETE FROM conversations WHERE id = ?1", [id])?;
+        }
+    }
+    Ok(removed)
+}
+
+/// Whether audio that should be gone is still here, for the page to say so.
+pub fn audio_stuck(conn: &Connection, data_dir: &Path) -> Result<bool> {
+    Ok(unneeded(conn, data_dir)?.iter().any(|p| !p.is_dir() || has_audio(p)))
+}
+
+/// The next piece waiting to be worked through, the oldest conversation's first, leaving out the `held` ones.
+pub fn next_piece(conn: &Connection, data_dir: &Path, held: &HashSet<PathBuf>) -> Result<Option<(i64, PathBuf)>> {
     let mut st = conn.prepare("SELECT id FROM conversations WHERE state IN ('listening', 'processing') ORDER BY id")?;
     let ids: Vec<i64> = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-    Ok(ids.into_iter().find_map(|id| pieces(&audio_dir(data_dir, id)).into_iter().next().map(|p| (id, p))))
+    Ok(ids.into_iter().find_map(|id| pieces(&audio_dir(data_dir, id)).into_iter().find(|p| !held.contains(p)).map(|p| (id, p))))
 }
 
 /// Closes the conversations whose pieces are all done: the learner's English minutes count as speaking, and the text
 /// is to be sent, unless there is too little of it. Returns the ones closed.
-pub fn finish_processed(conn: &mut Connection, data_dir: &Path) -> Result<Vec<i64>> {
+pub fn finish_processed(conn: &mut Connection, data_dir: &Path, held: &HashSet<PathBuf>) -> Result<Vec<i64>> {
     let rows: Vec<(i64, i64, i64)> = {
         let mut st = conn.prepare("SELECT id, started_at, english_ms FROM conversations WHERE state = 'processing' ORDER BY id")?;
         st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?
@@ -456,7 +639,7 @@ pub fn finish_processed(conn: &mut Connection, data_dir: &Path) -> Result<Vec<i6
     let mut done = Vec::new();
     for (id, started_at, english_ms) in rows {
         let dir = audio_dir(data_dir, id);
-        if !pieces(&dir).is_empty() || !files(&dir, "rec").is_empty() {
+        if pieces(&dir).iter().any(|p| !held.contains(p)) || !files(&dir, "rec").is_empty() {
             continue;
         }
         let day = chrono::DateTime::from_timestamp(started_at, 0).map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string());
@@ -476,37 +659,22 @@ pub fn finish_processed(conn: &mut Connection, data_dir: &Path) -> Result<Vec<i6
 /// On start, after a crash or quit: a conversation still "listening" has stopped, the piece being written is
 /// completed so it can be worked through, and audio belonging to no unfinished conversation is deleted.
 pub fn recover(conn: &Connection, data_dir: &Path) -> Result<()> {
-    let root = data_dir.join("realtalk");
-    if let Ok(dirs) = std::fs::read_dir(&root) {
-        for d in dirs.flatten() {
-            let id = d.file_name().to_str().and_then(|n| n.parse::<i64>().ok());
-            let unfinished = match id {
-                Some(id) => conn.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM conversations WHERE id = ?1 AND state IN ('listening', 'processing'))",
-                    [id],
-                    |r| r.get(0),
-                )?,
-                None => false,
-            };
-            if !unfinished {
-                let path = d.path();
-                let _ = if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
-                continue;
-            }
-            for part in files(&d.path(), "rec") {
-                if let Err(e) = recorder::repair(&part).and_then(|_| Ok(std::fs::rename(&part, part.with_extension("wav"))?)) {
-                    eprintln!("real talk: a piece left behind couldn't be kept: {e:#}");
-                    let _ = std::fs::remove_file(&part);
-                }
-            }
-            // The length as far as the audio goes (16 kHz 16-bit: 32 bytes a millisecond).
-            for piece in pieces(&d.path()) {
-                let long = std::fs::metadata(&piece).map(|m| m.len().saturating_sub(44) as i64 / 32).unwrap_or(0);
-                set_length(conn, id.unwrap_or_default(), piece_ms(&piece).unwrap_or(0) + long)?;
-            }
+    // An earlier build checked the microphone by recording into a file, which a crash would leave.
+    remove_audio(&data_dir.join("microphone-check.wav"));
+    conn.execute("UPDATE conversations SET state = 'processing' WHERE state = 'listening'", [])?;
+    for id in complete_pieces(conn, data_dir)? {
+        note(conn, id, CANT_SAVE)?;
+    }
+    sweep(conn, data_dir)?;
+    // The length as far as the audio goes (16 kHz 16-bit: 32 bytes a millisecond).
+    let mut st = conn.prepare("SELECT id FROM conversations WHERE state = 'processing'")?;
+    let ids: Vec<i64> = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    for id in ids {
+        for piece in pieces(&audio_dir(data_dir, id)) {
+            let long = std::fs::metadata(&piece).map(|m| m.len().saturating_sub(44) as i64 / 32).unwrap_or(0);
+            set_length(conn, id, piece_ms(&piece).unwrap_or(0) + long)?;
         }
     }
-    conn.execute("UPDATE conversations SET state = 'processing' WHERE state = 'listening'", [])?;
     Ok(())
 }
 
@@ -610,7 +778,7 @@ mod tests {
         let dir = audio_dir(&data, id);
         let first = write_piece(&dir, 0, &two_languages());
         let second = write_piece(&dir, 10_000, &two_languages());
-        assert_eq!(next_piece(&db.conn(), &data).unwrap(), Some((id, first.clone())), "the oldest first");
+        assert_eq!(next_piece(&db.conn(), &data, &HashSet::new()).unwrap(), Some((id, first.clone())), "the oldest first");
 
         // A model that fails keeps the audio, to try again.
         let mut broken = FakeEar { broken: true, ..Default::default() };
@@ -706,10 +874,10 @@ mod tests {
 
         // A piece still waiting: not closed yet.
         let piece = write_piece(&audio_dir(&data, id), 0, &hush(1_000));
-        assert!(finish_processed(&mut db.conn(), &data).unwrap().is_empty());
+        assert!(finish_processed(&mut db.conn(), &data, &HashSet::new()).unwrap().is_empty());
         std::fs::remove_file(piece).unwrap();
         db.conn().execute("UPDATE conversations SET english_ms = 29000 WHERE id = ?1", [id]).unwrap();
-        assert_eq!(finish_processed(&mut db.conn(), &data).unwrap(), [id]);
+        assert_eq!(finish_processed(&mut db.conn(), &data, &HashSet::new()).unwrap(), [id]);
         assert_eq!(get(&db.conn(), id).unwrap().state, "short", "under 30 s of English: nothing sent");
         assert!(!audio_dir(&data, id).exists());
 
@@ -717,8 +885,8 @@ mod tests {
         let long = create(&db.conn(), 1_800_000_100).unwrap();
         stopped(&db.conn(), long, 600_000).unwrap();
         db.conn().execute("UPDATE conversations SET english_ms = 90500 WHERE id = ?1", [long]).unwrap();
-        finish_processed(&mut db.conn(), &data).unwrap();
-        finish_processed(&mut db.conn(), &data).unwrap();
+        finish_processed(&mut db.conn(), &data, &HashSet::new()).unwrap();
+        finish_processed(&mut db.conn(), &data, &HashSet::new()).unwrap();
         assert_eq!(get(&db.conn(), long).unwrap().state, "asking");
         let spoken: i64 = db.conn().query_row("SELECT SUM(seconds) FROM practice_days WHERE kind = 'speaking'", [], |r| r.get(0)).unwrap();
         assert_eq!(spoken, 29 + 90);
@@ -759,13 +927,148 @@ mod tests {
         assert!(!audio_dir(&data, 99).exists());
         loop {
             // Its own statement, so the database is free again before the piece is worked through.
-            let next = next_piece(&db.conn(), &data).unwrap();
+            let next = next_piece(&db.conn(), &data, &HashSet::new()).unwrap();
             let Some((id, path)) = next else { break };
             process_piece(&db, id, &path, &mut FakeEar::default()).unwrap();
         }
         assert_eq!(utterances(&db.conn(), id).unwrap().len(), 3);
-        assert_eq!(finish_processed(&mut db.conn(), &data).unwrap(), [id]);
+        assert_eq!(finish_processed(&mut db.conn(), &data, &HashSet::new()).unwrap(), [id]);
         assert!(!dir.exists());
+        std::fs::remove_dir_all(data).ok();
+    }
+
+    #[test]
+    fn a_file_the_microphone_check_left_is_removed_at_the_start() {
+        let db = Db::open_in_memory().unwrap();
+        let data = temp_dir("rt-probe");
+        let left = data.join("microphone-check.wav");
+        std::fs::write(&left, b"audio from a check the app quit in").unwrap();
+        recover(&db.conn(), &data).unwrap();
+        assert!(!left.exists());
+        std::fs::remove_dir_all(data).ok();
+    }
+
+    /// Makes a folder's files impossible to delete or rename (as a lock does on Windows), or possible again.
+    #[cfg(unix)]
+    fn lock(dir: &Path, locked: bool) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(if locked { 0o500 } else { 0o700 })).unwrap();
+    }
+
+    fn rows(db: &Db) -> i64 {
+        db.conn().query_row("SELECT COUNT(*) FROM conversations", [], |r| r.get(0)).unwrap()
+    }
+
+    fn pass(db: &Db, data: &Path, backlog: &mut Backlog) -> Vec<i64> {
+        work_through(db, data, backlog, &mut None, &|| Ok(FakeEar::default()), &|| {}).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn audio_that_cant_be_deleted_with_its_conversation_is_not_forgotten() {
+        let (db, data, id) = setup("rt-orphan");
+        let dir = audio_dir(&data, id);
+        write_piece(&dir, 0, &hush(100));
+        stopped(&db.conn(), id, 5_000).unwrap();
+        lock(&dir, true);
+
+        delete(&db.conn(), &data, id).unwrap();
+        assert!(get(&db.conn(), id).is_err() && list(&db.conn()).unwrap().is_empty(), "gone for the learner");
+        assert_eq!(since(&db.conn(), 0).unwrap(), (0, 0));
+        assert_eq!(rows(&db), 1, "but noted while its audio is there");
+        assert!(audio_stuck(&db.conn(), &data).unwrap());
+        assert_eq!(next_piece(&db.conn(), &data, &HashSet::new()).unwrap(), None, "never written down");
+
+        // Still locked at the next pass: nothing changes. Then it works, while the app runs.
+        pass(&db, &data, &mut Backlog::default());
+        assert!(dir.exists());
+        lock(&dir, false);
+        pass(&db, &data, &mut Backlog::default());
+        assert!(!dir.exists() && !audio_stuck(&db.conn(), &data).unwrap());
+        assert_eq!(rows(&db), 0);
+        std::fs::remove_dir_all(data).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_piece_that_cant_be_deleted_is_not_worked_through_again_and_again() {
+        let (db, data, id) = setup("rt-stuck");
+        let dir = audio_dir(&data, id);
+        write_piece(&dir, 0, &two_languages());
+        stopped(&db.conn(), id, 10_000).unwrap();
+        lock(&dir, true);
+        let loads = std::cell::Cell::new(0);
+        let mut backlog = Backlog::default();
+        let load = || {
+            loads.set(loads.get() + 1);
+            Ok(FakeEar::default())
+        };
+
+        // The pass ends, the text is kept, and the conversation moves on.
+        let mut ear = None;
+        assert_eq!(work_through(&db, &data, &mut backlog, &mut ear, &load, &|| {}).unwrap(), [id]);
+        assert_eq!(ear.as_ref().map(|e: &FakeEar| e.transcribed.len()), Some(2), "written down once");
+        assert!(detail(&db.conn(), &data, id).unwrap().audio_left);
+        assert!(audio_stuck(&db.conn(), &data).unwrap());
+        work_through(&db, &data, &mut backlog, &mut ear, &load, &|| {}).unwrap();
+        assert_eq!((loads.get(), ear.unwrap().transcribed.len()), (1, 2));
+
+        lock(&dir, false);
+        pass(&db, &data, &mut backlog);
+        assert!(!detail(&db.conn(), &data, id).unwrap().audio_left && !dir.exists());
+        assert!(backlog.held.is_empty());
+        std::fs::remove_dir_all(data).ok();
+    }
+
+    #[test]
+    fn a_piece_that_keeps_failing_is_tried_once_a_pass_then_dropped() {
+        let (db, data, id) = setup("rt-failing");
+        let piece = write_piece(&audio_dir(&data, id), 0, &two_languages());
+        stopped(&db.conn(), id, 10_000).unwrap();
+        let loads = std::cell::Cell::new(0);
+        let mut backlog = Backlog::default();
+        let mut ear = None;
+        let load = || {
+            loads.set(loads.get() + 1);
+            Ok(FakeEar { broken: true, ..Default::default() })
+        };
+        for n in 1..=2 {
+            assert!(work_through(&db, &data, &mut backlog, &mut ear, &load, &|| {}).unwrap().is_empty());
+            assert_eq!(loads.get(), n);
+            assert!(piece.exists());
+            assert_eq!(get(&db.conn(), id).unwrap().error.as_deref(), Some(STOPPED_ON_AN_ERROR));
+        }
+        assert_eq!(work_through(&db, &data, &mut backlog, &mut ear, &load, &|| {}).unwrap(), [id]);
+        assert!(!piece.exists());
+        std::fs::remove_dir_all(data).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_piece_left_half_written_is_completed_while_the_app_runs() {
+        use recorder::Output;
+        let (db, data, id) = setup("rt-half");
+        let dir = audio_dir(&data, id);
+        let mut p = Box::new(Pieces::create(dir.clone(), || {}).unwrap());
+        p.write(&two_languages()).unwrap();
+        // The rename at Stop fails, leaving the .rec behind.
+        lock(&dir, true);
+        assert!(p.finish().is_err());
+        assert_eq!((files(&dir, "rec").len(), pieces(&dir).len()), (1, 0));
+        stopped(&db.conn(), id, 10_000).unwrap();
+
+        // Not closed without it; the page says why.
+        let mut backlog = Backlog::default();
+        assert!(pass(&db, &data, &mut backlog).is_empty());
+        let c = get(&db.conn(), id).unwrap();
+        assert_eq!((c.state.as_str(), c.error.as_deref()), ("processing", Some(CANT_SAVE)));
+        assert!(detail(&db.conn(), &data, id).unwrap().audio_left);
+
+        // Once the disk lets it, the next pass writes it down and closes the conversation.
+        lock(&dir, false);
+        assert_eq!(pass(&db, &data, &mut backlog), [id]);
+        let d = detail(&db.conn(), &data, id).unwrap();
+        assert_eq!((d.utterances.len(), d.audio_left, d.conversation.error), (2, false, None));
         std::fs::remove_dir_all(data).ok();
     }
 }

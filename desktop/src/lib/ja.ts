@@ -1102,4 +1102,11 @@ export const ja: Record<string, string> = {
   "That conversation isn't there any more.": "その会話はもうありません。",
   "Stop listening first.": "先に聞き取りを停止してください。",
   "Eksigo can't hear the microphone. Check that it's allowed in System Settings › Privacy & Security › Microphone and not muted, then try again.": "Eksigo にマイクの音が届きません。「システム設定 › プライバシーとセキュリティ › マイク」で許可され、ミュートになっていないことを確認して、もう一度お試しください。",
+  "Real Talk couldn't be opened.": "リアルトークを開けませんでした。",
+  "That didn't work.": "うまくいきませんでした。",
+  "Some audio couldn't be deleted yet. Eksigo keeps trying.": "一部の音声をまだ削除できていません。Eksigo は削除を試し続けます。",
+  "Held up: open it to see why": "停滞中：開いて理由を確認",
+  "The audio is still being processed, and is deleted as it's written down. The text stays on this computer.": "音声はまだ処理中で、文字にした分から削除されます。文字はこのコンピュータに残ります。",
+  "Part of the audio couldn't be saved yet. Free some space on this computer, then try again.": "音声の一部をまだ保存できていません。このコンピュータの空き容量を増やしてから、もう一度お試しください。",
+  "The speech models couldn't be loaded. Eksigo keeps trying.": "音声モデルを読み込めませんでした。Eksigo は再試行を続けます。",
 };

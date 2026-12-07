@@ -1102,4 +1102,11 @@ export const es: Record<string, string> = {
   "That conversation isn't there any more.": "Esa conversación ya no existe.",
   "Stop listening first.": "Detén la escucha primero.",
   "Eksigo can't hear the microphone. Check that it's allowed in System Settings › Privacy & Security › Microphone and not muted, then try again.": "Eksigo no oye el micrófono. Comprueba que esté permitido en Ajustes del Sistema › Privacidad y seguridad › Micrófono y que no esté silenciado, y vuelve a intentarlo.",
+  "Real Talk couldn't be opened.": "No se pudo abrir Real Talk.",
+  "That didn't work.": "Eso no funcionó.",
+  "Some audio couldn't be deleted yet. Eksigo keeps trying.": "Aún no se ha podido borrar parte del audio. Eksigo sigue intentándolo.",
+  "Held up: open it to see why": "Atascada: ábrela para ver por qué",
+  "The audio is still being processed, and is deleted as it's written down. The text stays on this computer.": "El audio aún se está procesando y se borra a medida que se transcribe. El texto se queda en este ordenador.",
+  "Part of the audio couldn't be saved yet. Free some space on this computer, then try again.": "Aún no se ha podido guardar parte del audio. Libera espacio en este ordenador y vuelve a intentarlo.",
+  "The speech models couldn't be loaded. Eksigo keeps trying.": "No se pudieron cargar los modelos de voz. Eksigo sigue intentándolo.",
 };

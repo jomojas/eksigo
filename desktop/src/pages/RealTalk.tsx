@@ -36,8 +36,17 @@ const written = (c: Conversation) => (c.ms ? Math.min(100, Math.round((c.doneMs 
 function useRealTalkPage() {
   const [page, setPage] = useState<RealTalkPage | null>(null);
   const [download, setDownload] = useState<ModelProgress | null>(null);
+  /** Why the page couldn't be read at all. */
+  const [failed, setFailed] = useState<string | null>(null);
   const load = useCallback(() => {
-    backend.realTalk().then(setPage, (e) => setProblem(String(e)));
+    setFailed(null);
+    backend.realTalk().then(
+      (p) => {
+        setPage(p);
+        setFailed(null);
+      },
+      (e) => setFailed(String(e)),
+    );
   }, []);
   useEffect(() => {
     load();
@@ -52,12 +61,12 @@ function useRealTalkPage() {
     ];
     return () => offs.forEach((off) => off());
   }, [load]);
-  return { page, download, load };
+  return { page, download, failed, load };
 }
 
 export function RealTalk() {
   const { status } = useAi();
-  const { page, download, load } = useRealTalkPage();
+  const { page, download, failed, load } = useRealTalkPage();
   const problem = useProblem();
   const [busy, setBusy] = useState(false);
   const connected = !!status?.using;
@@ -80,7 +89,31 @@ export function RealTalk() {
     load();
   };
 
-  if (!page || !status) return <Page crumbs={["Real Talk"]}>{null}</Page>;
+  if (!page || !status) {
+    return (
+      <Page crumbs={["Real Talk"]}>
+        <section className="page">
+          <h1 className="h1">{t("Real Talk")}</h1>
+          {failed ? (
+            <div className="notice notice-error" role="alert">
+              <Icon name="alert" size={14} />
+              <span style={{ flexGrow: 1 }}>
+                {t("Real Talk couldn't be opened.")} {t(failed)}
+              </span>
+              <button type="button" className="btn btn-sm" onClick={load}>
+                {t("Try again")}
+              </button>
+            </div>
+          ) : (
+            <div className="notice" role="status">
+              <span className="spin spin-sm" aria-hidden="true" />
+              {t("Loading…")}
+            </div>
+          )}
+        </section>
+      </Page>
+    );
+  }
   const firstTime = connected && !page.setUp;
 
   return (
@@ -103,6 +136,21 @@ export function RealTalk() {
             )}
           </div>
 
+          {failed && (
+            <div className="notice notice-error" role="alert">
+              <Icon name="alert" size={14} />
+              <span style={{ flexGrow: 1 }}>{t(failed)}</span>
+              <button type="button" className="btn btn-sm" onClick={load}>
+                {t("Try again")}
+              </button>
+            </div>
+          )}
+          {page.audioStuck && (
+            <div className="notice notice-error" role="alert">
+              <Icon name="alert" size={14} />
+              {t("Some audio couldn't be deleted yet. Eksigo keeps trying.")}
+            </div>
+          )}
           {problem && (
             <div className="notice notice-error" role="alert">
               <Icon name="alert" size={14} />
@@ -255,7 +303,8 @@ function FirstTime({ busy, taken, onAllow }: { busy: boolean; taken: boolean; on
   );
 }
 
-function State({ c }: { c: Conversation }) {
+/** `hint`: in the list, say that its page explains what holds it up. */
+function State({ c, hint = false }: { c: Conversation; hint?: boolean }) {
   if (c.state === "done") return <span className="tag">{t("Feedback ready")}</span>;
   if (c.state === "short") return <span className="tag sp-tag-dash">{t("Too little English")}</span>;
   if (c.state === "waiting")
@@ -270,6 +319,7 @@ function State({ c }: { c: Conversation }) {
         <span className="spin spin-xs" aria-hidden="true" />
         {t("Getting it ready")}
       </span>
+      {hint && c.error && <span style={{ color: "var(--semantic-error)", fontSize: 12 }}>{t("Held up: open it to see why")}</span>}
       {c.state === "processing" && (
         <span>
           <span className="track" style={{ width: 72 }} aria-hidden="true">
@@ -309,7 +359,7 @@ function Conversations({ list }: { list: Conversation[] }) {
             {length(c.englishMs)}
           </span>
           <span role="cell">
-            <State c={c} />
+            <State c={c} hint />
           </span>
         </div>
       ))}
@@ -378,6 +428,21 @@ function useLastFeedback(c: ConversationDetail | null): RealTalkFeedback | null 
       .catch(() => setLast(null));
   }, [id, startedAt]);
   return last;
+}
+
+/** Where the audio is: only said to be deleted once none is left. */
+function AudioLine({ c }: { c: ConversationDetail }) {
+  const working = c.state === "listening" || c.state === "processing";
+  const stuck = c.audioLeft && !working;
+  return (
+    <p role={stuck ? "alert" : undefined} style={{ fontSize: 12, lineHeight: 1.5, color: stuck ? "var(--semantic-error)" : "var(--ink-subtle)" }}>
+      {!c.audioLeft
+        ? t("The audio was deleted. The text stays on this computer.")
+        : working
+          ? t("The audio is still being processed, and is deleted as it's written down. The text stays on this computer.")
+          : t("Some audio couldn't be deleted yet. Eksigo keeps trying.")}
+    </p>
+  );
 }
 
 function ConversationPage() {
@@ -451,6 +516,16 @@ function ConversationPage() {
             </div>
             <h1 className="h1">{named(c)}</h1>
           </div>
+
+          {!f && c.state === "processing" && c.error && (
+            <div className="notice notice-error" role="alert">
+              <Icon name="alert" size={14} />
+              <span style={{ flexGrow: 1 }}>{t(c.error)}</span>
+              <button type="button" className="btn btn-sm" onClick={() => backend.retryRealTalk().catch((e) => setError(String(e)))}>
+                {t("Try again")}
+              </button>
+            </div>
+          )}
 
           {!f && (
             <div className="notice" role="status">
@@ -602,7 +677,7 @@ function ConversationPage() {
             </>
           )}
           <div style={{ flexGrow: 1 }} />
-          <p style={{ fontSize: 12, lineHeight: 1.5, color: "var(--ink-subtle)" }}>{t("The audio was deleted. The text stays on this computer.")}</p>
+          <AudioLine c={c} />
           {confirm ? (
             <div role="alertdialog" aria-label={t("Delete this conversation")} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               <p style={{ fontSize: 13 }}>{t("Its text and feedback are removed. Words you added stay in My words.")}</p>

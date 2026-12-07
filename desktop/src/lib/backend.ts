@@ -380,6 +380,8 @@ export type RealTalkPage = {
   shortcutTaken: boolean;
   weekConversations: number;
   weekEnglishMs: number;
+  /** Audio that should be gone couldn't be deleted yet. */
+  audioStuck: boolean;
 };
 /** `said` and `fix` mark the words that differ with ⟦ ⟧. `sentence` is the learner's sentence with the fix in it. */
 export type RealTalkFix = { said: string; fix: string; why: string; phrase: string; atMs: number | null; sentence: string };
@@ -394,7 +396,12 @@ export type RealTalkFeedback = {
   habits: RealTalkHabit[];
   better: { said: string; better: string }[];
 };
-export type ConversationDetail = Conversation & { feedback: RealTalkFeedback | null; utterances: { startMs: number; endMs: number; text: string }[] };
+export type ConversationDetail = Conversation & {
+  feedback: RealTalkFeedback | null;
+  utterances: { startMs: number; endMs: number; text: string }[];
+  /** Some of its audio is still on this computer. */
+  audioLeft: boolean;
+};
 /** A word or expression from a conversation's feedback, for My words. */
 export type SaidWord = { text: string; headword: string; ipa: string; meaning: string; explanation: string; conversationId: number; sentence: string };
 
@@ -687,6 +694,7 @@ export const backend = {
   allowMicrophone: () => call<void>("realtalk_allow_microphone", {}, () => sample.allowMicrophone()),
   prepareRealTalk: () => call<void>("realtalk_prepare", {}, () => sample.prepareRealTalk()),
   conversation: (id: number) => call<ConversationDetail>("realtalk_conversation", { id }, () => sample.conversation(id)),
+  retryRealTalk: () => call<void>("realtalk_retry", {}, () => sample.retryRealTalk()),
   deleteConversation: (id: number) => call<void>("realtalk_delete", { id }, () => sample.deleteConversation(id)),
   realTalkLabels: (labels: Record<string, string>) => call<void>("realtalk_labels", { labels }, () => undefined),
 

@@ -22,7 +22,7 @@ use crate::{
     ai::{self, AiError},
     db::Db,
     models,
-    realtalk::{self, Pieces, WhisperEar},
+    realtalk::{self, Backlog, Pieces, WhisperEar},
     realtalk_feedback::{self, Sending},
     recorder::{self, Recorder},
     transcribe, tray,
@@ -516,9 +516,9 @@ pub fn quit(app: &AppHandle) {
 /// Asks for the microphone by opening it, and waits until sound comes: the system's question may be on screen.
 pub fn allow_microphone(app: &AppHandle) -> anyhow::Result<()> {
     let recorder = Recorder::default();
-    let file = app.path().app_data_dir()?.join("microphone-check.wav");
     let (tx, rx) = mpsc::channel();
-    recorder.start(file, move |s| {
+    // Nothing is written: a check the app quits in the middle of leaves no audio behind.
+    recorder.listen(move |s| {
         let _ = tx.send(s.level > 0.0);
     })?;
     let began = std::time::Instant::now();
@@ -586,44 +586,14 @@ fn load_ear(app: &AppHandle) -> anyhow::Result<WhisperEar> {
     WhisperEar::load(&language, &models::path(&dir, english), english.id)
 }
 
-/// The worker: writes down each finished piece and deletes its audio, then closes conversations that are all done.
+/// The worker: a pass whenever a piece is ready (or `retry` is asked), and once a minute besides.
 fn write_down(app: AppHandle, wake: mpsc::Receiver<()>) {
     let mut ear: Option<WhisperEar> = None;
-    // Times the piece at hand has failed: after three it is given up, so audio never piles up behind it.
-    let mut failures: (std::path::PathBuf, u32) = Default::default();
+    let mut backlog = Backlog::default();
     loop {
         let db = app.state::<Db>();
         let Ok(data) = app.path().app_data_dir() else { return };
-        loop {
-            let next = realtalk::next_piece(&db.conn(), &data);
-            let Ok(Some((id, path))) = next else { break };
-            if ear.is_none() {
-                match load_ear(&app) {
-                    Ok(e) => ear = Some(e),
-                    Err(e) => {
-                        eprintln!("real talk: the speech models: {e:#}");
-                        let _ = db.conn().execute("UPDATE conversations SET error = ?2 WHERE id = ?1", (id, format!("{e:#}")));
-                        changed(&app);
-                        break;
-                    }
-                }
-            }
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| realtalk::process_piece(&db, id, &path, ear.as_mut().expect("loaded above"))))
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("Writing it down stopped on an error.")));
-            if let Err(e) = result {
-                eprintln!("real talk: writing a piece down: {e:#}");
-                ear = None;
-                failures = if failures.0 == path { (path.clone(), failures.1 + 1) } else { (path.clone(), 1) };
-                if failures.1 >= 3 {
-                    let _ = std::fs::remove_file(&path);
-                    continue;
-                }
-                break;
-            }
-            changed(&app);
-        }
-        let finished = realtalk::finish_processed(&mut db.conn(), &data);
-        match finished {
+        match realtalk::work_through(&db, &data, &mut backlog, &mut ear, &|| load_ear(&app), &|| changed(&app)) {
             Ok(done) if !done.is_empty() => {
                 // Time speaking counts towards the streak and Progress.
                 let _ = app.emit("activity", ());
@@ -632,7 +602,7 @@ fn write_down(app: AppHandle, wake: mpsc::Receiver<()>) {
                 tauri::async_runtime::spawn(async move { send_waiting(&a, false).await });
             }
             Ok(_) => {}
-            Err(e) => eprintln!("real talk: finishing: {e:#}"),
+            Err(e) => eprintln!("real talk: writing down: {e:#}"),
         }
         // The models are let go between conversations.
         if app.state::<Listening>().current.lock().unwrap().is_none() {
@@ -644,6 +614,11 @@ fn write_down(app: AppHandle, wake: mpsc::Receiver<()>) {
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         }
     }
+}
+
+/// Try again, on a conversation that couldn't be made ready: a pass now rather than within the minute.
+pub fn retry(app: &AppHandle) {
+    let _ = app.state::<Listening>().worker.send(());
 }
 
 /// Sends what is waiting for ChatGPT. `starting`: also what was given up on until now.

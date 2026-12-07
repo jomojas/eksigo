@@ -1193,4 +1193,11 @@ export const zh: Record<string, string> = {
   "That conversation isn't there any more.": "这段对话已不存在。",
   "Stop listening first.": "请先停止聆听。",
   "Eksigo can't hear the microphone. Check that it's allowed in System Settings › Privacy & Security › Microphone and not muted, then try again.": "Eksigo 听不到麦克风。请确认已在“系统设置 › 隐私与安全性 › 麦克风”中允许且没有静音，然后再试。",
+  "Real Talk couldn't be opened.": "无法打开实战对话。",
+  "That didn't work.": "操作没有成功。",
+  "Some audio couldn't be deleted yet. Eksigo keeps trying.": "部分录音暂时无法删除。Eksigo 会继续尝试。",
+  "Held up: open it to see why": "受阻：打开查看原因",
+  "The audio is still being processed, and is deleted as it's written down. The text stays on this computer.": "录音仍在处理中，转写完的部分会随即删除。文字保存在这台电脑上。",
+  "Part of the audio couldn't be saved yet. Free some space on this computer, then try again.": "部分录音暂时无法保存。请清理出一些磁盘空间，然后重试。",
+  "The speech models couldn't be loaded. Eksigo keeps trying.": "无法加载语音模型。Eksigo 会继续尝试。",
 };

@@ -82,6 +82,21 @@ impl Output for OneFile {
     }
 }
 
+/// Nowhere: for finding out whether the microphone gives sound, without any of it reaching the disk.
+struct Nowhere;
+
+impl Output for Nowhere {
+    fn write(&mut self, _: &[f32]) -> Result<()> {
+        Ok(())
+    }
+
+    fn finish(self: Box<Self>) -> Result<i64> {
+        Ok(0)
+    }
+
+    fn discard(self: Box<Self>) {}
+}
+
 /// A finished recording.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -126,6 +141,11 @@ impl Recorder {
         let file = path.clone();
         let open = move || WavWriter::create(&file).map(|writer| Box::new(OneFile { writer, path: file }) as Box<dyn Output>);
         self.start_into(path, open, on_status)
+    }
+
+    /// Opens the microphone and tells how it goes, keeping nothing. `cancel` ends it.
+    pub fn listen(&self, on_status: impl Fn(Status) + Send + 'static) -> Result<()> {
+        self.start_into(PathBuf::new(), || Ok(Box::new(Nowhere) as Box<dyn Output>), on_status)
     }
 
     /// As `start`, into whatever `open` makes (made on the recording thread, once the microphone is open). `path` is

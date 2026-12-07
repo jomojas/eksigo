@@ -1102,4 +1102,11 @@ export const ko: Record<string, string> = {
   "That conversation isn't there any more.": "그 대화는 더 이상 없습니다.",
   "Stop listening first.": "먼저 듣기를 중지하세요.",
   "Eksigo can't hear the microphone. Check that it's allowed in System Settings › Privacy & Security › Microphone and not muted, then try again.": "Eksigo에 마이크 소리가 들리지 않습니다. 시스템 설정 › 개인정보 보호 및 보안 › 마이크에서 허용되어 있고 음소거되지 않았는지 확인한 뒤 다시 시도하세요.",
+  "Real Talk couldn't be opened.": "리얼 토크를 열 수 없습니다.",
+  "That didn't work.": "실패했습니다.",
+  "Some audio couldn't be deleted yet. Eksigo keeps trying.": "일부 오디오를 아직 삭제하지 못했습니다. Eksigo가 계속 시도합니다.",
+  "Held up: open it to see why": "지연됨: 열어서 이유를 확인하세요",
+  "The audio is still being processed, and is deleted as it's written down. The text stays on this computer.": "오디오를 아직 처리하는 중이며, 글로 옮기는 대로 삭제됩니다. 글은 이 컴퓨터에 남습니다.",
+  "Part of the audio couldn't be saved yet. Free some space on this computer, then try again.": "오디오 일부를 아직 저장하지 못했습니다. 이 컴퓨터의 저장 공간을 확보한 뒤 다시 시도하세요.",
+  "The speech models couldn't be loaded. Eksigo keeps trying.": "음성 모델을 불러오지 못했습니다. Eksigo가 계속 시도합니다.",
 };

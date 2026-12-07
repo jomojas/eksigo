@@ -540,7 +540,8 @@ export const speakSample = {
 // ---------- Real Talk ----------
 
 // In the browser: not connected at first (the no-ChatGPT screen), then the first time, then the downloads, then a
-// conversation in every state. Start listening plays the listening one. "?taken" in the address: the shortcut is held.
+// conversation in every state. Start listening plays the listening one. In the address, "?taken": the shortcut is held;
+// "?offline": the page's first load fails; "?stuck": audio couldn't be saved or deleted.
 
 const hourAgo = () => now() - 3600;
 let rtSetUp = false;
@@ -593,8 +594,13 @@ function rtTick() {
   emit("realtalk", rtNow);
 }
 
+let rtLoads = 0;
+const rtStuck = () => location.search.includes("stuck");
+
 export const realTalkSample = {
   realTalk(): RealTalkPage {
+    // Fails twice: React's development mode asks twice.
+    if (location.search.includes("offline") && ++rtLoads <= 2) throw "That didn't work.";
     const week = rtSetUp ? rtConversations.filter((c) => c.startedAt > now() - 7 * 86_400) : [];
     return {
       conversations: rtSetUp ? rtConversations.map((c) => ({ ...c })) : [],
@@ -606,6 +612,7 @@ export const realTalkSample = {
       shortcutTaken: location.search.includes("taken"),
       weekConversations: week.length,
       weekEnglishMs: week.reduce((a, c) => a + c.englishMs, 0),
+      audioStuck: rtStuck(),
     };
   },
   allowMicrophone() {
@@ -651,7 +658,12 @@ export const realTalkSample = {
     const c = rtConversations.find((x) => x.id === id);
     if (!c) throw "That conversation isn't there any more.";
     const feedback = c.state !== "done" ? null : id === 0 ? { ...rtFeedback, title: c.title, sinceLast: "", natural: rtFeedback.natural.slice(0, 1), grammar: [...rtFeedback.grammar, ...rtFeedback.grammar.slice(0, 2)] } : rtFeedback;
-    return { ...c, feedback, utterances: c.state === "short" ? rtSaid.slice(0, 1) : rtSaid };
+    const stuck = rtStuck() && c.state === "processing";
+    const error = stuck ? "Part of the audio couldn't be saved yet. Free some space on this computer, then try again." : c.error;
+    return { ...c, error, feedback, utterances: c.state === "short" ? rtSaid.slice(0, 1) : rtSaid, audioLeft: c.state === "processing" || rtStuck() };
+  },
+  retryRealTalk() {
+    emit("conversations", null);
   },
   deleteConversation(id: number) {
     rtConversations = rtConversations.filter((c) => c.id !== id);

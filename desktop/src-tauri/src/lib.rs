@@ -509,6 +509,8 @@ struct RealTalkPage {
     shortcut_taken: bool,
     week_conversations: i64,
     week_english_ms: i64,
+    /// Audio that should be gone couldn't be deleted yet.
+    audio_stuck: bool,
 }
 
 #[tauri::command]
@@ -518,6 +520,7 @@ fn realtalk_page(app: AppHandle, db: State<Db>, state: State<listening::Listenin
     let conn = db.conn();
     let (week_conversations, week_english_ms) = realtalk::since(&conn, practice::today_start() - 6 * 86_400).map_err(err)?;
     let conversations = realtalk::list(&conn).map_err(err)?;
+    let audio_stuck = realtalk::audio_stuck(&conn, &data_dir(&app)?).map_err(err)?;
     drop(conn);
     Ok(RealTalkPage {
         conversations,
@@ -529,6 +532,7 @@ fn realtalk_page(app: AppHandle, db: State<Db>, state: State<listening::Listenin
         shortcut_taken: state.shortcut_failed.load(Ordering::Relaxed),
         week_conversations,
         week_english_ms,
+        audio_stuck,
     })
 }
 
@@ -564,8 +568,13 @@ fn realtalk_prepare(app: AppHandle) {
 }
 
 #[tauri::command]
-fn realtalk_conversation(db: State<Db>, id: i64) -> CmdResult<realtalk::Detail> {
-    realtalk::detail(&db.conn(), id).map_err(err)
+fn realtalk_conversation(app: AppHandle, db: State<Db>, id: i64) -> CmdResult<realtalk::Detail> {
+    realtalk::detail(&db.conn(), &data_dir(&app)?, id).map_err(err)
+}
+
+#[tauri::command]
+fn realtalk_retry(app: AppHandle) {
+    listening::retry(&app);
 }
 
 #[tauri::command]
@@ -1499,6 +1508,7 @@ pub fn run() {
             realtalk_allow_microphone,
             realtalk_prepare,
             realtalk_conversation,
+            realtalk_retry,
             realtalk_delete,
             realtalk_labels,
             models_list,
