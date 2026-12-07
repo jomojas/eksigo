@@ -162,6 +162,31 @@ Checking a typed translation needs an LLM, so it can only come later, as an AI f
 - **Word for word (tested 2026-12-05):** the computer's voice read a retelling with mistakes to the *Fast* model. Left alone, Whisper corrected two verb endings (*talk → talked*, *decide → decided*) but kept *he go*, *he don't*, *two book*, *every days* and *to, to*. Given a short example of uncorrected speech as its prompt, it kept everything except one ending (and *buyed* as said). So Speak transcribes with that prompt, and the AI is told that verb and plural endings in the text may be wrong either way, so it doesn't mark or praise them with certainty. A learner's real accent still needs trying before building. Recording needs the microphone (a Rust audio library and the system's permission prompt).
 - **Later:** shadowing, sentence by sentence with the same recorder.
 
+**Real Talk: your own conversations (decided 2026-12-07).** Screens D26–D28 on the design canvas: Real Talk, listening, feedback. What a learner says to friends and colleagues on the computer (a video call, a voice chat) is the English they really use. With one shortcut Eksigo listens to the learner's microphone during the conversation, turns it into text on the computer and has the AI point out mistakes, more natural ways to say things and habits. It needs AI (*Sign in with ChatGPT*); without it, Real Talk shows what it does and **Connect ChatGPT**, and the shortcut opens that page. Desktop only.
+- **Where:** *Real Talk* in the sidebar, under Progress: the conversations, newest first, each with a short title the AI gives it from what was talked about, the date, how long the learner spoke and the state (*Getting it ready*, *Feedback ready*, *Waiting for ChatGPT*, *Too little English*).
+- **Starting and stopping:** one fixed global shortcut, **`⌥⇧Space`** on Mac and **`Alt+Shift+Space`** on Windows, starts and stops listening from any app, with a short quiet sound each way. It is listed in Settings › Shortcuts, not changeable, like the others; if another app already holds it, Real Talk says so and its **Start listening** button and the menu-bar menu still work. No other settings.
+- **While listening:** Eksigo's icon in the menu bar (Mac) or the system tray (Windows) turns into a red dot and the minutes; its menu has *Stop*, *Pause* and the time. Nothing else on screen, so it doesn't get in the way of the call. The system shows its own microphone indicator too. It stops by itself after **3 hours** with a notification; pressing the shortcut again starts a new conversation.
+- **Eksigo stays running:** once Real Talk has been used, closing the window keeps Eksigo in the menu bar or tray (*Quit* in its menu), since the shortcut only works while the app runs.
+- **Only the learner's microphone,** never the other app's sound. The first time, a short screen says so, asks for the microphone, and recommends **headphones**: on the laptop's speakers the microphone also hears the other person, and their words would be marked as the learner's.
+- **Long sessions and two languages (2026-12-07).** A session can last hours (video chats with strangers, one after another) and switch between English and Chinese at any moment. The learner never pauses or restarts for that: it records everything, and only the English is kept.
+- **While it records,** the computer works through it in pieces of a few minutes, so a three-hour session isn't waiting to be transcribed at the end and its audio never piles up:
+  1. The silences (while the other person talks) are cut out, which also keeps Whisper from inventing text in them. What is left is split into utterances at the pauses.
+  2. **Each utterance's language is detected by itself,** and only English ones are transcribed, **word for word** with the same prompt as Speak, so mistakes stay in. Chinese ones are dropped, never transcribed as English: Whisper told the language is English translates Chinese speech into English, which would then be marked as the learner's English. An utterance that mixes both is kept only when it is mostly English.
+  3. **Each piece's audio is deleted as soon as it is transcribed.** At most a few minutes of audio exist at any time. If the app quits first, what is left is transcribed at the next start, then deleted. On a slow computer the pieces queue and finish after Stop.
+- **After Stop,** a notification says *Conversation saved: 2 h 40 min, you spoke English for 48 min*, and the last piece is finished.
+- **Sent automatically:** the text then goes to ChatGPT by itself, with no review step. Under about 30 seconds of English, nothing is sent and the conversation says *Too little English to review*. When the weekly limit is reached or there is no connection, the text is kept and sent when it can be (*Waiting for ChatGPT*). A long session goes in parts of about 20 minutes of English speech, answered as one feedback that names the most important points first. Never the audio.
+- **Feedback**, in the learner's language with English kept in English, and the AI told it is casual speech: fillers, half sentences and *yeah, no, totally* are normal, not mistakes; and, as in Speak, verb and plural endings in the text may be wrong either way.
+  1. A short summary: how it went and the one thing to work on.
+  2. **Grammar mistakes**, each quoted with its minute in the conversation, corrected and explained in a line.
+  3. **More natural:** what a native speaker would say instead.
+  4. **Your habits:** patterns across the conversation (*"very" 14 times: try "really", "pretty", "super"*; *always "I think" to start*), with alternatives.
+  5. **Said better:** 3–5 of the learner's own sentences rewritten as a native speaker would say them.
+
+  The corrections and expressions can be added to My words one at a time or all at once (*Add these N to My words*), so they sync to the phone and come back in review. There is no ▶ to hear oneself, since the audio is gone. *What you said* shows the whole text.
+- **Kept:** the text and the feedback, on the computer only (not synced), until the learner deletes the conversation. Each conversation's feedback is asked once; a later one says what improved since the last (*"at afternoon" is gone; "very" still 9 times*).
+- The minutes the learner spoke count towards the streak and Progress (kind `speaking`).
+- **Not in the first version:** telling the learner's voice from the other person's, the other app's sound, and the phone.
+
 **Progress (decided 2026-11-12):**
 - Four numbers: the current streak and the best (days in a row with any practice, dictation or words); time practised in the last seven days; **dictation accuracy** this calendar month and the change in points from last month; words known out of all saved words.
 - **Accuracy is dictation only**: the share of words heard right, half off for a spelling mistake, as on the results screen. Word practice grades are a different measure and stay out of it.
@@ -230,12 +255,13 @@ Checking a typed translation needs an LLM, so it can only come later, as an AI f
 | Word or phrase in context | Its meaning in this sentence, usage, examples, in the learner's language | ~$0.0005 |
 | Sentence explanation and translation | For a sentence still not understood after seeing the answer | ~$0.001 |
 | Speak | Parts by topic, expressions to use, feedback on each retelling (grammar, native expressions, a revised version) | a few cents per long episode + per attempt |
+| Real Talk | Feedback on the learner's own conversations: grammar, native expressions, habits, sentences said better | about a cent per conversation |
 | Weekly report | Across sessions: what's improving, what to focus on | ~$0.005 |
 | Server transcription (Premium only) | Groq Whisper for slow computers | ~$0.04 per audio hour |
 
 \*Rough figures at DeepSeek-class prices (2026-11-10). They need checking before the Premium price is set.
 
-Only the aligned mistakes go to the AI, never the whole transcript. That keeps it cheap and its answers reliable. **The exception is Speak**, which sends the transcript once to split it by topic, then one part at a time.
+Only the aligned mistakes go to the AI, never the whole transcript. That keeps it cheap and its answers reliable. **The exceptions are Speak**, which sends the transcript once to split it by topic, then one part at a time, **and Real Talk**, which sends the learner's own side of a conversation.
 
 ---
 
@@ -490,7 +516,7 @@ The detailed milestones are in [ROADMAP.md](ROADMAP.md).
 5. **Accounts and sync:** desktop sign-in, sync endpoints, *Today* from the phone's listening history.
 6. **iPhone v2:** new screens on the reused engine (tabs: Listen, Discover, Review, Me); missed-sentence playlist (hash match first), spaced-repetition review, My words and history.
 7. **Premium:** web checkout, *Eksigo (Premium)* as a provider, Groq transcription.
-8. **Speaking:** Speak, retelling by topic with AI feedback (section 2, designed 2026-12-05); shadowing later.
+8. **Speaking:** Speak, retelling by topic with AI feedback (section 2, designed 2026-12-05); Real Talk, feedback on the learner's own conversations (section 2, designed 2026-12-07); shadowing later.
 9. **Later:**
    - audio fingerprint matching on the phone
    - automatic ad detection
