@@ -56,6 +56,18 @@ pub const MODELS: &[Model] = &[
 
 pub const DEFAULT: &str = "base.en";
 
+/// A small multilingual model, used only to tell which language each thing said in Real Talk is in (the English
+/// models can't). Not one of the speech models offered: nothing is transcribed with it.
+pub const LANGUAGE: &Model = &Model {
+    id: "tiny",
+    name: "Language detection",
+    file: "ggml-tiny.bin",
+    bytes: 77_691_713,
+    sha256: "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+    available: true,
+    sources: WHISPER,
+};
+
 const WHISPER: &[&str] = &[
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/",
     // A mirror that is reachable from mainland China, where huggingface.co is blocked.
@@ -89,7 +101,7 @@ pub const TRANSLATION: &[Model] = &[
 ];
 
 pub fn find(id: &str) -> Result<&'static Model> {
-    MODELS.iter().chain(TRANSLATION).find(|m| m.id == id).ok_or_else(|| anyhow!("unknown model {id}"))
+    MODELS.iter().chain(TRANSLATION).chain([LANGUAGE]).find(|m| m.id == id).ok_or_else(|| anyhow!("unknown model {id}"))
 }
 
 pub fn path(dir: &Path, m: &Model) -> PathBuf {
@@ -220,6 +232,13 @@ mod tests {
         let m = find(DEFAULT).unwrap();
         assert!(m.available && m.sha256.len() == 64);
         assert!(find("large").is_err());
+    }
+
+    #[test]
+    fn the_language_model_is_multilingual_and_apart_from_the_speech_models() {
+        assert_eq!(find("tiny").unwrap().file, "ggml-tiny.bin");
+        assert_eq!(LANGUAGE.sha256.len(), 64);
+        assert!(MODELS.iter().all(|m| m.id != LANGUAGE.id), "never offered for transcribing");
     }
 
     #[test]

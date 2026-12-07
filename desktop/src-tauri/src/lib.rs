@@ -8,12 +8,15 @@ pub mod dictation;
 mod dictionary;
 mod words;
 pub mod library;
+mod listening;
 pub mod models;
 pub mod player;
 pub mod podcasts;
 mod practice;
 mod mishear;
 mod progress;
+mod realtalk;
+mod realtalk_feedback;
 mod recorder;
 pub mod sentences;
 mod speak;
@@ -22,6 +25,8 @@ mod subtitles;
 mod sync;
 pub mod transcribe;
 mod translate;
+mod tray;
+mod voice;
 pub mod whisper;
 
 use std::{
@@ -227,6 +232,8 @@ async fn ai_connect(app: AppHandle, db: State<'_, Db>, connect: State<'_, ai::Co
     match ai::connect(&db, &connect, open).await {
         Ok(s) => {
             ai_changed(&app, &db);
+            let a = app.clone();
+            tauri::async_runtime::spawn(async move { listening::send_waiting(&a, false).await });
             Ok(Some(s))
         }
         Err(account::NotSignedIn::Cancelled) => Ok(None),
@@ -483,6 +490,107 @@ async fn speak_waveform(app: AppHandle, id: i64, bars: usize) -> CmdResult<Vec<f
     let t = speak::get_try(&app.state::<Db>().conn(), &data_dir(&app)?, id).map_err(err)?;
     let Some(path) = t.path else { return Ok(Vec::new()) };
     tauri::async_runtime::spawn_blocking(move || recorder::waveform(Path::new(&path), bars.clamp(1, 400))).await.map_err(err)?.map_err(err)
+}
+
+// ---------- Real Talk (listening.rs, realtalk.rs) ----------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RealTalkPage {
+    /// Newest first.
+    conversations: Vec<realtalk::Conversation>,
+    listening: Option<listening::Now>,
+    /// The first screen has been through: the microphone is allowed.
+    set_up: bool,
+    models_ready: bool,
+    downloading: bool,
+    download_error: Option<String>,
+    /// Another app holds the shortcut.
+    shortcut_taken: bool,
+    week_conversations: i64,
+    week_english_ms: i64,
+    /// Audio that should be gone couldn't be deleted yet.
+    audio_stuck: bool,
+}
+
+#[tauri::command]
+fn realtalk_page(app: AppHandle, db: State<Db>, state: State<listening::Listening>) -> CmdResult<RealTalkPage> {
+    let now_listening = listening::now(&app);
+    let (downloading, download_error) = listening::download_state(&app);
+    let conn = db.conn();
+    let (week_conversations, week_english_ms) = realtalk::since(&conn, practice::today_start() - 6 * 86_400).map_err(err)?;
+    let conversations = realtalk::list(&conn).map_err(err)?;
+    let audio_stuck = realtalk::audio_stuck(&conn, &data_dir(&app)?).map_err(err)?;
+    drop(conn);
+    Ok(RealTalkPage {
+        conversations,
+        listening: now_listening,
+        set_up: listening::set_up(&db),
+        models_ready: listening::models_ready(&app),
+        downloading,
+        download_error,
+        shortcut_taken: state.shortcut_failed.load(Ordering::Relaxed),
+        week_conversations,
+        week_english_ms,
+        audio_stuck,
+    })
+}
+
+/// Start listening (the button; the shortcut and the tray go to listening.rs themselves).
+#[tauri::command]
+async fn realtalk_start(app: AppHandle) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || listening::start(&app).map_err(err)).await.map_err(err)?
+}
+
+#[tauri::command]
+async fn realtalk_stop(app: AppHandle) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || listening::stop(&app, listening::Why::Asked)).await.map_err(err)
+}
+
+#[tauri::command]
+fn realtalk_pause(app: AppHandle, paused: bool) {
+    listening::pause(&app, paused);
+}
+
+/// The first screen's button: asks for the microphone, then fetches the speech models.
+#[tauri::command]
+async fn realtalk_allow_microphone(app: AppHandle) -> CmdResult<()> {
+    let a = app.clone();
+    tauri::async_runtime::spawn_blocking(move || listening::allow_microphone(&a)).await.map_err(err)?.map_err(err)?;
+    listening::prepare(&app);
+    Ok(())
+}
+
+/// Downloads the speech models Real Talk needs, unless they're here or coming.
+#[tauri::command]
+fn realtalk_prepare(app: AppHandle) {
+    listening::prepare(&app);
+}
+
+#[tauri::command]
+fn realtalk_conversation(app: AppHandle, db: State<Db>, id: i64) -> CmdResult<realtalk::Detail> {
+    realtalk::detail(&db.conn(), &data_dir(&app)?, id).map_err(err)
+}
+
+#[tauri::command]
+fn realtalk_retry(app: AppHandle) {
+    listening::retry(&app);
+}
+
+#[tauri::command]
+fn realtalk_delete(app: AppHandle, db: State<Db>, id: i64) -> CmdResult<()> {
+    if listening::now(&app).is_some_and(|n| n.conversation_id == id) {
+        return Err(err("Stop listening first."));
+    }
+    realtalk::delete(&db.conn(), &data_dir(&app)?, id).map_err(err)?;
+    let _ = app.emit("conversations", ());
+    Ok(())
+}
+
+/// The tray's and notifications' texts in the app's language.
+#[tauri::command]
+fn realtalk_labels(app: AppHandle, labels: listening::Labels) {
+    listening::set_labels(&app, &labels);
 }
 
 // ---------- speech models and transcripts ----------
@@ -1126,6 +1234,14 @@ fn words_add(app: AppHandle, db: State<Db>, word: words::NewWord) -> CmdResult<w
     Ok(w)
 }
 
+/// A word or phrase from the feedback on a conversation.
+#[tauri::command]
+fn words_add_said(app: AppHandle, db: State<Db>, word: words::SaidWord) -> CmdResult<words::SavedWord> {
+    let w = words::add_said(&db.conn(), &word).map_err(err)?;
+    let _ = app.emit("words", ());
+    Ok(w)
+}
+
 #[tauri::command]
 fn words_list(db: State<Db>) -> CmdResult<Vec<words::SavedWord>> {
     words::list(&db.conn()).map_err(err)
@@ -1266,7 +1382,12 @@ fn stop_playback(player: State<Player>) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Before the other plugins, as it asks: a second start shows the window of the one already running.
+    #[cfg(target_os = "windows")]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| listening::open(app, None)));
+    builder
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
@@ -1327,7 +1448,18 @@ pub fn run() {
                     .run_forever(&handle.state::<Db>(), &move |s| drop(h1.emit("sync", s)), &move || received(&h2))
                     .await;
             });
+            listening::setup(app.handle())?;
             Ok(())
+        })
+        // Once Real Talk has been used, closing the window keeps Eksigo in the menu bar or tray (its menu quits),
+        // since the shortcut only works while Eksigo runs.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && tray::shown(window.app_handle())
+            {
+                api.prevent_close();
+                let _ = window.hide();
+            }
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
@@ -1369,6 +1501,16 @@ pub fn run() {
             speak_write_down,
             speak_feedback,
             speak_waveform,
+            realtalk_page,
+            realtalk_start,
+            realtalk_stop,
+            realtalk_pause,
+            realtalk_allow_microphone,
+            realtalk_prepare,
+            realtalk_conversation,
+            realtalk_retry,
+            realtalk_delete,
+            realtalk_labels,
             models_list,
             model_download,
             model_cancel,
@@ -1421,6 +1563,7 @@ pub fn run() {
             storage_usage,
             sentence_word_times,
             words_add,
+            words_add_said,
             words_list,
             words_saved,
             words_note,
@@ -1437,6 +1580,14 @@ pub fn run() {
             play,
             stop_playback,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Eksigo");
+        .build(tauri::generate_context!())
+        .expect("error while running Eksigo")
+        .run(|app, event| match event {
+            // What has been heard is saved before quitting.
+            tauri::RunEvent::Exit => listening::quit(app),
+            // The Dock icon brings the closed window back.
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { has_visible_windows: false, .. } => listening::open(app, None),
+            _ => {}
+        });
 }

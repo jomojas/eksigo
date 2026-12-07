@@ -15,6 +15,7 @@ import { cancelSignIn, deleteAccount, displayName, providerName, signIn, signOut
 import { syncedAgo, syncNow, useSync } from "../lib/sync";
 import { cancelConnect, connectChatGpt, disconnectChatGpt, setModel, useAi } from "../lib/ai";
 import { t, useUiLanguage, UI_LANGUAGES, type UiLanguage } from "../lib/i18n";
+import { SHORTCUT } from "../lib/realtalk";
 
 // Settings (design D12): every section, with AI (D16). The open
 // section is in the address (#/settings?s=storage), so other screens can link straight to one.
@@ -990,6 +991,7 @@ const SHORTCUTS: [string, [string, string][]][] = [
     "Everywhere",
     [
       ["Mod 1 – 5", "Today, Podcasts, Library, My words, Progress"],
+      [SHORTCUT, "Real Talk: start or stop listening, from any app"],
       ["Mod K", "Search podcasts"],
       ["Mod O", "Add your own audio or video"],
       ["Mod ,", "Settings"],
@@ -1087,7 +1089,7 @@ function Shortcuts() {
           {keys.map(([k, what]) => (
             <div key={k + what} style={{ display: "flex", alignItems: "center", gap: 16, minHeight: 32, borderBottom: "1px solid var(--hairline)" }}>
               <span style={{ flexGrow: 1, color: "var(--ink)" }}>{t(what)}</span>
-              {/^[A-Z]?[a-z]/.test(k) && k.includes(" ") && !k.startsWith("Mod") && !k.startsWith("Shift") ? (
+              {/^[A-Z]?[a-z]/.test(k) && k.includes(" ") && !k.startsWith("Mod") && !k.startsWith("Shift") && !k.startsWith("Alt") ? (
                 <span className="muted" style={{ fontSize: 12 }}>
                   {t(k)}
                 </span>

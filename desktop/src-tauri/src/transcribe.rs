@@ -58,6 +58,8 @@ impl std::error::Error for Stopped {}
 pub struct Engine {
     pub model_id: &'static str,
     ctx: WhisperContext,
+    /// Processor threads one run may use.
+    pub threads: i32,
 }
 
 impl Engine {
@@ -69,7 +71,7 @@ impl Engine {
         }
         let path = model.to_str().ok_or_else(|| anyhow!("the model path isn't valid text"))?;
         let ctx = WhisperContext::new_with_params(path, p).map_err(|e| anyhow!("loading the speech model: {e}"))?;
-        Ok(Engine { model_id, ctx })
+        Ok(Engine { model_id, ctx, threads: whisper::threads() })
     }
 
     pub fn state(&self) -> Result<WhisperState> {
@@ -83,7 +85,7 @@ impl Engine {
             return Err(Stopped.into());
         }
         let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-        p.set_n_threads(whisper::threads());
+        p.set_n_threads(self.threads);
         p.set_language(Some("en"));
         p.set_print_special(false);
         p.set_print_progress(false);
@@ -145,6 +147,18 @@ impl Engine {
             .filter(|w| w.text.chars().any(char::is_alphanumeric) && !(w.text.starts_with(['[', '(']) && w.text.ends_with([']', ')'])))
             .collect();
         Ok(words)
+    }
+
+    /// How likely each language is for what is said in `samples`. Needs a multilingual model: an English-only one
+    /// can't tell languages apart.
+    pub fn languages(&self, state: &mut WhisperState, samples: &[f32]) -> Result<Vec<(&'static str, f32)>> {
+        if !self.ctx.is_multilingual() {
+            return Err(anyhow!("the {} model can't tell languages apart", self.model_id));
+        }
+        let threads = self.threads.max(1) as usize;
+        state.pcm_to_mel(samples, threads).map_err(|e| anyhow!("detecting the language: {e}"))?;
+        let (_, probs) = state.lang_detect(0, threads).map_err(|e| anyhow!("detecting the language: {e}"))?;
+        Ok(probs.iter().enumerate().filter_map(|(i, &p)| whisper_rs::get_lang_str(i as i32).map(|l| (l, p))).collect())
     }
 }
 

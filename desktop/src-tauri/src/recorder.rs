@@ -1,5 +1,5 @@
-//! Recording the learner's voice from the microphone for Speak (DESIGN.md section 2, "Speak"). One recording at a
-//! time, with no time limit; pausing keeps it one recording. The microphone's audio is made mono, resampled to
+//! Recording the learner's voice from the microphone, for Speak and Real Talk (DESIGN.md section 2). One recording at
+//! a time per recorder; pausing keeps it one recording. The microphone's audio is made mono, resampled to
 //! Whisper's 16 kHz a few seconds at a time and written straight to a WAV file, so a long recording never sits in
 //! memory and a crash loses at most the last few seconds.
 //!
@@ -43,6 +43,58 @@ pub struct Status {
     pub paused: bool,
     /// Nothing at all has come from the microphone: it is probably not allowed (or muted).
     pub silent: bool,
+    /// What was heard can't be saved (a full disk).
+    pub failed: bool,
+}
+
+/// Where the sound goes as it comes: one WAV file (Speak), or a piece after another (Real Talk).
+pub trait Output {
+    /// 16 kHz mono samples.
+    fn write(&mut self, samples: &[f32]) -> Result<()>;
+    /// Keeps what was recorded and returns its length in ms.
+    fn finish(self: Box<Self>) -> Result<i64>;
+    /// Throws away what isn't finished.
+    fn discard(self: Box<Self>);
+}
+
+/// One WAV file.
+struct OneFile {
+    writer: WavWriter,
+    path: PathBuf,
+}
+
+impl Output for OneFile {
+    fn write(&mut self, samples: &[f32]) -> Result<()> {
+        self.writer.write(samples)
+    }
+
+    fn finish(self: Box<Self>) -> Result<i64> {
+        let done = self.writer.finish();
+        if done.is_err() {
+            let _ = std::fs::remove_file(&self.path);
+        }
+        done
+    }
+
+    fn discard(self: Box<Self>) {
+        drop(self.writer);
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// Nowhere: for finding out whether the microphone gives sound, without any of it reaching the disk.
+struct Nowhere;
+
+impl Output for Nowhere {
+    fn write(&mut self, _: &[f32]) -> Result<()> {
+        Ok(())
+    }
+
+    fn finish(self: Box<Self>) -> Result<i64> {
+        Ok(0)
+    }
+
+    fn discard(self: Box<Self>) {}
 }
 
 /// A finished recording.
@@ -86,6 +138,24 @@ impl Recorder {
     /// Starts recording into `path` (a new WAV file). `on_status` is told how it goes, about ten times a second.
     /// Fails at once when a recording is already under way, or when there is no microphone or it can't be opened.
     pub fn start(&self, path: PathBuf, on_status: impl Fn(Status) + Send + 'static) -> Result<()> {
+        let file = path.clone();
+        let open = move || WavWriter::create(&file).map(|writer| Box::new(OneFile { writer, path: file }) as Box<dyn Output>);
+        self.start_into(path, open, on_status)
+    }
+
+    /// Opens the microphone and tells how it goes, keeping nothing. `cancel` ends it.
+    pub fn listen(&self, on_status: impl Fn(Status) + Send + 'static) -> Result<()> {
+        self.start_into(PathBuf::new(), || Ok(Box::new(Nowhere) as Box<dyn Output>), on_status)
+    }
+
+    /// As `start`, into whatever `open` makes (made on the recording thread, once the microphone is open). `path` is
+    /// what `stop` hands back.
+    pub fn start_into(
+        &self,
+        path: PathBuf,
+        open: impl FnOnce() -> Result<Box<dyn Output>> + Send + 'static,
+        on_status: impl Fn(Status) + Send + 'static,
+    ) -> Result<()> {
         {
             let mut slot = self.0.lock().unwrap();
             if slot.is_some() {
@@ -108,7 +178,7 @@ impl Recorder {
                         return;
                     }
                 };
-                let writer = match WavWriter::create(&path) {
+                let output = match open() {
                     Ok(w) => w,
                     Err(e) => {
                         let _ = ready_tx.send(Err(e));
@@ -120,7 +190,7 @@ impl Recorder {
                     return;
                 }
                 let _ = ready_tx.send(Ok(()));
-                run(stream, input, writer, &path, rx, on_status);
+                run(stream, input, output, &path, rx, on_status);
             })
             .context("starting the recording")?;
         ready_rx.recv().unwrap_or_else(|_| Err(anyhow!("The recording couldn't start.")))?;
@@ -248,7 +318,7 @@ where
     }
 }
 
-fn run(stream: cpal::Stream, input: Input, mut writer: WavWriter, path: &Path, rx: mpsc::Receiver<Cmd>, on_status: impl Fn(Status)) {
+fn run(stream: cpal::Stream, input: Input, mut output: Box<dyn Output>, path: &Path, rx: mpsc::Receiver<Cmd>, on_status: impl Fn(Status)) {
     let mut pending: Vec<f32> = Vec::new();
     let block = input.rate as usize * BLOCK_S;
     let mut paused = false;
@@ -258,9 +328,9 @@ fn run(stream: cpal::Stream, input: Input, mut writer: WavWriter, path: &Path, r
     // Time recorded comes from the samples received, so it is right even when the thread is late.
     let mut received: usize = 0;
     let started = Instant::now();
-    let finish = |writer: &mut WavWriter, pending: &mut Vec<f32>, failed: &mut Option<anyhow::Error>| {
+    let finish = |output: &mut Box<dyn Output>, pending: &mut Vec<f32>, failed: &mut Option<anyhow::Error>| {
         if !pending.is_empty() && failed.is_none() {
-            if let Err(e) = audio::resample(std::mem::take(pending), input.rate, WHISPER_RATE).and_then(|s| writer.write(&s)) {
+            if let Err(e) = audio::resample(std::mem::take(pending), input.rate, WHISPER_RATE).and_then(|s| output.write(&s)) {
                 *failed = Some(e);
             }
         }
@@ -279,7 +349,7 @@ fn run(stream: cpal::Stream, input: Input, mut writer: WavWriter, path: &Path, r
         }
         if pending.len() >= block && failed.is_none() {
             let piece: Vec<f32> = pending.drain(..block).collect();
-            if let Err(e) = audio::resample(piece, input.rate, WHISPER_RATE).and_then(|s| writer.write(&s)) {
+            if let Err(e) = audio::resample(piece, input.rate, WHISPER_RATE).and_then(|s| output.write(&s)) {
                 failed = Some(e);
             }
         }
@@ -293,27 +363,26 @@ fn run(stream: cpal::Stream, input: Input, mut writer: WavWriter, path: &Path, r
                 input.paused.store(true, Ordering::Relaxed);
                 drop(stream);
                 pending.extend(std::mem::take(&mut *input.samples.lock().unwrap()));
-                finish(&mut writer, &mut pending, &mut failed);
+                finish(&mut output, &mut pending, &mut failed);
                 let result = match failed {
-                    Some(e) => Err(e.context("saving the recording")),
-                    None => writer.finish().map(|ms| Recorded { path: path.to_path_buf(), ms }),
+                    Some(e) => {
+                        output.discard();
+                        Err(e.context("saving the recording"))
+                    }
+                    None => output.finish().map(|ms| Recorded { path: path.to_path_buf(), ms }),
                 };
-                if result.is_err() {
-                    let _ = std::fs::remove_file(path);
-                }
                 let _ = done.send(result);
                 return;
             }
             Ok(Cmd::Cancel) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                 drop(stream);
-                drop(writer);
-                let _ = std::fs::remove_file(path);
+                output.discard();
                 return;
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
         let silent = !heard_any && (ms >= SILENT_AFTER_MS || (received == 0 && !paused && started.elapsed().as_millis() as i64 >= SILENT_AFTER_MS));
-        on_status(Status { ms, level, paused, silent });
+        on_status(Status { ms, level, paused, silent, failed: failed.is_some() });
     }
 }
 
@@ -333,6 +402,11 @@ impl WavWriter {
         let mut out = BufWriter::new(File::create(path).with_context(|| format!("creating {}", path.display()))?);
         out.write_all(&header(0))?;
         Ok(WavWriter { out, samples: 0 })
+    }
+
+    /// Hands what was written to the system, so a crash doesn't lose it.
+    pub fn flush(&mut self) -> Result<()> {
+        Ok(self.out.flush()?)
     }
 
     pub fn write(&mut self, samples: &[f32]) -> Result<()> {
@@ -373,6 +447,14 @@ fn header(samples: u32) -> [u8; 44] {
     h
 }
 
+/// Fills in the sizes of a WAV file this app was still writing when it quit.
+pub fn repair(path: &Path) -> Result<()> {
+    let mut file = File::options().write(true).open(path)?;
+    let samples = (file.metadata()?.len().saturating_sub(44) / 2).min(u32::MAX as u64) as u32;
+    file.write_all(&header(samples))?;
+    Ok(())
+}
+
 /// The loudness of a recording over its length, `bars` values from 0 to 1, for the picture of it on the page.
 pub fn waveform(path: &Path, bars: usize) -> Result<Vec<f32>> {
     let (samples, _) = audio::decode_mono(path)?;
@@ -410,6 +492,19 @@ mod tests {
         assert_eq!(back.len(), 24_000);
         assert!((back[4] - tone[4]).abs() < 0.001);
         assert!((audio::duration(&path).unwrap() - 1.5).abs() < 0.01);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_file_left_unfinished_is_repaired() {
+        let dir = audio::tests::temp_dir("recorder-repair");
+        let path = dir.join("left.wav");
+        let mut w = WavWriter::create(&path).unwrap();
+        w.write(&vec![0.25; 16_000]).unwrap();
+        w.flush().unwrap();
+        drop(w); // the app quit: the header still says nothing was recorded
+        repair(&path).unwrap();
+        assert_eq!(audio::load_for_whisper(&path).unwrap().len(), 16_000);
         std::fs::remove_dir_all(dir).ok();
     }
 

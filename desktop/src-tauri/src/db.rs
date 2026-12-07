@@ -294,6 +294,31 @@ const MIGRATIONS: &[&str] = &[
     // 21: each Speak try keeps the suggested expressions shown when it was recorded, so feedback checks that exact
     // list even if the learner changes the language before submitting.
     "ALTER TABLE speak_tries ADD COLUMN expressions TEXT;",
+    // 22: Real Talk (realtalk.rs). A conversation and what the learner said in English in it, utterance by utterance,
+    // with times in the conversation; the audio is never kept. Not synced. AUTOINCREMENT: an answer still on its way
+    // for a deleted conversation must never land on a new one with the same number.
+    "CREATE TABLE conversations (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        started_at  INTEGER NOT NULL,
+        ms          INTEGER NOT NULL DEFAULT 0,   -- how long it was, pauses left out
+        english_ms  INTEGER NOT NULL DEFAULT 0,   -- how long the learner spoke English
+        done_ms     INTEGER NOT NULL DEFAULT 0,   -- how much of the audio has been worked through
+        state       TEXT NOT NULL,                -- 'listening', 'processing', 'asking', 'waiting', 'done' or 'short'
+        title       TEXT NOT NULL DEFAULT '',     -- the AI's
+        feedback    TEXT,                         -- JSON (realtalk_feedback.rs Feedback)
+        parts       TEXT,                         -- JSON: the answers so far for a long conversation sent in parts
+        error       TEXT,                         -- why it is waiting, or couldn't be made ready
+        bad_answers INTEGER NOT NULL DEFAULT 0    -- answers that couldn't be read, so they aren't asked for endlessly
+    );
+    CREATE TABLE utterances (
+        conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        piece_ms        INTEGER NOT NULL,         -- where the piece of audio it was heard in starts
+        start_ms        INTEGER NOT NULL,
+        end_ms          INTEGER NOT NULL,
+        text            TEXT NOT NULL,
+        words           TEXT NOT NULL,            -- JSON: [[start_ms, end_ms, \"word\"], ...]
+        PRIMARY KEY (conversation_id, start_ms)
+    );",
 ];
 
 pub struct Db(pub Mutex<Connection>);

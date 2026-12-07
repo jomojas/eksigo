@@ -330,6 +330,8 @@ export type WordContext = {
   sentenceStartMs: number;
   sentenceEndMs: number;
   addedAt: number;
+  /** The sentence is from a Real Talk conversation, so it has no episode and no audio. */
+  realTalk?: boolean;
   /** The sentence is from an AI answer about the episode's sentence: no audio has it (`path` is null). */
   fromAi?: boolean;
 };
@@ -351,6 +353,57 @@ export type SavedWord = {
   reviews: number;
   contexts: WordContext[];
 };
+
+/** A Real Talk conversation (realtalk.rs, design D26). `processing` and `asking` are *Getting it ready*; `doneMs` is
+ * how much of it has been written down. Times: `startedAt` unix seconds, the rest ms. */
+export type Conversation = {
+  id: number;
+  startedAt: number;
+  ms: number;
+  englishMs: number;
+  doneMs: number;
+  state: "listening" | "processing" | "asking" | "waiting" | "done" | "short";
+  title: string;
+  error: string | null;
+};
+/** The one being listened to now. `englishMs` runs a piece behind. */
+export type RealTalkNow = { conversationId: number; ms: number; englishMs: number; paused: boolean; silent: boolean };
+export type RealTalkPage = {
+  conversations: Conversation[];
+  listening: RealTalkNow | null;
+  /** The first screen has been through: the microphone is allowed. */
+  setUp: boolean;
+  modelsReady: boolean;
+  downloading: boolean;
+  downloadError: string | null;
+  /** Another app holds the shortcut. */
+  shortcutTaken: boolean;
+  weekConversations: number;
+  weekEnglishMs: number;
+  /** Audio that should be gone couldn't be deleted yet. */
+  audioStuck: boolean;
+};
+/** `said` and `fix` mark the words that differ with ⟦ ⟧. `sentence` is the learner's sentence with the fix in it. */
+export type RealTalkFix = { said: string; fix: string; why: string; phrase: string; atMs: number | null; sentence: string };
+export type RealTalkHabit = { word: string; opener: boolean; count: number; alternatives: string[]; note: string };
+export type RealTalkFeedback = {
+  title: string;
+  summary: string;
+  focus: string;
+  sinceLast: string;
+  grammar: RealTalkFix[];
+  natural: RealTalkFix[];
+  habits: RealTalkHabit[];
+  better: { said: string; better: string }[];
+};
+export type ConversationDetail = Conversation & {
+  feedback: RealTalkFeedback | null;
+  utterances: { startMs: number; endMs: number; text: string }[];
+  /** Some of its audio is still on this computer. */
+  audioLeft: boolean;
+};
+/** A word or expression from a conversation's feedback, for My words. */
+export type SaidWord = { text: string; headword: string; ipa: string; meaning: string; explanation: string; conversationId: number; sentence: string };
 
 /** Words due now, and new ones that may start today (at most 10 a day). */
 export type PracticeCounts = { due: number; new: number; total: number };
@@ -631,6 +684,20 @@ export const backend = {
 
   // Dictionary and My words
   lookup: (lang: string, text: string) => call<Lookup>("dictionary_lookup", { lang, text }, () => sample.lookup(text)),
+  addSaidWord: (word: SaidWord) => call<SavedWord>("words_add_said", { word }, () => sample.addSaidWord(word)),
+
+  // Real Talk
+  realTalk: () => call<RealTalkPage>("realtalk_page", {}, () => sample.realTalk()),
+  startListening: () => call<void>("realtalk_start", {}, () => sample.startListening()),
+  stopListening: () => call<void>("realtalk_stop", {}, () => sample.stopListening()),
+  pauseListening: (paused: boolean) => call<void>("realtalk_pause", { paused }, () => sample.pauseListening(paused)),
+  allowMicrophone: () => call<void>("realtalk_allow_microphone", {}, () => sample.allowMicrophone()),
+  prepareRealTalk: () => call<void>("realtalk_prepare", {}, () => sample.prepareRealTalk()),
+  conversation: (id: number) => call<ConversationDetail>("realtalk_conversation", { id }, () => sample.conversation(id)),
+  retryRealTalk: () => call<void>("realtalk_retry", {}, () => sample.retryRealTalk()),
+  deleteConversation: (id: number) => call<void>("realtalk_delete", { id }, () => sample.deleteConversation(id)),
+  realTalkLabels: (labels: Record<string, string>) => call<void>("realtalk_labels", { labels }, () => undefined),
+
   wordTimes: (itemId: number, idx: number) => call<[number, number][]>("sentence_word_times", { itemId, idx }, () => sample.wordTimes(itemId, idx)),
   addWord: (word: NewWord) => call<SavedWord>("words_add", { word }, () => sample.addWord(word)),
   words: () => call<SavedWord[]>("words_list", {}, () => sample.words()),
@@ -691,6 +758,12 @@ type Events = {
   activity: null;
   heard: null;
   recording: RecordingStatus;
+  /** Real Talk: the one being listened to, or null when it stops. */
+  realtalk: RealTalkNow | null;
+  conversations: null;
+  "realtalk-error": string;
+  /** The shortcut or the tray asked for a page. */
+  "open-page": string;
 };
 
 /** Listens to an event from the Rust core (sample.ts plays them in a browser). Returns the unlisten function. */

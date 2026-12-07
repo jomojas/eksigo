@@ -616,7 +616,7 @@ function SpeakPart() {
 type Crumbs = (string | { label: string; to: string })[];
 
 /** + to add one expression to My words, ✓ once it's there. */
-function AddWord({ label, save }: { label: string; save: () => Promise<unknown> }) {
+export function AddWord({ label, save }: { label: string; save: () => Promise<unknown> }) {
   const [st, setSt] = useState<"idle" | "busy" | "done" | "failed">("idle");
   return (
     <button
@@ -1258,7 +1258,7 @@ function Check({
 // ---------- D25: the feedback
 
 /** Words with the ones in ⟦ ⟧ drawn as `kind`: struck out (what was said), underlined (the fix) or highlighted. */
-function Marked({ text, kind }: { text: string; kind: "said" | "fix" | "hl" }) {
+export function Marked({ text, kind }: { text: string; kind: "said" | "fix" | "hl" }) {
   return (
     <>
       {marks(text).map((m, i) => (m.marked ? kind === "said" ? <s key={i}>{m.text}</s> : kind === "fix" ? <u key={i}>{m.text}</u> : <span key={i} className="sp-hl">{m.text}</span> : <span key={i}>{m.text}</span>))}
@@ -1543,7 +1543,7 @@ function Feedback({
   );
 }
 
-function AddAll({ label, save }: { label: string; save: () => Promise<void> }) {
+export function AddAll({ label, save }: { label: string; save: () => Promise<void> }) {
   const [st, setSt] = useState<"idle" | "busy" | "done" | "failed">("idle");
   return (
     <button
