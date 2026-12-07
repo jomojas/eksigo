@@ -186,6 +186,7 @@ Checking a typed translation needs an LLM, so it can only come later, as an AI f
 - **Kept:** the text and the feedback, on the computer only (not synced), until the learner deletes the conversation. Each conversation's feedback is asked once; a later one says what improved since the last (*"at afternoon" is gone; "very" still 9 times*).
 - The minutes the learner spoke count towards the streak and Progress (kind `speaking`).
 - **Not in the first version:** telling the learner's voice from the other person's, the other app's sound, and the phone.
+- **Settled while building (2026-12-07):** an utterance counts as English when the multilingual *tiny* model (about 75 MB, only for telling the language) gives English at least 40% and twice any other language. Pieces are 2 to 3 minutes, cut at a pause. Paused time isn't part of the length or the 3 hours. A recording under 2 seconds is thrown away, and half a minute with nothing at all from the microphone stops it. Corrections have their own + for My words, as expressions do.
 
 **Progress (decided 2026-11-12):**
 - Four numbers: the current streak and the best (days in a row with any practice, dictation or words); time practised in the last seven days; **dictation accuracy** this calendar month and the change in points from last month; words known out of all saved words.
