@@ -1,7 +1,8 @@
-import { useState } from "react";
-import { useLang } from "./i18n";
+import { useEffect, useState } from "react";
+import { useLang, type Strings } from "./i18n";
 import { Footer, Header } from "./Layout";
 import { Story } from "./Film";
+import { Demo } from "./Demo";
 
 // Each release also carries the installers under fixed names (release.yml), so these always give the newest.
 const LATEST = "https://github.com/jomojas/eksigo/releases/latest/download/";
@@ -37,10 +38,16 @@ export function App() {
           <h1 className="rise">{t.title}</h1>
           <p className="sub rise" style={{ animationDelay: "120ms" }}>{t.sub}</p>
           <div className="buttons rise" style={{ animationDelay: "240ms" }}>{buttons}</div>
-          <p className="meta rise" style={{ animationDelay: "360ms" }}>{t.meta}</p>
+          <p className="meta rise" style={{ animationDelay: "360ms" }}>
+            {t.meta} · <span className="soon">{t.iphone}</span>
+          </p>
         </section>
 
-        <Story t={t} captions={[t.c1, t.c2, t.c3, t.c4, t.c5, t.c6]} paused={paused} control={motion} />
+        <Demo
+          lang={lang}
+          t={t}
+          fallback={<Story t={t} captions={[t.c1, t.c2, t.c3, t.c4, t.c5, t.c6]} paused={paused} control={motion} />}
+        />
 
         <section className="info wrap" aria-labelledby="how">
           <h2 id="how" className="info-h">{t.howTitle}</h2>
@@ -54,6 +61,8 @@ export function App() {
             ))}
           </ol>
         </section>
+
+        <DayNight t={t} />
 
         <section className="info wrap" aria-labelledby="modes">
           <h2 id="modes" className="info-h">{t.modesTitle}</h2>
@@ -69,10 +78,12 @@ export function App() {
           </div>
         </section>
 
+        <Speaking t={t} />
+
         <section className="info wrap" aria-labelledby="faq">
           <h2 id="faq" className="info-h">{t.faqTitle}</h2>
           <div className="faq">
-            {[[t.q1, t.a1], [t.q2, t.a2], [t.q3, t.a3], [t.q4, t.a4], [t.q5, t.a5]].map(([q, a]) => (
+            {[[t.q1, t.a1], [t.q2, t.a2], [t.q3, t.a3], [t.q4, t.a4], [t.q5, t.a5], [t.q6, t.a6]].map(([q, a]) => (
               <details key={q}>
                 <summary>{q}</summary>
                 <p>{a}</p>
@@ -91,6 +102,106 @@ export function App() {
 
       <Footer t={t} />
     </>
+  );
+}
+
+/** The iPhone by day and the computer by night, with what moves between them. */
+function DayNight({ t }: { t: Strings }) {
+  return (
+    <section className="info wrap" aria-labelledby="daynight">
+      <div className="section-head">
+        <h2 id="daynight" className="info-h">{t.dayTitle}</h2>
+        <p>{t.daySub}</p>
+      </div>
+      <div className="dn">
+        <article className="dn-card">
+          <div className="dn-art phone" aria-hidden="true">
+            <div className="ph-notch" />
+            <div className="ph-label">{t.dayPhoneNow}</div>
+            <div className="ph-line">The other half promised to put on their running shoes,</div>
+            <div className="ph-line on">and nothing else.</div>
+            <div className="ph-line">Guess which group was still going after two months?</div>
+            <div className="ph-bar"><i /></div>
+          </div>
+          <span className="dn-when">{t.dayPhoneWhen}</span>
+          <h3>{t.dayPhoneT}</h3>
+          <p>{t.dayPhoneP}</p>
+        </article>
+
+        <div className="dn-sync" aria-hidden="true">
+          <span className="dn-chip">{t.chipWords}</span>
+          <span className="dn-chip">{t.chipMissed}</span>
+          <span className="dn-track" />
+        </div>
+
+        <article className="dn-card">
+          <div className="dn-art desk" aria-hidden="true">
+            <div className="dk-label">{t.dayDeskNow}</div>
+            <div className="dk-typed">
+              Most people wait for motivation but it <s>usual</s> <b>usually</b> comes later
+            </div>
+            <div className="dk-row">
+              <span className="dk-kbd">⇧ ↵</span>
+              <span className="dk-btn">Ask why</span>
+            </div>
+          </div>
+          <span className="dn-when">{t.dayDeskWhen}</span>
+          <h3>{t.dayDeskT}</h3>
+          <p>{t.dayDeskP}</p>
+        </article>
+      </div>
+      <p className="dn-foot">{t.daySync}</p>
+    </section>
+  );
+}
+
+// Like Real Talk's "Said better" (desktop sample.ts): what the learner said, and the same said better. English in every language.
+const BETTER: [string, string][] = [
+  ["Yesterday I go to the interview and it was very very long.", "I had that interview yesterday, and it went on forever."],
+  ["I think the weather is very nice, so I want to make a travel.", "The weather's lovely, so I'm thinking of taking a trip."],
+  ["I think they will give me the answer in two week.", "I should hear back in a couple of weeks."],
+];
+
+/** Speak and Real Talk, with a sentence turning into a better one. */
+function Speaking({ t }: { t: Strings }) {
+  const [i, setI] = useState(0);
+  useEffect(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const id = window.setInterval(() => setI((n) => (n + 1) % BETTER.length), 5000);
+    return () => window.clearInterval(id);
+  }, []);
+  const [said, better] = BETTER[i];
+
+  return (
+    <section className="info wrap" aria-labelledby="speaking">
+      <div className="section-head">
+        <h2 id="speaking" className="info-h">{t.speakTitle}</h2>
+        <p>{t.speakSub}</p>
+      </div>
+      <div className="said" aria-live="off">
+        <div className="said-row" key={`s${i}`}>
+          <span className="said-tag">{t.youSaid}</span>
+          <span className="said-text was">{said}</span>
+        </div>
+        <div className="said-row" key={`b${i}`}>
+          <span className="said-tag good">{t.saidBetter}</span>
+          <span className="said-text now">{better}</span>
+        </div>
+      </div>
+      <div className="modes">
+        {[
+          [t.spT, t.spP, t.spBest, "M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3zM5 11a7 7 0 0014 0M12 18v3"],
+          [t.rtT, t.rtP, t.rtBest, "M21 12a8 8 0 01-11.6 7.1L4 20l1-4.6A8 8 0 1121 12z"],
+        ].map(([title, text, best, icon]) => (
+          <article key={title} className="mode">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon} /></svg>
+            <h3>{title}</h3>
+            <p>{text}</p>
+            <p className="best">{best}</p>
+          </article>
+        ))}
+      </div>
+    </section>
   );
 }
 
