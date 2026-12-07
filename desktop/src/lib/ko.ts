@@ -160,6 +160,7 @@ export const ko: Record<string, string> = {
   "Add audio": "오디오 추가",
   "Add audio or video": "오디오 또는 동영상 추가",
   "Browser preview · no speech engine": "브라우저 미리보기 · 음성 엔진 없음",
+  "Demo · sample data": "데모 · 샘플 데이터",
   "Whisper · {backend} on this computer": "Whisper · 이 컴퓨터의 {backend}",
   "Syncing": "동기화 중",
   "Syncing…": "동기화 중…",

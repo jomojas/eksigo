@@ -173,6 +173,7 @@ export const zh: Record<string, string> = {
   "Add audio": "添加音频",
   "Add audio or video": "添加音频或视频",
   "Browser preview · no speech engine": "浏览器预览 · 没有语音引擎",
+  "Demo · sample data": "演示 · 示例数据",
   "Whisper · {backend} on this computer": "Whisper · 本机 {backend}",
   Syncing: "正在同步",
   "Syncing…": "正在同步…",

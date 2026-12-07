@@ -13,6 +13,7 @@ import { useSync } from "../lib/sync";
 import { useAi } from "../lib/ai";
 import { setProblem, trayLabels } from "../lib/realtalk";
 import { t } from "../lib/i18n";
+import { demo } from "../lib/demo";
 
 const NAV: { to: string; label: string; icon: IconName }[] = [
   { to: "/today", label: "Today", icon: "today" },
@@ -59,8 +60,9 @@ export function Kbd({ keys }: { keys: string }) {
 
 /** The welcome on first launch, then the app. Nothing is drawn until the setting is read, so the app doesn't flash. */
 export function Shell() {
-  const [welcomed, setWelcomed] = useState<boolean | null>(null);
+  const [welcomed, setWelcomed] = useState<boolean | null>(demo ? true : null);
   useEffect(() => {
+    if (demo) return;
     backend.getSetting(WELCOMED).then((v) => setWelcomed(v !== null));
   }, []);
   if (welcomed === null) return null;
@@ -215,7 +217,11 @@ function AppShell() {
         <footer className="statusbar">
           <span>
             <span className={info?.whisperBackend === "—" ? "dot" : "dot dot-ok"} aria-hidden="true" />
-            {info?.whisperBackend === "—" ? t("Browser preview · no speech engine") : t("Whisper · {backend} on this computer", { backend: info?.whisperBackend ?? "…" })}
+            {demo
+              ? t("Demo · sample data")
+              : info?.whisperBackend === "—"
+                ? t("Browser preview · no speech engine")
+                : t("Whisper · {backend} on this computer", { backend: info?.whisperBackend ?? "…" })}
           </span>
           {downloads.size > 0 && <DownloadStatus />}
           <TranscriptActivity />

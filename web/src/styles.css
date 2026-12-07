@@ -1592,3 +1592,395 @@ h1 {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+/* ——— Try it: the real desktop app on sample data, in a window ——— */
+
+.try {
+  padding-block: 24px 40px;
+}
+
+.try-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 24px;
+  text-align: center;
+}
+
+.try-head h2,
+.section-head h2 {
+  margin: 0;
+  font-size: clamp(28px, 3.6vw, 40px);
+  line-height: 1.12;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+.try-head p,
+.section-head p {
+  margin: 0;
+  max-width: 620px;
+  font-size: 16px;
+  line-height: 1.6;
+  color: var(--ink-subtle);
+  text-wrap: balance;
+}
+
+.win {
+  overflow: hidden;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 12px;
+  background: var(--surface-1);
+  box-shadow: 0 40px 120px -40px rgb(94 106 210 / 0.45), 0 0 0 1px rgb(255 255 255 / 0.02);
+}
+
+.win-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 36px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--surface-2);
+}
+
+.win-lights {
+  display: flex;
+  gap: 7px;
+}
+
+.win-lights i {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #3a3b40;
+}
+
+.win-title {
+  flex: 1;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ink-subtle);
+}
+
+.win-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-subtle);
+}
+
+.win-open:hover {
+  color: var(--ink);
+}
+
+.win-open svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.win-app {
+  display: block;
+  width: 100%;
+  height: min(740px, 78vh);
+  border: 0;
+  background: #000;
+}
+
+.win-wait {
+  background: linear-gradient(90deg, #08090a 0 205px, #000 205px);
+}
+
+.try-note {
+  margin: 14px 0 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--ink-tertiary);
+}
+
+/* ——— Section heads with a line under the title ——— */
+
+.section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.section-head .info-h {
+  font-size: clamp(28px, 3.6vw, 40px);
+}
+
+/* ——— By day, by night ——— */
+
+.dn {
+  display: grid;
+  grid-template-columns: 1fr 120px 1fr;
+  align-items: stretch;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.dn-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 24px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 14px;
+  background: var(--surface-1);
+}
+
+.dn-card h3 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+.dn-card p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.dn-when {
+  font: 500 12px var(--mono);
+  color: #a5adf0;
+}
+
+.dn-art {
+  height: 190px;
+  margin-bottom: 12px;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--canvas);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.dn-art.phone {
+  position: relative;
+  width: 200px;
+  margin-inline: auto;
+  padding: 30px 16px 0;
+  border-radius: 28px 28px 0 0;
+  border-bottom: 0;
+}
+
+.ph-notch {
+  position: absolute;
+  top: 9px;
+  left: 50%;
+  width: 54px;
+  height: 14px;
+  translate: -50% 0;
+  border-radius: 8px;
+  background: var(--surface-3);
+}
+
+.ph-label,
+.dk-label {
+  margin-bottom: 8px;
+  font: 500 11px var(--mono);
+  color: var(--ink-tertiary);
+}
+
+.ph-line {
+  color: var(--ink-tertiary);
+}
+
+.ph-line.on {
+  color: var(--ink);
+}
+
+.ph-bar {
+  height: 3px;
+  margin-top: 14px;
+  border-radius: 2px;
+  background: var(--hairline-strong);
+}
+
+.ph-bar i {
+  display: block;
+  width: 46%;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--ink);
+}
+
+.dn-art.desk {
+  padding: 18px;
+}
+
+.dk-typed {
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--ink);
+}
+
+.dk-typed s {
+  color: var(--error);
+  text-decoration-thickness: 2px;
+}
+
+.dk-typed b {
+  font-weight: 500;
+  color: var(--teal);
+}
+
+.dk-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.dk-kbd,
+.dk-btn {
+  padding: 4px 10px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--ink-subtle);
+}
+
+.dk-btn {
+  border-color: rgb(94 106 210 / 0.5);
+  color: #a5adf0;
+}
+
+/* Words and missed sentences, passing from one device to the other. */
+.dn-sync {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+}
+
+.dn-track {
+  position: absolute;
+  z-index: -1;
+  inset: 50% 0 auto;
+  border-top: 1px dashed var(--hairline-strong);
+}
+
+.dn-chip {
+  padding: 5px 10px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 999px;
+  background: var(--surface-2);
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--ink-muted);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dn-chip {
+    animation: drift 6s var(--ease) infinite;
+  }
+
+  .dn-chip + .dn-chip {
+    animation-delay: -3s;
+  }
+}
+
+@keyframes drift {
+  0%,
+  100% {
+    translate: -14px 0;
+  }
+  50% {
+    translate: 14px 0;
+  }
+}
+
+.dn-foot {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--ink-subtle);
+}
+
+@media (max-width: 860px) {
+  .dn {
+    grid-template-columns: 1fr;
+  }
+
+  .dn-sync {
+    flex-direction: row;
+    padding-block: 4px;
+  }
+
+  .dn-track {
+    display: none;
+  }
+}
+
+/* ——— Speaking: a sentence and the same said better ——— */
+
+.said {
+  display: grid;
+  gap: 10px;
+  padding: 24px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 14px;
+  background: var(--surface-1);
+}
+
+.said-row {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  align-items: baseline;
+  gap: 16px;
+}
+
+.said-tag {
+  font: 500 12px var(--mono);
+  color: var(--ink-tertiary);
+}
+
+.said-tag.good {
+  color: var(--teal);
+}
+
+.said-text {
+  font-size: clamp(17px, 2vw, 21px);
+  line-height: 1.45;
+  letter-spacing: -0.01em;
+}
+
+.said-text.was {
+  color: var(--ink-subtle);
+}
+
+.said-text.now {
+  color: var(--ink);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .said-row {
+    animation: rise 700ms var(--ease) backwards;
+  }
+
+  .said-row + .said-row {
+    animation-delay: 900ms;
+  }
+}
+
+@media (max-width: 560px) {
+  .said-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}

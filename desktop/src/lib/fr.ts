@@ -160,6 +160,7 @@ export const fr: Record<string, string> = {
   "Add audio": "Ajouter de l’audio",
   "Add audio or video": "Ajouter de l’audio ou une vidéo",
   "Browser preview · no speech engine": "Aperçu navigateur · pas de moteur vocal",
+  "Demo · sample data": "Démo · données d’exemple",
   "Whisper · {backend} on this computer": "Whisper · {backend} sur cet ordinateur",
   "Syncing": "Synchronisation",
   "Syncing…": "Synchronisation…",
