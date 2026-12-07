@@ -68,6 +68,8 @@ pub struct Context {
     pub added_at: i64,
     /// The sentence is from an AI answer about the episode's sentence: there's no audio of it (`path` is None).
     pub from_ai: bool,
+    /// From the feedback on one of the learner's own conversations (Real Talk).
+    pub real_talk: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -124,6 +126,48 @@ pub fn add(conn: &Connection, w: &NewWord) -> Result<SavedWord> {
     get(conn, id)
 }
 
+/// The `source` of a sentence from Real Talk, kept (and synced) with it.
+pub const REAL_TALK: &str = "Real Talk";
+
+/// A word or phrase from the feedback on a conversation.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaidWord {
+    pub text: String,
+    pub headword: String,
+    pub ipa: String,
+    pub meaning: String,
+    pub explanation: String,
+    pub conversation_id: i64,
+    /// The learner's sentence as a native speaker would say it, with the words in it.
+    pub sentence: String,
+}
+
+/// Saves a word from Real Talk: its sentence has no episode and no audio, so it is read aloud like one from an AI
+/// answer. It stays when the conversation is deleted.
+pub fn add_said(conn: &Connection, w: &SaidWord) -> Result<SavedWord> {
+    let (text, sentence) = (w.text.trim(), w.sentence.trim());
+    if text.is_empty() || sentence.is_empty() {
+        return Err(anyhow!("There are no words to add."));
+    }
+    let t = now();
+    conn.execute(
+        "INSERT INTO saved_words (text, headword, ipa, meaning, note, explanation, added_at, updated_at) VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?6)
+         ON CONFLICT (text) DO UPDATE SET updated_at = excluded.updated_at,
+           explanation = CASE WHEN saved_words.explanation = '' THEN excluded.explanation ELSE saved_words.explanation END",
+        params![text, w.headword, w.ipa, w.meaning, w.explanation.trim(), t],
+    )?;
+    let id: i64 = conn.query_row("SELECT id FROM saved_words WHERE text = ?1", [text], |r| r.get(0))?;
+    // The unique key doesn't hold for a sentence with no episode, so it is checked here.
+    conn.execute(
+        "INSERT INTO word_contexts (word_id, item_id, idx, sentence, typed, start_ms, end_ms, added_at, from_ai, source)
+         SELECT ?1, NULL, ?2, ?3, '', 0, 0, ?4, 1, ?5
+         WHERE NOT EXISTS (SELECT 1 FROM word_contexts WHERE word_id = ?1 AND sentence = ?3)",
+        params![id, w.conversation_id, sentence, t, REAL_TALK],
+    )?;
+    get(conn, id)
+}
+
 pub fn set_note(conn: &Connection, id: i64, note: &str) -> Result<()> {
     conn.execute("UPDATE saved_words SET note = ?2, updated_at = ?3 WHERE id = ?1", params![id, note.trim(), now()])?;
     Ok(())
@@ -136,7 +180,8 @@ pub fn remove(conn: &Connection, id: i64) -> Result<()> {
 
 fn contexts(conn: &Connection, id: i64) -> Result<Vec<Context>> {
     let mut st = conn.prepare(
-        "SELECT c.item_id, i.title, i.path, c.idx, c.sentence, c.typed, c.start_ms, c.end_ms, c.sentence_start_ms, c.sentence_end_ms, c.added_at, c.from_ai
+        "SELECT c.item_id, i.title, i.path, c.idx, c.sentence, c.typed, c.start_ms, c.end_ms, c.sentence_start_ms, c.sentence_end_ms, c.added_at, c.from_ai,
+                COALESCE(c.item_id IS NULL AND c.source = 'Real Talk', 0)
          FROM word_contexts c LEFT JOIN items i ON i.id = c.item_id WHERE c.word_id = ?1 ORDER BY c.added_at DESC",
     )?;
     let rows = st
@@ -155,6 +200,7 @@ fn contexts(conn: &Connection, id: i64) -> Result<Vec<Context>> {
                 sentence_end_ms: r.get(9)?,
                 added_at: r.get(10)?,
                 from_ai,
+                real_talk: r.get(12)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -254,6 +300,29 @@ mod tests {
         assert_eq!(list(&c).unwrap()[0].note, "finish it");
         remove(&c, w.id).unwrap();
         assert!(list(&c).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_word_from_real_talk_keeps_the_corrected_sentence() {
+        let db = setup();
+        let c = db.conn();
+        let said = SaidWord {
+            text: " in the afternoon ".into(),
+            headword: String::new(),
+            ipa: String::new(),
+            meaning: String::new(),
+            explanation: "a part of the day takes in".into(),
+            conversation_id: 7,
+            sentence: "I usually have it in the afternoon.".into(),
+        };
+        let w = add_said(&c, &said).unwrap();
+        // Added again (Add all after +): still one sentence.
+        let again = add_said(&c, &said).unwrap();
+        assert_eq!((again.id, again.contexts.len()), (w.id, 1));
+        let ctx = &again.contexts[0];
+        assert_eq!((ctx.item_id, ctx.idx, ctx.from_ai, ctx.real_talk, ctx.path.as_deref()), (None, 7, true, true, None));
+        assert_eq!(w.text, "in the afternoon");
+        assert!(add_said(&c, &SaidWord { text: " ".into(), ..said }).is_err());
     }
 
     #[test]
