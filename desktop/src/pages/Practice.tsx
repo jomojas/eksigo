@@ -281,7 +281,15 @@ export function Practice() {
                         {item.context.itemTitle} · {clock(item.context.sentenceStartMs / 1000)}
                       </span>
                     ) : (
-                      <span>{t(item.context.fromAi ? "Read by your computer's voice: from an AI answer" : "Read by your computer's voice: the episode is no longer in your library")}</span>
+                      <span>
+                        {t(
+                          item.context.realTalk
+                            ? "Read by your computer's voice: from Real Talk"
+                            : item.context.fromAi
+                              ? "Read by your computer's voice: from an AI answer"
+                              : "Read by your computer's voice: the episode is no longer in your library",
+                        )}
+                      </span>
                     )}
                     <span>·</span>
                     <Kbd keys="Tab" /> {t("again")} <Kbd keys="Mod R" /> {t("slower")}

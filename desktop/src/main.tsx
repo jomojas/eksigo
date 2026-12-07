@@ -28,6 +28,7 @@ import { Settings } from "./pages/Settings";
 import { Practice } from "./pages/Practice";
 import { ShowScreen } from "./pages/Show";
 import { SpeakPartScreen, SpeakScreen } from "./pages/Speak";
+import { ConversationScreen, RealTalk } from "./pages/RealTalk";
 
 const router = createHashRouter([
   {
@@ -50,6 +51,8 @@ const router = createHashRouter([
       { path: "words", element: <Words /> },
       { path: "words/practice", element: <Practice /> },
       { path: "progress", element: <Progress /> },
+      { path: "real-talk", element: <RealTalk /> },
+      { path: "real-talk/:id", element: <ConversationScreen /> },
       { path: "settings", element: <Settings /> },
     ],
   },

@@ -3,6 +3,12 @@
 
 import type {
   Account,
+  Conversation,
+  ConversationDetail,
+  RealTalkFeedback,
+  RealTalkNow,
+  RealTalkPage,
+  SaidWord,
   Heard,
   SyncStatus,
   AiStatus,
@@ -531,8 +537,142 @@ export const speakSample = {
   speakWaveform: (bars: number): number[] => Array.from({ length: bars }, (_, i) => 0.25 + 0.6 * Math.abs(Math.sin(i * 1.7) * Math.cos(i * 0.31))),
 };
 
+// ---------- Real Talk ----------
+
+// In the browser: not connected at first (the no-ChatGPT screen), then the first time, then the downloads, then a
+// conversation in every state. Start listening plays the listening one. "?taken" in the address: the shortcut is held.
+
+const hourAgo = () => now() - 3600;
+let rtSetUp = false;
+let rtModels: "missing" | "downloading" | "ready" = "missing";
+let rtNow: RealTalkNow | null = null;
+let rtTimer: number | null = null;
+let rtConversations: Conversation[] = [
+  { id: 4, startedAt: hourAgo(), ms: 9_600_000, englishMs: 1_140_000, doneMs: 6_000_000, state: "processing", title: "", error: null },
+  { id: 3, startedAt: now() - 86_400, ms: 2_520_000, englishMs: 660_000, doneMs: 2_520_000, state: "waiting", title: "", error: "You've used this week's ChatGPT limit for Eksigo." },
+  { id: 2, startedAt: now() - 2 * 86_400, ms: 5_400_000, englishMs: 2_880_000, doneMs: 5_400_000, state: "done", title: "Weekend plans and a job interview", error: null },
+  { id: 1, startedAt: now() - 5 * 86_400, ms: 480_000, englishMs: 12_000, doneMs: 480_000, state: "short", title: "", error: null },
+  { id: 0, startedAt: now() - 12 * 86_400, ms: 1_800_000, englishMs: 900_000, doneMs: 1_800_000, state: "done", title: "A film the other person liked", error: null },
+];
+
+const rtSaid = [
+  { startMs: 64_000, endMs: 69_000, text: "Yesterday I go to the interview and it was very very long." },
+  { startMs: 312_000, endMs: 316_000, text: "I think we can meet at afternoon, if you are free." },
+  { startMs: 941_000, endMs: 948_000, text: "I think the weather is very nice, so I want to make a travel." },
+  { startMs: 1_820_000, endMs: 1_826_000, text: "I think they will give me the answer in two week." },
+];
+
+const rtFeedback: RealTalkFeedback = {
+  title: "Weekend plans and a job interview",
+  summary: "You kept the conversation going and explained the interview clearly. Most slips were in the past tense when you told a story.",
+  focus: "Use the past tense when you tell what happened: “I went”, “they asked”.",
+  sinceLast: "“Explain me” is gone. “Very” is still there, 9 times.",
+  grammar: [
+    { said: "Yesterday I ⟦go⟧ to the interview", fix: "Yesterday I ⟦went⟧ to the interview", why: "It happened yesterday, so the past tense.", phrase: "went to the interview", atMs: 64_000, sentence: "Yesterday I went to the interview and it was very very long." },
+    { said: "we can meet ⟦at⟧ afternoon", fix: "we can meet ⟦in the⟧ afternoon", why: "Parts of the day take “in the”.", phrase: "in the afternoon", atMs: 312_000, sentence: "I think we can meet in the afternoon, if you are free." },
+    { said: "in two ⟦week⟧", fix: "in two ⟦weeks⟧", why: "More than one, so the plural.", phrase: "in two weeks", atMs: 1_820_000, sentence: "I think they will give me the answer in two weeks." },
+  ],
+  natural: [
+    { said: "I want to ⟦make a travel⟧", fix: "I want to ⟦take a trip⟧", why: "A native speaker takes a trip.", phrase: "take a trip", atMs: 941_000, sentence: "I think the weather is very nice, so I want to take a trip." },
+    { said: "it was ⟦very very long⟧", fix: "it ⟦went on forever⟧", why: "How people complain about something long.", phrase: "went on forever", atMs: 64_000, sentence: "Yesterday I went to the interview and it went on forever." },
+  ],
+  habits: [
+    { word: "very", opener: false, count: 9, alternatives: ["really", "pretty", "super"], note: "" },
+    { word: "I think", opener: true, count: 14, alternatives: ["I'd say", "To me", "Probably"], note: "You start most opinions this way." },
+  ],
+  better: [
+    { said: "Yesterday I go to the interview and it was very very long.", better: "I had that interview yesterday, and it went on forever." },
+    { said: "I think we can meet at afternoon, if you are free.", better: "We could meet up in the afternoon, if you're free." },
+    { said: "I think they will give me the answer in two week.", better: "I should hear back in a couple of weeks." },
+  ],
+};
+
+function rtTick() {
+  if (!rtNow) return;
+  if (!rtNow.paused) rtNow = { ...rtNow, ms: rtNow.ms + 1000, englishMs: rtNow.englishMs + (rtNow.ms % 3000 === 0 ? 1000 : 0) };
+  emit("realtalk", rtNow);
+}
+
+export const realTalkSample = {
+  realTalk(): RealTalkPage {
+    const week = rtSetUp ? rtConversations.filter((c) => c.startedAt > now() - 7 * 86_400) : [];
+    return {
+      conversations: rtSetUp ? rtConversations.map((c) => ({ ...c })) : [],
+      listening: rtNow,
+      setUp: rtSetUp,
+      modelsReady: rtModels === "ready",
+      downloading: rtModels === "downloading",
+      downloadError: null,
+      shortcutTaken: location.search.includes("taken"),
+      weekConversations: week.length,
+      weekEnglishMs: week.reduce((a, c) => a + c.englishMs, 0),
+    };
+  },
+  allowMicrophone() {
+    rtSetUp = true;
+    realTalkSample.prepareRealTalk();
+  },
+  prepareRealTalk() {
+    if (rtModels !== "missing") return;
+    rtModels = "downloading";
+    const total = 77_691_713;
+    let received = 0;
+    const timer = window.setInterval(() => {
+      received = Math.min(total, received + total / 12);
+      const done = received >= total;
+      if (done) {
+        window.clearInterval(timer);
+        rtModels = "ready";
+      }
+      emit("model-download", { id: "tiny", received, total, state: done ? "done" : "downloading", error: null });
+      if (done) emit("conversations", null);
+    }, 350);
+  },
+  startListening() {
+    rtNow = { conversationId: 99, ms: 0, englishMs: 0, paused: false, silent: false };
+    rtTimer = window.setInterval(rtTick, 1000);
+    emit("realtalk", rtNow);
+  },
+  pauseListening(paused: boolean) {
+    if (!rtNow) return;
+    rtNow = { ...rtNow, paused };
+    emit("realtalk", rtNow);
+  },
+  stopListening() {
+    if (!rtNow) return;
+    if (rtTimer !== null) window.clearInterval(rtTimer);
+    const id = Math.max(...rtConversations.map((c) => c.id)) + 1;
+    rtConversations = [{ id, startedAt: now(), ms: rtNow.ms, englishMs: rtNow.englishMs, doneMs: rtNow.ms, state: rtNow.englishMs < 30_000 ? "short" : "asking", title: "", error: null }, ...rtConversations];
+    rtNow = null;
+    emit("realtalk", null);
+    emit("conversations", null);
+  },
+  conversation(id: number): ConversationDetail {
+    const c = rtConversations.find((x) => x.id === id);
+    if (!c) throw "That conversation isn't there any more.";
+    const feedback = c.state !== "done" ? null : id === 0 ? { ...rtFeedback, title: c.title, sinceLast: "", natural: rtFeedback.natural.slice(0, 1), grammar: [...rtFeedback.grammar, ...rtFeedback.grammar.slice(0, 2)] } : rtFeedback;
+    return { ...c, feedback, utterances: c.state === "short" ? rtSaid.slice(0, 1) : rtSaid };
+  },
+  deleteConversation(id: number) {
+    rtConversations = rtConversations.filter((c) => c.id !== id);
+    emit("conversations", null);
+  },
+  addSaidWord(w: SaidWord): SavedWord {
+    let saved = savedWords.find((x) => x.text.toLowerCase() === w.text.trim().toLowerCase());
+    if (!saved) {
+      saved = { id: Math.max(0, ...savedWords.map((x) => x.id)) + 1, text: w.text.trim(), headword: w.headword, ipa: w.ipa, meaning: w.meaning, note: "", explanation: w.explanation, addedAt: now(), level: "new", dueAt: null, reviews: 0, contexts: [] };
+      savedWords.unshift(saved);
+    }
+    if (!saved.contexts.some((c) => c.sentence === w.sentence))
+      saved.contexts.unshift({ itemId: null, itemTitle: "Real Talk", path: null, idx: w.conversationId, sentence: w.sentence, fromAi: true, realTalk: true, typed: "", startMs: 0, endMs: 0, sentenceStartMs: 0, sentenceEndMs: 0, addedAt: now() });
+    emit("words", null);
+    return { ...saved };
+  },
+};
+
 export const sample = {
   ...speakSample,
+  ...realTalkSample,
   learners,
 
   search(term: string): Listing[] {

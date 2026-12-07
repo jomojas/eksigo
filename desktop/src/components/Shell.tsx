@@ -11,6 +11,7 @@ import { Welcome, WELCOMED } from "../pages/Welcome";
 import { displayName, useAccount } from "../lib/account";
 import { useSync } from "../lib/sync";
 import { useAi } from "../lib/ai";
+import { setProblem, trayLabels } from "../lib/realtalk";
 import { t } from "../lib/i18n";
 
 const NAV: { to: string; label: string; icon: IconName }[] = [
@@ -19,6 +20,7 @@ const NAV: { to: string; label: string; icon: IconName }[] = [
   { to: "/library", label: "Library", icon: "library" },
   { to: "/words", label: "My words", icon: "words" },
   { to: "/progress", label: "Progress", icon: "progress" },
+  { to: "/real-talk", label: "Real Talk", icon: "chat" },
 ];
 
 type Keys = [keys: string, label: string][];
@@ -103,8 +105,21 @@ function useTranslatorDownload() {
   }, []);
 }
 
+/** Real Talk lives outside the window (the shortcut and the tray, listening.rs): they get their words in the
+ * language in use, and can ask for a page. */
+function useRealTalk() {
+  const navigate = useNavigate();
+  useEffect(() => {
+    // Drawn again with a new language, so the words are sent again.
+    backend.realTalkLabels(trayLabels()).catch(() => {});
+  }, []);
+  useEffect(() => on("open-page", (page) => navigate(page)), [navigate]);
+  useEffect(() => on("realtalk-error", (error) => setProblem(t(error))), []);
+}
+
 function AppShell() {
   useTranslatorDownload();
+  useRealTalk();
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [keys, setKeys] = useState<Keys>([]);
   const [status, setStatus] = useState("");

@@ -2477,3 +2477,139 @@ body.watch-full .statusbar {
   line-height: 1.6;
   color: var(--ink-muted);
 }
+
+/* ---------- Real Talk (designs D26–D28) ---------- */
+.rt-table {
+  overflow: hidden;
+}
+.rt-table .th,
+.rt-table .tr {
+  grid-template-columns: minmax(0, 1fr) 150px 92px 168px;
+  gap: 12px;
+}
+.rt-table .tr {
+  min-height: 52px;
+}
+.rt-table .tr:last-child {
+  border-bottom: none;
+}
+.rt-busy {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.rt-busy > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rt-live {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+}
+.rt-live b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.rt-time {
+  font-size: 18px;
+  color: var(--ink);
+}
+.rt-intro {
+  padding: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.rt-intro > p {
+  max-width: 640px;
+}
+.rt-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.rt-steps li {
+  display: flex;
+  gap: 12px;
+}
+.rt-steps b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.rt-steps p {
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-subtle);
+}
+.rt-n {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  border: 1px solid var(--hairline-strong);
+  font: 500 12px/1 var(--font-mono);
+  color: var(--ink-muted);
+}
+.rt-summary {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.rt-summary .eyebrow {
+  margin-bottom: 4px;
+}
+.rt-habit {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 14px 16px;
+  border-top: 1px solid var(--hairline);
+  font-size: 14px;
+}
+.rt-habit:first-child {
+  border-top: none;
+}
+.rt-habit b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.rt-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+.rt-chips .tag {
+  align-self: center;
+}
+.rt-habit p {
+  width: 100%;
+  font-size: 13px;
+  color: var(--ink-subtle);
+}
+.rt-line {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ink-muted);
+}
+.rt-line .mono {
+  font-size: 12px;
+}

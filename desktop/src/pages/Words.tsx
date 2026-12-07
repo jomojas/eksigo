@@ -245,8 +245,8 @@ function Context({ c, text }: { c: WordContext; text: string }) {
       <div style={{ fontSize: 12, color: "var(--ink-subtle)", paddingLeft: 36, display: "flex", gap: 6, flexWrap: "wrap" }}>
         {c.fromAi && (
           <>
-            <span>{t("From an AI answer")}</span>
-            <span>·</span>
+            <span>{t(c.realTalk ? "From Real Talk" : "From an AI answer")}</span>
+            {!c.realTalk && <span>·</span>}
           </>
         )}
         {c.itemTitle && c.itemId ? (
@@ -259,7 +259,7 @@ function Context({ c, text }: { c: WordContext; text: string }) {
             {c.itemTitle}
           </button>
         ) : (
-          <span>{t("From an episode no longer in your library")}</span>
+          !c.realTalk && <span>{t("From an episode no longer in your library")}</span>
         )}
         {!c.fromAi && (
           <span className="mono">
