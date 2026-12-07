@@ -641,6 +641,23 @@ mod tests {
         std::fs::remove_dir_all(data).ok();
     }
 
+    /// The real models on real audio: what is kept of a recording that switches languages.
+    #[test]
+    #[ignore = "needs EKSIGO_TEST_LANGUAGE_MODEL, EKSIGO_TEST_MODEL and EKSIGO_TEST_AUDIO"]
+    fn only_the_english_of_a_real_recording_is_written_down() {
+        let var = |name| PathBuf::from(std::env::var(name).unwrap());
+        let mut ear = WhisperEar::load(&var("EKSIGO_TEST_LANGUAGE_MODEL"), &var("EKSIGO_TEST_MODEL"), "base.en").unwrap();
+        let samples = audio::load_for_whisper(&var("EKSIGO_TEST_AUDIO")).unwrap();
+        for u in voice::utterances(&samples) {
+            let p = ear.languages(&samples[voice::with_margin(&u, samples.len())]).unwrap();
+            let english = p.iter().find(|(l, _)| *l == "en").map_or(0.0, |(_, p)| *p);
+            println!("at {} ms: English {english:.2}, kept: {}", ms_of(u.start), is_english(&p));
+        }
+        for u in hear(&samples, 0, &mut ear).unwrap() {
+            println!("{} ms: {}", u.start_ms, u.text);
+        }
+    }
+
     #[test]
     fn a_long_recording_is_written_in_pieces_with_nothing_lost() {
         let dir = temp_dir("rt-pieces");
