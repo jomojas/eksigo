@@ -592,6 +592,7 @@ export const zh: Record<string, string> = {
   "of {n}": "/ {n}",
   "of {n} so far": "/ {n}（目前）",
   "Sentence {n}": "第 {n} 句",
+  "Sentence {n} of {total}": "第 {n} 句，共 {total} 句",
   "Play from here": "从这里播放",
   "Hidden sentence": "隐藏的句子",
   "Listen from this sentence": "从这句开始跟听",

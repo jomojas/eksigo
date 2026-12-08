@@ -541,6 +541,7 @@ export const ko: Record<string, string> = {
   "of {n}": "/ {n}",
   "of {n} so far": "/ {n}(지금까지)",
   "Sentence {n}": "{n}번 문장",
+  "Sentence {n} of {total}": "{total}개 중 {n}번 문장",
   "Play from here": "여기서부터 재생",
   "Hidden sentence": "숨겨진 문장",
   "Listen from this sentence": "이 문장부터 듣기",

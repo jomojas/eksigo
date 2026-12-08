@@ -1,8 +1,7 @@
-import { useEffect, useState } from "react";
-import { useLang, type Strings } from "./i18n";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useLang, type Lang, type Strings } from "./i18n";
 import { Footer, Header } from "./Layout";
-import { Story } from "./Film";
-import { Demo } from "./Demo";
+import { AppWindow, pageName, type Page } from "./AppWindow";
 
 // Each release also carries the installers under fixed names (release.yml), so these always give the newest.
 const LATEST = "https://github.com/jomojas/eksigo/releases/latest/download/";
@@ -13,20 +12,10 @@ const isWindows = typeof navigator !== "undefined" && /Windows/i.test(navigator.
 
 export function App() {
   const [lang, t, setLang] = useLang();
-  const [paused, setPaused] = useState(false);
 
   const mac = <Download key="mac" href={MAC} os="mac" primary={!isWindows} label={t.mac} />;
   const win = <Download key="win" href={WIN} os="win" primary={isWindows} label={t.win} />;
   const buttons = isWindows ? [win, mac] : [mac, win];
-  const motion = (
-    <button type="button" className="motion" onClick={() => setPaused(!paused)} aria-label={paused ? t.play : t.pause}>
-      {paused ? (
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor" /></svg>
-      ) : (
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h3v14H8zM13 5h3v14h-3z" fill="currentColor" /></svg>
-      )}
-    </button>
-  );
 
   return (
     <>
@@ -34,54 +23,37 @@ export function App() {
 
       <main>
         <section className="hero wrap">
-          <div className="glow" aria-hidden="true" />
-          <h1 className="rise">{t.title}</h1>
-          <p className="sub rise" style={{ animationDelay: "120ms" }}>{t.sub}</p>
-          <div className="buttons rise" style={{ animationDelay: "240ms" }}>{buttons}</div>
-          <p className="meta rise" style={{ animationDelay: "360ms" }}>
-            {t.meta} · <span className="soon">{t.iphone}</span>
-          </p>
+          <a className="pill" href="#features">
+            <b>{t.newTag}</b>
+            {t.newPill}
+            <span aria-hidden="true">→</span>
+          </a>
+          <h1 className="d-xl">{t.title}</h1>
+          <p className="lead">{t.sub}</p>
+          <div className="buttons">{buttons}</div>
+          <p className="meta">{t.meta}</p>
         </section>
 
-        <Demo
-          lang={lang}
-          t={t}
-          fallback={<Story t={t} captions={[t.c1, t.c2, t.c3, t.c4, t.c5, t.c6]} paused={paused} control={motion} />}
-        />
+        <Tour lang={lang} t={t} />
+        <Walk lang={lang} t={t} />
+        <Features lang={lang} t={t} />
 
-        <section className="info wrap" aria-labelledby="how">
-          <h2 id="how" className="info-h">{t.howTitle}</h2>
-          <ol className="steps">
-            {[[t.h1t, t.h1p], [t.h2t, t.h2p], [t.h3t, t.h3p]].map(([title, text], i) => (
-              <li key={i}>
-                <span className="step-n">{i + 1}</span>
-                <b>{title}</b>
-                <span>{text}</span>
-              </li>
-            ))}
-          </ol>
-        </section>
-
-        <DayNight t={t} />
-
-        <section className="info wrap" aria-labelledby="modes">
-          <h2 id="modes" className="info-h">{t.modesTitle}</h2>
-          <div className="modes">
-            {[[t.dicT, t.dicP, t.dicBest, "M4 7h16M4 12h10M4 17h7M17 15l2 2 4-4"], [t.lisT, t.lisP, t.lisBest, "M3 13v-1a9 9 0 0118 0v1M3 13h3v6H4a1 1 0 01-1-1zM21 13h-3v6h2a1 1 0 001-1z"]].map(([title, text, best, icon]) => (
-              <article key={title} className="mode">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon} /></svg>
-                <h3>{title}</h3>
-                <p>{text}</p>
-                <p className="best">{best}</p>
-              </article>
+        <section className="wrap">
+          <div className="numbers">
+            {[[t.n1v, t.n1], [t.n2v, t.n2], ["6", t.n3], ["3", t.n4]].map(([v, l]) => (
+              <div key={l}>
+                <b>{v}</b>
+                <span>{l}</span>
+              </div>
             ))}
           </div>
         </section>
 
-        <Speaking t={t} />
-
-        <section className="info wrap" aria-labelledby="faq">
-          <h2 id="faq" className="info-h">{t.faqTitle}</h2>
+        <section className="section wrap faq-grid" id="faq" aria-labelledby="faq-h">
+          <div className="s-head">
+            <span className="eyebrow">{t.faqTitle}</span>
+            <h2 id="faq-h" className="d-md">{t.faqHead}</h2>
+          </div>
           <div className="faq">
             {[[t.q1, t.a1], [t.q2, t.a2], [t.q3, t.a3], [t.q4, t.a4], [t.q5, t.a5], [t.q6, t.a6]].map(([q, a]) => (
               <details key={q}>
@@ -92,11 +64,14 @@ export function App() {
           </div>
         </section>
 
-        <section id="download" className="cta wrap">
-          <h2>{t.start}</h2>
-          <div className="buttons">{buttons}</div>
-          <p className="meta"><span className="soon">{t.iphone}</span></p>
-          <p className="note">{t.winNote}</p>
+        <section className="wrap" id="download">
+          <div className="banner">
+            <h2 className="d-lg">{t.start}</h2>
+            <p className="lead">{t.startSub}</p>
+            <div className="buttons">{buttons}</div>
+            <p className="meta">{t.iphone}</p>
+            <p className="meta">{t.winNote}</p>
+          </div>
         </section>
       </main>
 
@@ -105,103 +80,180 @@ export function App() {
   );
 }
 
-/** The iPhone by day and the computer by night, with what moves between them. */
-function DayNight({ t }: { t: Strings }) {
+const TABS: Page[] = ["today", "dictation", "listen", "speak", "realtalk", "words", "progress"];
+
+/** The app's screens: tabs above a window whose sidebar also switches them, and a line about each. */
+function Tour({ lang, t }: { lang: Lang; t: Strings }) {
+  const [page, setPage] = useState<Page>("today");
+  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+  const captions: Record<Page, string> = {
+    today: t.capToday,
+    podcasts: t.capPodcasts,
+    library: t.capLibrary,
+    dictation: t.capDictation,
+    listen: t.capListen,
+    speak: t.capSpeak,
+    realtalk: t.capRealtalk,
+    words: t.capWords,
+    progress: t.capProgress,
+  };
+
+  // Left and right move between tabs, as in any tab list.
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    const i = Math.max(0, TABS.indexOf(page));
+    const next = (i + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length;
+    setPage(TABS[next]);
+    tabs.current[next]?.focus();
+  };
+
   return (
-    <section className="info wrap" aria-labelledby="daynight">
-      <div className="section-head">
-        <h2 id="daynight" className="info-h">{t.dayTitle}</h2>
-        <p>{t.daySub}</p>
-      </div>
-      <div className="dn">
-        <article className="dn-card">
-          <div className="dn-art phone" aria-hidden="true">
-            <div className="ph-notch" />
-            <div className="ph-label">{t.dayPhoneNow}</div>
-            <div className="ph-line">The other half promised to put on their running shoes,</div>
-            <div className="ph-line on">and nothing else.</div>
-            <div className="ph-line">Guess which group was still going after two months?</div>
-            <div className="ph-bar"><i /></div>
-          </div>
-          <span className="dn-when">{t.dayPhoneWhen}</span>
-          <h3>{t.dayPhoneT}</h3>
-          <p>{t.dayPhoneP}</p>
-        </article>
-
-        <div className="dn-sync" aria-hidden="true">
-          <span className="dn-chip">{t.chipWords}</span>
-          <span className="dn-chip">{t.chipMissed}</span>
-          <span className="dn-track" />
+    <section className="tour wrap" aria-label={t.tourLabel}>
+      <div className="tabs">
+        <div className="tabs-in" role="tablist" aria-label={t.tourLabel} onKeyDown={onKey}>
+          {TABS.map((p, i) => (
+            <button
+              key={p}
+              ref={(el) => {
+                tabs.current[i] = el;
+              }}
+              type="button"
+              role="tab"
+              className="tab"
+              aria-selected={p === page}
+              aria-controls="tour-window"
+              tabIndex={p === page || (!TABS.includes(page) && i === 0) ? 0 : -1}
+              onClick={() => setPage(p)}
+            >
+              {pageName(t, p)}
+            </button>
+          ))}
         </div>
-
-        <article className="dn-card">
-          <div className="dn-art desk" aria-hidden="true">
-            <div className="dk-label">{t.dayDeskNow}</div>
-            <div className="dk-typed">
-              Most people wait for motivation but it <s>usual</s> <b>usually</b> comes later
-            </div>
-            <div className="dk-row">
-              <span className="dk-kbd">⇧ ↵</span>
-              <span className="dk-btn">Ask why</span>
-            </div>
-          </div>
-          <span className="dn-when">{t.dayDeskWhen}</span>
-          <h3>{t.dayDeskT}</h3>
-          <p>{t.dayDeskP}</p>
-        </article>
       </div>
-      <p className="dn-foot">{t.daySync}</p>
+      <AppWindow id="tour-window" lang={lang} t={t} page={page} onPage={setPage} />
+      <div className="caption" aria-live="polite">
+        <h3>{pageName(t, page)}</h3>
+        <p>{captions[page]}</p>
+        <span className="hint-text">{t.tourHint}</span>
+      </div>
     </section>
   );
 }
 
-// Like Real Talk's "Said better" (desktop sample.ts): what the learner said, and the same said better. English in every language.
-const BETTER: [string, string][] = [
-  ["Yesterday I go to the interview and it was very very long.", "I had that interview yesterday, and it went on forever."],
-  ["I think the weather is very nice, so I want to make a travel.", "The weather's lovely, so I'm thinking of taking a trip."],
-  ["I think they will give me the answer in two week.", "I should hear back in a couple of weeks."],
-];
+const STEPS: Page[] = ["podcasts", "dictation", "words", "progress"];
 
-/** Speak and Real Talk, with a sentence turning into a better one. */
-function Speaking({ t }: { t: Strings }) {
-  const [i, setI] = useState(0);
+/** How it works: four steps, and a window beside them that shows the step being read. */
+function Walk({ lang, t }: { lang: Lang; t: Strings }) {
+  const [step, setStep] = useState(0);
+  const refs = useRef<(HTMLLIElement | null)[]>([]);
+
   useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const id = window.setInterval(() => setI((n) => (n + 1) % BETTER.length), 5000);
-    return () => window.clearInterval(id);
+    const io = new IntersectionObserver(
+      (es) => es.forEach((e) => e.isIntersecting && setStep(refs.current.indexOf(e.target as HTMLLIElement))),
+      { rootMargin: "-45% 0px -45% 0px" },
+    );
+    refs.current.forEach((el) => el && io.observe(el));
+    return () => io.disconnect();
   }, []);
-  const [said, better] = BETTER[i];
+
+  const steps = [
+    [t.s1t, t.s1p],
+    [t.s2t, t.s2p],
+    [t.s3t, t.s3p],
+    [t.s4t, t.s4p],
+  ];
 
   return (
-    <section className="info wrap" aria-labelledby="speaking">
-      <div className="section-head">
-        <h2 id="speaking" className="info-h">{t.speakTitle}</h2>
-        <p>{t.speakSub}</p>
+    <section className="section wrap" id="how" aria-labelledby="how-h">
+      <div className="s-head">
+        <span className="eyebrow">{t.howTitle}</span>
+        <h2 id="how-h" className="d-lg">{t.walkTitle}</h2>
+        <p className="lead">{t.walkSub}</p>
       </div>
-      <div className="said" aria-live="off">
-        <div className="said-row" key={`s${i}`}>
-          <span className="said-tag">{t.youSaid}</span>
-          <span className="said-text was">{said}</span>
+      <div className="walk">
+        <ol className="steps">
+          {steps.map(([title, text], i) => (
+            <li
+              key={i}
+              ref={(el) => {
+                refs.current[i] = el;
+              }}
+              className={i === step ? "step on" : "step"}
+            >
+              <button type="button" onClick={() => setStep(i)} aria-pressed={i === step}>
+                <span className="mono">{i + 1}.0</span>
+                <h3>{title}</h3>
+                <p>{text}</p>
+              </button>
+            </li>
+          ))}
+        </ol>
+        <div className="sticky">
+          <AppWindow lang={lang} t={t} page={STEPS[step]} />
         </div>
-        <div className="said-row" key={`b${i}`}>
-          <span className="said-tag good">{t.saidBetter}</span>
-          <span className="said-text now">{better}</span>
-        </div>
-      </div>
-      <div className="modes">
-        {[
-          [t.spT, t.spP, t.spBest, "M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3zM5 11a7 7 0 0014 0M12 18v3"],
-          [t.rtT, t.rtP, t.rtBest, "M21 12a8 8 0 01-11.6 7.1L4 20l1-4.6A8 8 0 1121 12z"],
-        ].map(([title, text, best, icon]) => (
-          <article key={title} className="mode">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon} /></svg>
-            <h3>{title}</h3>
-            <p>{text}</p>
-            <p className="best">{best}</p>
-          </article>
-        ))}
       </div>
     </section>
+  );
+}
+
+/** Listening and speaking, each with a piece of its screen. */
+function Features({ lang, t }: { lang: Lang; t: Strings }) {
+  return (
+    <section className="section wrap" id="features" aria-labelledby="features-h">
+      <div className="s-head">
+        <span className="eyebrow">{t.featEyebrow}</span>
+        <h2 id="features-h" className="d-lg">{t.featTitle}</h2>
+        <p className="lead">{t.featSub}</p>
+      </div>
+      <div className="bento">
+        <article className="card c4">
+          <div className="txt"><h3>{t.dicT}</h3><p>{t.dicP}</p></div>
+          <Crop lang={lang} page="dictation" x={238} y={225} w={720} h={300} />
+        </article>
+        <article className="card c2">
+          <div className="txt"><h3>{t.lisT}</h3><p>{t.lisP}</p></div>
+          <Crop lang={lang} page="listen" x={236} y={40} w={520} h={420} />
+        </article>
+        <article className="card c3">
+          <div className="txt"><h3>{t.rtT}</h3><p>{t.rtShort}</p></div>
+          <div className="said">
+            {/* As in Real Talk's feedback; English in every language. */}
+            <div><span className="eyebrow">{t.youSaid}</span><span className="was">Yesterday I go to the interview and it was very very long.</span></div>
+            <div><span className="eyebrow">{t.saidBetter}</span><span className="now">I had that interview yesterday, and it went on forever.</span></div>
+          </div>
+        </article>
+        <article className="card c3">
+          <div className="txt"><h3>{t.spT}</h3><p>{t.spShort}</p></div>
+          <Crop lang={lang} page="speak" x={225} y={100} w={760} h={330} />
+        </article>
+        <article className="card c3">
+          <div className="txt"><h3>{t.phoneT}</h3><p>{t.dayPhoneP}</p></div>
+          <div className="chips"><span className="chip">{t.iphone}</span></div>
+        </article>
+        <article className="card c3">
+          <div className="txt"><h3>{t.deskT}</h3><p>{t.daySync}</p></div>
+          <div className="chips">
+            <span className="chip"><i className="dot" />{t.chipWords}</span>
+            <span className="chip"><i className="dot" />{t.chipMissed}</span>
+          </div>
+        </article>
+      </div>
+    </section>
+  );
+}
+
+/** Part of a screenshot: the box `x, y, w, h` of the app's 1280 × 800 window. */
+function Crop({ lang, page, x, y, w, h }: { lang: Lang; page: Page; x: number; y: number; w: number; h: number }) {
+  return (
+    <div className="crop" style={{ aspectRatio: `${w} / ${h}` }} aria-hidden="true">
+      <img
+        src={`/shots/${lang}/${page}.webp`}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        style={{ width: `${(1280 / w) * 100}%`, left: `${(-x / w) * 100}%`, top: `${(-y / h) * 100}%` }}
+      />
+    </div>
   );
 }
 

@@ -704,8 +704,7 @@ function Dictation({
               <div style={{ flexGrow: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 14 }}>
                 <div className="eyebrow" style={{ display: "flex", gap: 8, alignItems: "baseline", marginBottom: -4 }}>
                   <span style={{ color: "var(--ink)" }}>
-                    {t("Sentence {n}", { n: pos + 1 })}
-                    {total ? ` of ${total}` : ""}
+                    {total ? t("Sentence {n} of {total}", { n: pos + 1, total }) : t("Sentence {n}", { n: pos + 1 })}
                   </span>
                   {current?.kind === "typed" && <span>{t("· Done · finishing it again replaces the answer")}</span>}
                   {current?.kind === "known" && <span>{t("· Done: known")}</span>}
