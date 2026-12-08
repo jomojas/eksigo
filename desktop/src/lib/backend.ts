@@ -652,7 +652,8 @@ export const backend = {
   library: () => call<LibraryPage>("library_items", {}, () => sample.library()),
   item: (id: number) => call<Item>("library_item", { id }, () => sample.item(id)),
   /** Allows the window to play one of the learner's own videos; returns its path. */
-  videoOpen: (id: number) => call<string>("video_open", { id }, async () => (await sample.item(id)).path ?? ""),
+  // The sample has no film to play, only the video's picture.
+  videoOpen: (id: number) => call<string>("video_open", { id }, () => Promise.reject(new Error(`No video to play for ${id} in the sample.`))),
   /** The cover picture stored in a video file, as a data URL, or null. */
   videoCover: (id: number) => call<string | null>("video_cover", { id }, () => null),
   saveThumbnail: (id: number, dataUrl: string) => call<void>("video_thumbnail_save", { id, dataUrl }, () => sample.saveThumbnail(id, dataUrl)),
@@ -683,7 +684,7 @@ export const backend = {
   inProgress: () => call<InProgress[]>("dictation_in_progress", {}, () => sample.inProgress()),
 
   // Dictionary and My words
-  lookup: (lang: string, text: string) => call<Lookup>("dictionary_lookup", { lang, text }, () => sample.lookup(text)),
+  lookup: (lang: string, text: string) => call<Lookup>("dictionary_lookup", { lang, text }, () => sample.lookup(text, lang)),
   addSaidWord: (word: SaidWord) => call<SavedWord>("words_add_said", { word }, () => sample.addSaidWord(word)),
 
   // Real Talk

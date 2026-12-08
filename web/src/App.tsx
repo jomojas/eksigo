@@ -80,7 +80,7 @@ export function App() {
   );
 }
 
-const TABS: Page[] = ["today", "dictation", "listen", "speak", "realtalk", "words", "progress"];
+const TABS: Page[] = ["today", "dictation", "listen", "watch", "speak", "realtalk", "words", "progress"];
 
 /** The app's screens: tabs above a window whose sidebar also switches them, and a line about each. */
 function Tour({ lang, t }: { lang: Lang; t: Strings }) {
@@ -92,6 +92,7 @@ function Tour({ lang, t }: { lang: Lang; t: Strings }) {
     library: t.capLibrary,
     dictation: t.capDictation,
     listen: t.capListen,
+    watch: t.capWatch,
     speak: t.capSpeak,
     realtalk: t.capRealtalk,
     words: t.capWords,
@@ -213,6 +214,18 @@ function Features({ lang, t }: { lang: Lang; t: Strings }) {
         <article className="card c2">
           <div className="txt"><h3>{t.lisT}</h3><p>{t.lisP}</p></div>
           <Crop lang={lang} page="listen" x={236} y={40} w={520} h={420} />
+        </article>
+        <article className="card c4">
+          <div className="txt"><h3>{t.watchT}</h3><p>{t.watchP}</p></div>
+          <Crop lang={lang} page="watch" x={228} y={48} w={1044} h={426} />
+        </article>
+        <article className="card c2">
+          <div className="txt"><h3>{t.ownT}</h3><p>{t.ownP}</p></div>
+          <div className="chips">
+            {["MP3", "M4A", "WAV", "MP4", "MOV"].map((f) => (
+              <span key={f} className="chip">{f}</span>
+            ))}
+          </div>
         </article>
         <article className="card c3">
           <div className="txt"><h3>{t.rtT}</h3><p>{t.rtShort}</p></div>

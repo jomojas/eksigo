@@ -291,7 +291,7 @@ export function LookupCard({
         <div className="h2" style={{ fontSize: 18 }}>
           {title}
         </div>
-        {dictionary && result?.whole && entry && entry.headword !== result.query && <div className="lookup-sub">from “{result.query}”</div>}
+        {dictionary && result?.whole && entry && entry.headword !== result.query && <div className="lookup-sub">{t("from “{word}”", { word: result.query })}</div>}
         {dictionary && result?.whole && entry?.ipa && <div className="lookup-sub mono">{entry.ipa}</div>}
         {dictionary && result && !result.whole && !single && <div className="lookup-sub">{t("Not in the dictionary as a phrase · each word")}</div>}
       </div>
@@ -450,7 +450,7 @@ export function LookupCard({
         )}
         {!savedId && talk.length > 0 && <span className="lookup-sub">{t("The explanation is saved with it.")}</span>}
       </div>
-      {dictionary && result?.source && <div className="lookup-credit">Meanings: {result.source}</div>}
+      {dictionary && result?.source && <div className="lookup-credit">{t("Meanings: {source}", { source: result.source })}</div>}
     </div>
   );
 }

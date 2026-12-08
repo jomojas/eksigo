@@ -1111,4 +1111,7 @@ export const ko: Record<string, string> = {
   "The audio is still being processed, and is deleted as it's written down. The text stays on this computer.": "오디오를 아직 처리하는 중이며, 글로 옮기는 대로 삭제됩니다. 글은 이 컴퓨터에 남습니다.",
   "Part of the audio couldn't be saved yet. Free some space on this computer, then try again.": "오디오 일부를 아직 저장하지 못했습니다. 이 컴퓨터의 저장 공간을 확보한 뒤 다시 시도하세요.",
   "The speech models couldn't be loaded. Eksigo keeps trying.": "음성 모델을 불러오지 못했습니다. Eksigo가 계속 시도합니다.",
+  // The look-up card: the word as selected, and where its meanings come from
+  "from “{word}”": "“{word}”의 기본형",
+  "Meanings: {source}": "뜻 출처: {source}",
 };

@@ -358,6 +358,10 @@ h4 {
 .app-screen {
   position: relative;
   overflow: hidden;
+  /* A picture of the app: clicking it does nothing, and doesn't select or drag it either. */
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
   aspect-ratio: 1280 / 800;
   border-radius: 9px;
   border: 1px solid var(--hairline);
@@ -375,6 +379,40 @@ h4 {
 
 .app-screen img.on {
   opacity: 1;
+}
+
+/* A tall page, scrolling under the app's top bar, with a shade at the bottom while there's more. */
+.app-scroll {
+  position: absolute;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.2) transparent;
+}
+
+/* An outline, not the usual inset ring: the picture inside would cover that. */
+.app-scroll:focus-visible {
+  outline: 2px solid rgb(94 105 209 / 0.6);
+  outline-offset: -2px;
+}
+
+.app-more {
+  position: absolute;
+  pointer-events: none;
+  background: linear-gradient(to bottom, rgb(1 1 2 / 0), rgb(1 1 2 / 0.75));
+  transition: opacity 150ms ease-out;
+}
+
+.app-more.end {
+  opacity: 0;
+}
+
+.app-screen .app-scroll img {
+  position: static;
+  display: block;
+  width: 100%;
+  height: auto;
+  opacity: 1;
+  transition: none;
 }
 
 /* A sidebar row on the screenshot that can be clicked. */

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { backend, on, type Level, type PracticeCounts, type SavedWord } from "./backend";
 import { t } from "./i18n";
+import { demoLanguage } from "./demo";
 
 /** The offline dictionaries the server has (backend/app/dictionaries), by the language meanings are in. */
 export const MEANING_LANGUAGES: [string, string][] = [
@@ -18,7 +19,8 @@ const KEY = "meanings";
 
 /** The computer's language, when there's a dictionary for it; English definitions otherwise. */
 export function systemLanguage(): string {
-  const code = (navigator.language || "en").toLowerCase().split("-")[0];
+  // The website's screenshots in each language show meanings as a computer in that language would.
+  const code = (demoLanguage() || navigator.language || "en").toLowerCase().split("-")[0];
   return MEANING_LANGUAGES.some(([c]) => c === code) ? code : "en";
 }
 

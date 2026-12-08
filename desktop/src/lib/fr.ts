@@ -1111,4 +1111,7 @@ export const fr: Record<string, string> = {
   "The audio is still being processed, and is deleted as it's written down. The text stays on this computer.": "L’audio est encore en cours de traitement et il est supprimé au fur et à mesure de la transcription. Le texte reste sur cet ordinateur.",
   "Part of the audio couldn't be saved yet. Free some space on this computer, then try again.": "Une partie de l’audio n’a pas encore pu être enregistrée. Libérez de l’espace sur cet ordinateur, puis réessayez.",
   "The speech models couldn't be loaded. Eksigo keeps trying.": "Les modèles vocaux n’ont pas pu être chargés. Eksigo continue d’essayer.",
+  // The look-up card: the word as selected, and where its meanings come from
+  "from “{word}”": "de « {word} »",
+  "Meanings: {source}": "Sens : {source}",
 };
