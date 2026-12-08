@@ -1,0 +1,54 @@
+{
+  "width": 1280,
+  "height": 800,
+  "content": {
+    "x": 204.796875,
+    "y": 44,
+    "w": 1075.203125,
+    "h": 728
+  },
+  "tall": {
+    "en": {
+      "podcasts": 821,
+      "progress": 1232,
+      "realtalk": 1438,
+      "listen": 965,
+      "watch": 1007
+    },
+    "zh": {
+      "podcasts": 821,
+      "progress": 1215,
+      "realtalk": 1438,
+      "listen": 936,
+      "watch": 977
+    },
+    "ja": {
+      "podcasts": 821,
+      "progress": 1215,
+      "realtalk": 1438,
+      "listen": 967,
+      "watch": 1008
+    },
+    "ko": {
+      "podcasts": 821,
+      "progress": 1215,
+      "realtalk": 1438,
+      "listen": 967,
+      "watch": 1008
+    },
+    "fr": {
+      "podcasts": 821,
+      "progress": 1232,
+      "realtalk": 1438,
+      "listen": 1010,
+      "watch": 1052
+    },
+    "es": {
+      "podcasts": 821,
+      "progress": 1232,
+      "realtalk": 1438,
+      "listen": 1010,
+      "watch": 1052
+    }
+  }
+}

@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { Lang, Strings } from "./i18n";
+import shots from "./shots.json";
 
 // Screenshots of the desktop app on its sample data (public/shots/<lang>/<page>.webp, made by `npm run shots`), in a
-// window whose sidebar can be clicked: each item shows that page, as it would in the app. Nothing else on the
-// screenshot does anything.
+// window whose sidebar can be clicked: each item shows that page, as it would in the app. A page taller than the
+// window scrolls under its top bar, as in the app (<page>-full.webp). Nothing else on the screenshot does anything:
+// a click there is only a click.
 
-export const PAGES = ["today", "podcasts", "library", "dictation", "listen", "speak", "realtalk", "words", "progress"] as const;
+export const PAGES = ["today", "podcasts", "library", "dictation", "listen", "watch", "speak", "realtalk", "words", "progress"] as const;
 export type Page = (typeof PAGES)[number];
 
 /** The sidebar items, by where the app draws them in its 1280 × 800 window (the middle of each row). */
@@ -26,6 +28,7 @@ export function pageName(t: Strings, p: Page): string {
     library: t.pgLibrary,
     dictation: t.dicT,
     listen: t.lisT,
+    watch: t.watchT,
     speak: t.spT,
     realtalk: t.rtT,
     words: t.pgWords,
@@ -52,6 +55,7 @@ export function AppWindow({
   // The page being shown first loads alone; the rest follow once it has, so switching is instant.
   const [rest, setRest] = useState(false);
   const [hint, setHint] = useState(false);
+  const tall: number | undefined = (shots.tall as Record<string, Record<string, number>>)[lang]?.[page];
 
   // The first time the window is on screen, the clickable rows light up once.
   useEffect(() => {
@@ -82,10 +86,12 @@ export function AppWindow({
               width={1280}
               height={800}
               decoding="async"
+              draggable={false}
               onLoad={p === page ? () => setRest(true) : undefined}
             />
           ) : null,
         )}
+        {tall && <Scroll key={`${lang}-${page}`} src={`/shots/${lang}/${page}-full.webp`} height={tall} />}
         {onPage &&
           SIDEBAR.map(([p, y], i) => (
             <button
@@ -99,6 +105,27 @@ export function AppWindow({
             />
           ))}
       </div>
+    </div>
+  );
+}
+
+const { content } = shots;
+const pct = (n: number, of: number) => `${(n / of) * 100}%`;
+
+/** The page under the top bar, all of it, scrolling in the place the app scrolls it. It starts exactly as the
+ * screenshot under it, so it can arrive whenever it loads. */
+function Scroll({ src, height }: { src: string; height: number }) {
+  const [end, setEnd] = useState(false);
+  return (
+    <div
+      className={end ? "app-scroll end" : "app-scroll"}
+      style={{ left: pct(content.x, shots.width), top: pct(content.y, shots.height), width: pct(content.w, shots.width), height: pct(content.h, shots.height) }}
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        setEnd(el.scrollTop + el.clientHeight >= el.scrollHeight - 2);
+      }}
+    >
+      <img src={src} alt="" width={Math.round(content.w)} height={height} decoding="async" draggable={false} />
     </div>
   );
 }
