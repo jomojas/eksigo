@@ -541,6 +541,7 @@ export const es: Record<string, string> = {
   "of {n}": "de {n}",
   "of {n} so far": "de {n} por ahora",
   "Sentence {n}": "Frase {n}",
+  "Sentence {n} of {total}": "Frase {n} de {total}",
   "Play from here": "Reproducir desde aquí",
   "Hidden sentence": "Frase oculta",
   "Listen from this sentence": "Escuchar desde esta frase",

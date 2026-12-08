@@ -541,6 +541,7 @@ export const ja: Record<string, string> = {
   "of {n}": "/ {n}",
   "of {n} so far": "/ {n}（今のところ）",
   "Sentence {n}": "文 {n}",
+  "Sentence {n} of {total}": "文 {n} / {total}",
   "Play from here": "ここから再生",
   "Hidden sentence": "隠れた文",
   "Listen from this sentence": "この文から聴く",
