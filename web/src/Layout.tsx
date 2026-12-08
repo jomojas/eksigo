@@ -13,13 +13,19 @@ export function Mark({ size = 22 }: { size?: number }) {
   );
 }
 
-/** The header on every page: the name, the language menu and Download. */
+/** The header on every page: the name, the home page's sections, the language menu and Download. */
 export function Header({ lang, t, setLang }: { lang: Lang; t: Strings; setLang: (l: Lang) => void }) {
   return (
     <header className="top">
       <div className="wrap top-in">
         <a className="logo" href="/"><Mark />Eksigo</a>
-        <span className="grow" />
+        <nav className="top-links">
+          <a href="/#how">{t.howTitle}</a>
+          <a href="/#features">{t.navFeatures}</a>
+          <a href="/#faq">{t.faqTitle}</a>
+          <a href={GITHUB}>GitHub</a>
+        </nav>
+        <span className="top-sep" aria-hidden="true" />
         <label className="lang">
           <span className="sr">{t.language}</span>
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9M12 3C9.5 5.6 8.2 8.6 8.2 12s1.3 6.4 3.8 9" /></svg>
@@ -29,6 +35,7 @@ export function Header({ lang, t, setLang }: { lang: Lang; t: Strings; setLang: 
             ))}
           </select>
         </label>
+        <a className="btn btn-sm btn-inverse" href="/#download">{t.download}</a>
       </div>
     </header>
   );
@@ -36,13 +43,34 @@ export function Header({ lang, t, setLang }: { lang: Lang; t: Strings; setLang: 
 
 export function Footer({ t }: { t: Strings }) {
   return (
-    <footer className="foot wrap">
-      <a className="logo" href="/"><Mark />Eksigo</a>
-      <span className="grow" />
-      <a href={GITHUB}>GitHub</a>
-      <a href="/privacy.html">{t.privacy}</a>
-      <a href="/terms.html">{t.terms}</a>
-      <a href="/support.html">{t.contact}</a>
+    <footer className="foot">
+      <div className="wrap foot-in">
+        <a className="logo" href="/"><Mark />Eksigo</a>
+        <div>
+          <h4>{t.footProduct}</h4>
+          <ul>
+            <li><a href="/#how">{t.howTitle}</a></li>
+            <li><a href="/#features">{t.dicT}</a></li>
+            <li><a href="/#features">{t.rtT}</a></li>
+            <li><a href="/#download">{t.download}</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>{t.footResources}</h4>
+          <ul>
+            <li><a href={GITHUB}>GitHub</a></li>
+            <li><a href={`${GITHUB}/releases`}>{t.releases}</a></li>
+            <li><a href="/support.html">{t.contact}</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>{t.footLegal}</h4>
+          <ul>
+            <li><a href="/privacy.html">{t.privacy}</a></li>
+            <li><a href="/terms.html">{t.terms}</a></li>
+          </ul>
+        </div>
+      </div>
     </footer>
   );
 }

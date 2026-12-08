@@ -5,15 +5,9 @@ name: backend
 on:
   push:
     branches: [main]
-    # desktop/src and its build files: the home page's demo is the desktop interface (web/README.md).
     paths:
       - "backend/**"
       - "web/**"
-      - "desktop/src/**"
-      - "desktop/index.html"
-      - "desktop/package.json"
-      - "desktop/package-lock.json"
-      - "desktop/vite.config.ts"
       - ".github/workflows/backend.yml"
       - ".github/workflows/backend-test.yml"
 
@@ -61,21 +55,15 @@ jobs:
       packages: read
     steps:
       - uses: actions/checkout@v4
-      # The website (web/) builds to site/, and the desktop interface on sample data to site/demo/ for the home
-      # page's demo; both are copied below.
+      # The website (web/) builds to site/, copied below.
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: |
-            web/package-lock.json
-            desktop/package-lock.json
+          cache-dependency-path: web/package-lock.json
       - name: Build the website
         working-directory: web
         run: npm ci && npm run build
-      - name: Build the demo
-        working-directory: desktop
-        run: npm ci && npm run build:demo
       - uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.VPS_HOST }}
