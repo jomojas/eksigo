@@ -72,14 +72,16 @@ jobs:
           source: backend/deploy/docker-compose.yml,backend/deploy/Caddyfile
           target: /opt/eab
           strip_components: 2
+      # The new site goes in beside the live one and replaces it whole below, so files a build no longer makes
+      # don't pile up on the server.
       - uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
           source: site
-          target: /opt/eab
-          rm: false
+          target: /opt/eab/site-next
+          rm: true
       - uses: appleboy/ssh-action@v1.2.0
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -96,5 +98,11 @@ jobs:
             docker compose pull
             docker logout ghcr.io
             docker compose up -d --remove-orphans
+            # Caddy keeps serving the old folder (now site-old) until its restart picks up the new one.
+            rm -rf site-old
+            mv site site-old
+            mv site-next/site site
+            rm -rf site-next
             docker compose restart caddy
+            rm -rf site-old
             docker image prune -f
