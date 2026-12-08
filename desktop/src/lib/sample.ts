@@ -60,7 +60,7 @@ import type {
 } from "./backend";
 import { demo } from "./demo";
 
-// Made-up shows with drawn covers, so the sample (and the demo on eksigo.com) never borrows a real show's name,
+// Made-up shows with drawn covers, so the sample (and the screenshots on eksigo.com) never borrows a real show's name,
 // cover or words.
 const cover = (bg: string, fg: string, letters: string) =>
   "data:image/svg+xml," +
@@ -1441,12 +1441,10 @@ export const sample = {
     sample.stop();
     let pos = args.startMs;
     const end = args.endMs ?? args.startMs + 5 * 60_000;
-    const speaking = demo ? speakSentences(args.path, args.startMs, end, args.speed) : null;
     emit("playback", { id: args.id, playing: true, positionMs: pos, error: null } satisfies PlaybackEvent);
     playTimer = window.setInterval(() => {
       pos += 100 * args.speed;
-      // In the demo the voice sets the pace: the sentence isn't over until it has been read out.
-      const done = pos >= end && !speaking?.busy();
+      const done = pos >= end;
       emit("playback", { id: args.id, playing: !done, positionMs: Math.min(pos, end), error: null } satisfies PlaybackEvent);
       if (done) sample.stop();
     }, 100);
@@ -1455,7 +1453,6 @@ export const sample = {
   stop() {
     if (playTimer !== null) window.clearInterval(playTimer);
     playTimer = null;
-    if (demo) window.speechSynthesis?.cancel();
   },
 
   on(event: string, handler: (p: unknown) => void): () => void {
@@ -1465,32 +1462,7 @@ export const sample = {
   },
 };
 
-// ---------- the demo on eksigo.com ----------
-
-/** Reads the sentences between `startMs` and `endMs` aloud with the browser's own voice: the demo has no audio. */
-function speakSentences(path: string | undefined, startMs: number, endMs: number, speed: number): { busy: () => boolean } | null {
-  const synth = window.speechSynthesis;
-  const item = items.find((i) => i.path === path);
-  const sentences = item ? transcripts.get(item.id)?.sentences ?? [] : [];
-  const text = sentences
-    .filter((x) => x.endMs > startMs + 50 && x.startMs < endMs - 50)
-    .map((x) => x.text)
-    .join(" ");
-  if (!synth || !text) return null;
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = "en-US";
-  u.rate = Math.min(1.5, Math.max(0.5, 0.95 * speed));
-  const english = synth.getVoices().filter((v) => /^en[-_]/i.test(v.lang));
-  const voice =
-    english.find((v) => /premium|enhanced|natural|neural/i.test(v.name)) ?? english.find((v) => /en[-_]us/i.test(v.lang)) ?? english[0];
-  if (voice) u.voice = voice;
-  let busy = true;
-  u.onend = u.onerror = () => {
-    busy = false;
-  };
-  synth.speak(u);
-  return { busy: () => busy };
-}
+// ---------- the screenshots on eksigo.com ----------
 
 /** The app as someone a week in would have it: an episode transcribed and half dictated, ChatGPT connected,
  * Real Talk set up with conversations, the speech model in place. */
