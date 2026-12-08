@@ -55,7 +55,7 @@ export function AppWindow({
   // The page being shown first loads alone; the rest follow once it has, so switching is instant.
   const [rest, setRest] = useState(false);
   const [hint, setHint] = useState(false);
-  const tall: number | undefined = (shots.tall as Record<string, Record<string, number>>)[lang]?.[page];
+  const tall: { w: number; h: number } | undefined = (shots.tall as Record<string, Record<string, { w: number; h: number }>>)[lang]?.[page];
 
   // The first time the window is on screen, the clickable rows light up once.
   useEffect(() => {
@@ -91,7 +91,7 @@ export function AppWindow({
             />
           ) : null,
         )}
-        {tall && <Scroll key={`${lang}-${page}`} src={`/shots/${lang}/${page}-full.webp`} height={tall} />}
+        {tall && <Scroll key={`${lang}-${page}`} src={`/shots/${lang}/${page}-full.webp`} size={tall} label={t.tourScroll.replace("{page}", pageName(t, page))} />}
         {onPage &&
           SIDEBAR.map(([p, y], i) => (
             <button
@@ -112,20 +112,29 @@ export function AppWindow({
 const { content } = shots;
 const pct = (n: number, of: number) => `${(n / of) * 100}%`;
 
-/** The page under the top bar, all of it, scrolling in the place the app scrolls it. It starts exactly as the
- * screenshot under it, so it can arrive whenever it loads. */
-function Scroll({ src, height }: { src: string; height: number }) {
+/** The page under the top bar, all of it, scrolling in the place the app scrolls it (beside a side panel, which
+ * stays put as in the app). It starts exactly as the screenshot under it, so it can arrive whenever it loads. It can
+ * be focused, so the keyboard scrolls it too. */
+function Scroll({ src, size, label }: { src: string; size: { w: number; h: number }; label: string }) {
   const [end, setEnd] = useState(false);
+  const box = { left: pct(content.x, shots.width), top: pct(content.y, shots.height), width: pct(size.w, shots.width), height: pct(content.h, shots.height) };
   return (
-    <div
-      className={end ? "app-scroll end" : "app-scroll"}
-      style={{ left: pct(content.x, shots.width), top: pct(content.y, shots.height), width: pct(content.w, shots.width), height: pct(content.h, shots.height) }}
-      onScroll={(e) => {
-        const el = e.currentTarget;
-        setEnd(el.scrollTop + el.clientHeight >= el.scrollHeight - 2);
-      }}
-    >
-      <img src={src} alt="" width={Math.round(content.w)} height={height} decoding="async" draggable={false} />
-    </div>
+    <>
+      <div
+        className="app-scroll"
+        style={box}
+        tabIndex={0}
+        role="region"
+        aria-label={label}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          setEnd(el.scrollTop + el.clientHeight >= el.scrollHeight - 2);
+        }}
+      >
+        <img src={src} alt="" width={Math.round(size.w)} height={size.h} decoding="async" draggable={false} />
+      </div>
+      {/* More below: a shade over the bottom of the page, until it's scrolled to the end. */}
+      <div className={end ? "app-more end" : "app-more"} style={{ left: box.left, width: box.width, top: `calc(${box.top} + ${box.height} - 8%)`, height: "8%" }} aria-hidden="true" />
+    </>
   );
 }

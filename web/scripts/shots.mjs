@@ -1,6 +1,8 @@
 // The app screenshots on the home page (public/shots/<lang>/<page>.webp): the desktop interface on its sample data,
 // in each of the six languages. A page taller than the window also gets <page>-full.webp, the whole page under the
-// top bar, so the website can scroll it; src/shots.json says where that area is and how tall each one is.
+// top bar, so the website can scroll it; src/shots.json says where that area is and how big each one is. A side
+// panel beside the page (.insp) stays put in the app while the page scrolls, so it's left out of the tall picture
+// and the website keeps it from the normal one.
 // Run after changing the desktop interface or its sample data:
 //
 //   (cd ../desktop && npm run build:demo) && npm run shots
@@ -68,12 +70,14 @@ const webp = (png, out) => {
   execFileSync("cwebp", ["-quiet", "-q", "80", png, "-o", out]);
   rmSync(png);
 };
-// The scrolling area under the top bar, and its height with everything in it.
+// The scrolling area under the top bar, its height with everything in it, and the width that scrolls: up to a
+// side panel, if there is one.
 const contentBox = () =>
   page.evaluate(() => {
     const c = document.querySelector(".content");
     const r = c.getBoundingClientRect();
-    return { x: r.x, y: r.y, w: r.width, h: c.clientHeight, full: c.scrollHeight };
+    const panel = c.querySelector(".insp")?.getBoundingClientRect();
+    return { x: r.x, y: r.y, w: r.width, h: c.clientHeight, full: c.scrollHeight, scrolls: panel ? panel.x - r.x : r.width };
   });
 
 let content = null;
@@ -97,14 +101,15 @@ for (const lang of LANGS) {
     content ??= { x: box.x, y: box.y, w: box.w, h: box.h };
     if (box.x !== content.x || box.y !== content.y || box.h !== content.h) throw new Error(`${lang}/${name}: the page area moved`);
     if (box.full <= box.h + 1) continue;
-    // Taller than the window: the window made tall enough to hold all of it, and only that area kept.
+    // Taller than the window: the window made tall enough to hold all of it, and only the part that scrolls kept.
     await page.setViewportSize({ width: 1280, height: 800 + (box.full - box.h) });
     await page.waitForTimeout(500);
     const all = await contentBox();
+    if (Math.abs(all.scrolls - box.scrolls) > 0.5) throw new Error(`${lang}/${name}: the side panel moved in the tall window`);
     png = join(dir, `${name}-full.png`);
-    await page.screenshot({ path: png, clip: { x: all.x, y: all.y, width: all.w, height: all.full } });
+    await page.screenshot({ path: png, clip: { x: all.x, y: all.y, width: box.scrolls, height: all.full } });
     webp(png, join(dir, `${name}-full.webp`));
-    tall[lang][name] = all.full;
+    tall[lang][name] = { w: box.scrolls, h: all.full };
     await page.setViewportSize({ width: 1280, height: 800 });
   }
   console.log(lang, "done");
