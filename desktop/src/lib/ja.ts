@@ -1111,4 +1111,7 @@ export const ja: Record<string, string> = {
   "The audio is still being processed, and is deleted as it's written down. The text stays on this computer.": "音声はまだ処理中で、文字にした分から削除されます。文字はこのコンピュータに残ります。",
   "Part of the audio couldn't be saved yet. Free some space on this computer, then try again.": "音声の一部をまだ保存できていません。このコンピュータの空き容量を増やしてから、もう一度お試しください。",
   "The speech models couldn't be loaded. Eksigo keeps trying.": "音声モデルを読み込めませんでした。Eksigo は再試行を続けます。",
+  // The look-up card: the word as selected, and where its meanings come from
+  "from “{word}”": "「{word}」の原形",
+  "Meanings: {source}": "意味の出典：{source}",
 };

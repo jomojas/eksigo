@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720">
+  <!-- A drawn mountain lake at dawn: the picture of the sample video (lib/sample.ts), so the sample never borrows
+       anyone's footage. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1b2440"/>
+      <stop offset=".45" stop-color="#4b4f78"/>
+      <stop offset=".75" stop-color="#c98a7a"/>
+      <stop offset="1" stop-color="#f2c48d"/>
+    </linearGradient>
+    <linearGradient id="lake" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e9b98a"/>
+      <stop offset=".25" stop-color="#8a6f86"/>
+      <stop offset="1" stop-color="#1a2136"/>
+    </linearGradient>
+    <radialGradient id="sun" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#fff4d6"/>
+      <stop offset=".35" stop-color="#ffd9a0" stop-opacity=".9"/>
+      <stop offset="1" stop-color="#ffb98a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="snow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f6e4dc"/>
+      <stop offset="1" stop-color="#9e8fa8"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="720" fill="url(#sky)"/>
+  <circle cx="760" cy="392" r="170" fill="url(#sun)"/>
+  <!-- far peaks, with snow -->
+  <path d="M0 420 L120 330 L210 372 L330 248 L430 340 L520 300 L640 182 L760 318 L860 270 L980 352 L1090 260 L1200 330 L1280 300 L1280 440 L0 440Z" fill="#6c6487"/>
+  <path d="M640 182 L700 258 L668 252 L640 276 L612 250 L586 262Z M330 248 L376 300 L350 296 L330 312 L308 294 L290 300Z M1090 260 L1132 300 L1108 298 L1090 312 L1072 298 L1052 304Z" fill="url(#snow)"/>
+  <!-- nearer ridges -->
+  <path d="M0 450 L90 392 L180 420 L300 360 L420 418 L540 380 L700 430 L820 384 L960 426 L1100 372 L1280 420 L1280 470 L0 470Z" fill="#433f5f"/>
+  <path d="M0 470 L140 430 L260 458 L420 436 L600 462 L760 440 L940 464 L1120 438 L1280 456 L1280 478 L0 478Z" fill="#2b2b45"/>
+  <!-- the lake, with the mountains in it -->
+  <rect y="476" width="1280" height="244" fill="url(#lake)"/>
+  <path d="M0 476 L120 540 L210 512 L330 600 L430 540 L520 566 L640 650 L760 556 L860 590 L980 534 L1090 598 L1200 548 L1280 568 L1280 476Z" fill="#6c6487" opacity=".35"/>
+  <ellipse cx="760" cy="520" rx="220" ry="10" fill="#ffe2b8" opacity=".55"/>
+  <ellipse cx="760" cy="552" rx="150" ry="6" fill="#ffe2b8" opacity=".35"/>
+  <ellipse cx="760" cy="590" rx="90" ry="4" fill="#ffe2b8" opacity=".25"/>
+  <!-- pines on the near shore -->
+  <g fill="#14172a">
+    <path d="M0 720 L0 560 L60 600 L140 590 L230 640 L330 650 L330 720Z"/>
+    <path d="M40 600 L70 470 L100 600Z M90 610 L126 430 L162 610Z M150 620 L178 500 L206 620Z M210 640 L232 540 L254 640Z"/>
+    <path d="M1280 720 L1280 570 L1220 590 L1140 620 L1060 660 L1000 720Z"/>
+    <path d="M1250 600 L1222 450 L1194 600Z M1190 612 L1160 490 L1130 612Z M1130 640 L1106 540 L1082 640Z"/>
+  </g>
+</svg>

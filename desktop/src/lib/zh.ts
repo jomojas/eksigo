@@ -1202,4 +1202,7 @@ export const zh: Record<string, string> = {
   "The audio is still being processed, and is deleted as it's written down. The text stays on this computer.": "录音仍在处理中，转写完的部分会随即删除。文字保存在这台电脑上。",
   "Part of the audio couldn't be saved yet. Free some space on this computer, then try again.": "部分录音暂时无法保存。请清理出一些磁盘空间，然后重试。",
   "The speech models couldn't be loaded. Eksigo keeps trying.": "无法加载语音模型。Eksigo 会继续尝试。",
+  // The look-up card: the word as selected, and where its meanings come from
+  "from “{word}”": "源自“{word}”",
+  "Meanings: {source}": "释义来源：{source}",
 };

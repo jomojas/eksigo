@@ -59,6 +59,7 @@ import type {
   SpeakTry,
 } from "./backend";
 import { demo } from "./demo";
+import videoPicture from "../assets/sample-video.svg";
 
 // Made-up shows with drawn covers, so the sample (and the screenshots on eksigo.com) never borrows a real show's name,
 // cover or words.
@@ -186,6 +187,27 @@ items.push({
   transcriptDoneMs: 0,
   listenMs: 0,
 });
+// A video of the learner's own, to watch with subtitles. There's no film in the sample, only a drawn picture of it.
+const videoItem: Item = {
+  id: items.length + 1,
+  episodeId: null,
+  showId: null,
+  title: "Mountain lake.mp4",
+  source: "My files",
+  ownFile: true,
+  path: "/Users/you/Movies/Mountain lake.mp4",
+  bytes: 64_000_000,
+  durationS: 420,
+  state: "ready",
+  error: null,
+  addedAt: now() - 2 * DAY,
+  lastPractisedAt: null,
+  artworkUrl: videoPicture,
+  transcriptState: "none",
+  transcriptDoneMs: 0,
+  listenMs: 0,
+};
+items.push(videoItem);
 
 
 // ---------- transcripts ----------
@@ -208,17 +230,27 @@ const SAMPLE_TEXT = [
   "Motivation arrives once you've already started, not before.",
 ];
 
+// The sample video's words, also made up.
+const VIDEO_TEXT = [
+  "High in the mountains, there is a lake that most maps don't even name.",
+  "In winter it freezes so hard that people walk across it to the next village.",
+  "But every spring, the ice breaks up in a single night.",
+  "Locals say you can hear it crack from miles away.",
+  "By morning, the water is open again, and very, very cold.",
+  "The first boats go out a week later, once the wind has settled.",
+];
+
 const transcripts = new Map<number, { state: TranscriptStatus["state"]; sentences: Sentence[]; doneMs: number }>();
 let modelInstalled = false;
 let translationInstalled = false;
 const SAMPLE_TRANSLATIONS: Record<string, string> = { "at the end of the day": "归根结底", "doubling down on": "加倍投入", "squash you": "压垮你" };
 let listenedToday = 14 * 60;
 
-function makeSentences(durationMs: number, upToMs: number): Sentence[] {
+function makeSentences(durationMs: number, upToMs: number, lines = SAMPLE_TEXT): Sentence[] {
   const out: Sentence[] = [];
   let t = 500;
   for (let i = 0; t < upToMs && t < durationMs; i++) {
-    const text = SAMPLE_TEXT[i % SAMPLE_TEXT.length];
+    const text = lines[i % lines.length];
     const len = 1500 + text.length * 55;
     out.push({ idx: i, startMs: t, endMs: t + len, text });
     t += len + 200;
@@ -313,7 +345,18 @@ const looseWords = (t: string) =>
     .split(/[^\p{L}\p{N}'-]+/u)
     .map((w) => w.replace(/^['-]+|['-]+$/g, ""))
     .filter(Boolean);
-const SAMPLE_FORMS: Record<string, string> = { followed: "follow", arrives: "arrive", habits: "habit", talking: "talk", promised: "promise" };
+const SAMPLE_FORMS: Record<string, string> = { followed: "follow", arrives: "arrive", habits: "habit", talking: "talk", promised: "promise", freezes: "freeze", froze: "freeze" };
+/** The word picked on the sample video, in each language's dictionary, for the screenshots in every language. */
+const SAMPLE_WORDS_BY_LANG: Record<string, Record<string, [string, string, string]>> = {
+  freeze: {
+    zh: ["/friːz/", "v. 结冰, 冻结; (使)冷冻", "change from a liquid to a solid when cold"],
+    en: ["/friːz/", "v. to become hard and turn to ice because of the cold", ""],
+    ja: ["/friːz/", "〈水などが〉凍る, 凍結する", ""],
+    ko: ["/friːz/", "얼다, 얼어붙다", ""],
+    fr: ["/friːz/", "geler, se congeler", ""],
+    es: ["/friːz/", "congelarse, helarse", ""],
+  },
+};
 const SAMPLE_DICT: Record<string, [string, string, string]> = {
   "follow through": ["", "坚持到底", ""],
   "talk about": ["/tɔ:k əˈbaut/", "讨论, 谈论; 考虑（做…）", ""],
@@ -410,6 +453,7 @@ const SAMPLE_DICTS: DictInfo[] = [
   installedVersion: null,
   installedBytes: 0,
 }));
+const dictSource = (lang: string) => SAMPLE_DICTS.find((d) => d.lang === lang)?.source ?? "ECDICT";
 const installedDicts = new Map<string, Partial<DictInfo>>([
   ["zh", { installedVersion: 1, installedBytes: 16_400_000 }],
   ["en", { installedVersion: 0, installedBytes: 5_100_000 }],
@@ -1083,7 +1127,7 @@ export const sample = {
     update();
     const timer = window.setInterval(() => {
       t.doneMs = Math.min(duration, t.doneMs + (t.doneMs === 0 ? 30_000 : 90_000));
-      t.sentences = makeSentences(duration, t.doneMs);
+      t.sentences = makeSentences(duration, t.doneMs, item.path === videoItem.path ? VIDEO_TEXT : SAMPLE_TEXT);
       if (t.doneMs >= duration) {
         t.state = "done";
         window.clearInterval(timer);
@@ -1259,23 +1303,23 @@ export const sample = {
   },
 
   // A few words, so the look-up card has something to show in a browser.
-  lookup(text: string): Lookup {
+  lookup(text: string, lang = "zh"): Lookup {
     const words = text.toLowerCase().replace(/[^a-z' \-]/g, " ").split(/\s+/).filter(Boolean);
     const query = words.join(" ");
     const get = (w: string) => {
       const base = SAMPLE_FORMS[w] ?? w;
-      const m = SAMPLE_DICT[base];
+      const m = SAMPLE_WORDS_BY_LANG[base]?.[lang] ?? SAMPLE_DICT[base];
       return m ? { headword: base, ipa: m[0], meaning: m[1], definition: m[2] } : null;
     };
     if (words.length === 1) {
       const e = get(words[0]);
-      return { query, entry: e, whole: !!e, words: [], source: "ECDICT" };
+      return { query, entry: e, whole: !!e, words: [], source: dictSource(lang) };
     }
     let entry = get(query);
     const whole = !!entry;
     for (let len = words.length - 1; !entry && len >= 2; len--)
       for (let i = 0; !entry && i + len <= words.length; i++) entry = get(words.slice(i, i + len).join(" "));
-    return { query, entry, whole, words: words.map((w) => ({ text: w, entry: get(w) })), source: "ECDICT" };
+    return { query, entry, whole, words: words.map((w) => ({ text: w, entry: get(w) })), source: dictSource(lang) };
   },
 
   wordTimes(itemId: number, idx: number): [number, number][] {
@@ -1477,6 +1521,13 @@ function seedDemo() {
   first.transcriptDoneMs = first.durationS * 1000;
   const ep = episodes.find((e) => e.id === first.episodeId);
   if (ep) ep.durationS = first.durationS;
+
+  // The video, transcribed, left a few seconds into its second sentence, where Watch opens on it.
+  const lines = makeSentences(600_000, 600_000, VIDEO_TEXT).slice(0, VIDEO_TEXT.length);
+  transcripts.set(videoItem.id, { state: "done", sentences: lines, doneMs: videoItem.durationS! * 1000 });
+  videoItem.transcriptState = "done";
+  videoItem.transcriptDoneMs = videoItem.durationS! * 1000;
+  videoItem.listenMs = lines[1].startMs + 2500;
 
   const session = sample.startDictation(first.id, false);
   const typed = [
