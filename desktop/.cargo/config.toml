@@ -1,0 +1,7 @@
+# Read by cargo when run from desktop/ or below (the app, the phrase translator, CI and the release).
+[env]
+# llama.cpp builds an HTTP client for downloading models, with HTTPS from OpenSSL when it finds one. The
+# translator only opens a model already on disk, so it needs no HTTPS; and on GitHub's macOS image of
+# 2026-12-07 llama.cpp finds OpenSSL but not its CMake targets, which stops the build. llama-cpp-sys-2 passes
+# CMAKE_* variables on to CMake.
+CMAKE_DISABLE_FIND_PACKAGE_OpenSSL = "TRUE"
