@@ -288,8 +288,11 @@ export function LookupCard({
             {backTo}
           </button>
         )}
-        <div className="h2" style={{ fontSize: 18 }}>
-          {title}
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <div className="h2" style={{ fontSize: 18, minWidth: 0, overflowWrap: "anywhere" }}>
+            {title}
+          </div>
+          <CopyButton text={title} />
         </div>
         {dictionary && result?.whole && entry && entry.headword !== result.query && <div className="lookup-sub">{t("from “{word}”", { word: result.query })}</div>}
         {dictionary && result?.whole && entry?.ipa && <div className="lookup-sub mono">{entry.ipa}</div>}
@@ -452,6 +455,46 @@ export function LookupCard({
       </div>
       {dictionary && result?.source && <div className="lookup-credit">{t("Meanings: {source}", { source: result.source })}</div>}
     </div>
+  );
+}
+
+/** Copies the word or phrase, to paste into a note, a search or another dictionary; says so for a moment. */
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const id = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(id);
+  }, [copied]);
+  useEffect(() => setCopied(false), [text]);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // Some webviews refuse the Clipboard API; the older way still works from a click.
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand("copy");
+      area.remove();
+    }
+    setCopied(true);
+  };
+  return (
+    <button
+      type="button"
+      className="btn btn-sm btn-ghost"
+      style={{ flexShrink: 0, color: copied ? "var(--semantic-success)" : undefined }}
+      onClick={copy}
+      title={t("Copy the word or phrase")}
+      aria-label={t("Copy the word or phrase")}
+    >
+      <Icon name={copied ? "check" : "copy"} size={13} />
+      <span aria-live="polite">{copied ? t("Copied") : t("Copy")}</span>
+    </button>
   );
 }
 
