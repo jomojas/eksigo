@@ -18,7 +18,7 @@ use anyhow::{anyhow, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
-use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState};
+use whisper_rs::{DtwModelPreset, DtwMode, DtwParameters, FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState};
 
 use crate::{
     audio::{self, Reader, WHISPER_RATE},
@@ -60,7 +60,27 @@ pub struct Engine {
     ctx: WhisperContext,
     /// Processor threads one run may use.
     pub threads: i32,
+    /// Word times come from aligning the text with the sound (DTW), not from Whisper's own timestamps.
+    dtw: bool,
 }
+
+/// The attention heads that line text up with sound in each model whisper.cpp knows; None for a model it doesn't.
+fn dtw_preset(model: &Path) -> Option<DtwModelPreset> {
+    Some(match model.file_name()?.to_str()? {
+        "ggml-tiny.en.bin" => DtwModelPreset::TinyEn,
+        "ggml-tiny.bin" => DtwModelPreset::Tiny,
+        "ggml-base.en.bin" => DtwModelPreset::BaseEn,
+        "ggml-base.bin" => DtwModelPreset::Base,
+        "ggml-small.en.bin" => DtwModelPreset::SmallEn,
+        "ggml-small.bin" => DtwModelPreset::Small,
+        "ggml-medium.en.bin" => DtwModelPreset::MediumEn,
+        "ggml-medium.bin" => DtwModelPreset::Medium,
+        _ => return None,
+    })
+}
+
+/// How long a word's last sound is taken to last after it starts, when the next word is further off.
+const WORD_TAIL_MS: i64 = 300;
 
 impl Engine {
     pub fn load(model: &Path, model_id: &'static str) -> Result<Self> {
@@ -69,9 +89,14 @@ impl Engine {
         if whisper::force_cpu() {
             p.use_gpu(false);
         }
+        let preset = dtw_preset(model);
+        let dtw = preset.is_some();
+        if let Some(model_preset) = preset {
+            p.dtw_parameters(DtwParameters { mode: DtwMode::ModelPreset { model_preset }, ..Default::default() });
+        }
         let path = model.to_str().ok_or_else(|| anyhow!("the model path isn't valid text"))?;
         let ctx = WhisperContext::new_with_params(path, p).map_err(|e| anyhow!("loading the speech model: {e}"))?;
-        Ok(Engine { model_id, ctx, threads: whisper::threads() })
+        Ok(Engine { model_id, ctx, threads: whisper::threads(), dtw })
     }
 
     pub fn state(&self) -> Result<WhisperState> {
@@ -115,8 +140,9 @@ impl Engine {
         done.map_err(|e| anyhow!("transcribing: {e}"))?;
 
         let eot = self.ctx.token_eot();
-        // Words as bytes first: a token can hold half of a multi-byte character.
-        let mut raw: Vec<(i64, i64, Vec<u8>)> = Vec::new();
+        // Words as bytes first: a token can hold half of a multi-byte character. Each keeps its start, the
+        // start of its last token, and Whisper's own end.
+        let mut raw: Vec<(i64, i64, i64, Vec<u8>)> = Vec::new();
         for seg in state.as_iter() {
             for i in 0..seg.n_tokens() {
                 let Some(tok) = seg.get_token(i) else { continue };
@@ -128,24 +154,39 @@ impl Engine {
                     continue;
                 }
                 let data = tok.token_data();
-                // whisper.cpp times are in 10 ms units.
-                let (t0, t1) = (offset_ms + data.t0 * 10, offset_ms + data.t1 * 10);
+                // whisper.cpp times are in 10 ms units. Its own token times drift by a second or more on
+                // long chunks; the aligned time (t_dtw) stays on the sound.
+                let at = if self.dtw && data.t_dtw >= 0 { data.t_dtw } else { data.t0 };
+                let (at, t1) = (offset_ms + at * 10, offset_ms + data.t1 * 10);
                 match raw.last_mut() {
                     // A token without a leading space continues the word ("Ok" + "ay", "don" + "'t").
                     Some(w) if bytes[0] != b' ' => {
-                        w.2.extend_from_slice(bytes);
-                        w.1 = w.1.max(t1);
+                        w.1 = w.1.max(at);
+                        w.2 = w.2.max(t1);
+                        w.3.extend_from_slice(bytes);
                     }
-                    _ => raw.push((t0, t1.max(t0), bytes.to_vec())),
+                    _ => raw.push((at, at, t1.max(at), bytes.to_vec())),
                 }
             }
         }
-        let words = raw
+        let mut words: Vec<Word> = raw
             .into_iter()
-            .map(|(start_ms, end_ms, b)| Word { start_ms, end_ms, text: String::from_utf8_lossy(&b).trim().to_string() })
+            .map(|(start_ms, last_ms, end_ms, b)| {
+                // Aligned times mark where each token starts; a word ends a little after its last one starts.
+                let end_ms = if self.dtw { last_ms + WORD_TAIL_MS } else { end_ms };
+                Word { start_ms, end_ms, text: String::from_utf8_lossy(&b).trim().to_string() }
+            })
             // Only words with letters or digits: no "♪", no stray symbols, no "[Music]" that got through.
             .filter(|w| w.text.chars().any(char::is_alphanumeric) && !(w.text.starts_with(['[', '(']) && w.text.ends_with([']', ')'])))
             .collect();
+        if self.dtw {
+            // A word ends by the time the next one starts.
+            for i in 1..words.len() {
+                let next = words[i].start_ms;
+                let w = &mut words[i - 1];
+                w.end_ms = w.end_ms.min(next).max(w.start_ms);
+            }
+        }
         Ok(words)
     }
 

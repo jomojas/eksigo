@@ -319,6 +319,18 @@ const MIGRATIONS: &[&str] = &[
         words           TEXT NOT NULL,            -- JSON: [[start_ms, end_ms, \"word\"], ...]
         PRIMARY KEY (conversation_id, start_ms)
     );",
+    // 23: Whisper transcripts made before word times came from aligning text with sound were up to two
+    // seconds off, and the drift could make Whisper invent words at a chunk's edge. Those not yet dictated
+    // are made again in the background; ones with dictation keep theirs, since answers point at sentences.
+    "DELETE FROM sentences WHERE item_id IN (
+        SELECT t.item_id FROM transcripts t
+        WHERE t.model <> 'subtitles'
+          AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.item_id = t.item_id
+                          AND (a.position > 0 OR EXISTS (SELECT 1 FROM answers n WHERE n.attempt_id = a.id))));
+    UPDATE transcripts SET state = 'queued', done_ms = 0, error = NULL, finished_at = NULL
+        WHERE model <> 'subtitles'
+          AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.item_id = transcripts.item_id
+                          AND (a.position > 0 OR EXISTS (SELECT 1 FROM answers n WHERE n.attempt_id = a.id)));",
 ];
 
 pub struct Db(pub Mutex<Connection>);
@@ -387,6 +399,39 @@ mod tests {
     fn migrates_to_the_latest_version() {
         let db = Db::open_in_memory().unwrap();
         assert_eq!(db.schema_version().unwrap(), MIGRATIONS.len() as i64);
+    }
+
+    #[test]
+    fn transcripts_not_yet_dictated_are_made_again() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..22] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 22).unwrap();
+        // 1: never dictated. 2: dictated. 3: subtitles. 4: an attempt opened but nothing answered.
+        conn.execute_batch(
+            "INSERT INTO items (id, title, source, state, added_at) VALUES (1, 'a', 'My files', 'ready', 0), (2, 'b', 'My files', 'ready', 0),
+                                                                          (3, 'c', 'My files', 'ready', 0), (4, 'd', 'My files', 'ready', 0);
+             INSERT INTO transcripts (item_id, model, state, done_ms, started_at, finished_at)
+                 VALUES (1, 'base.en', 'done', 9000, 0, 1), (2, 'base.en', 'done', 9000, 0, 1), (3, 'subtitles', 'done', 9000, 0, 1), (4, 'base.en', 'done', 9000, 0, 1);
+             INSERT INTO sentences (item_id, idx, start_ms, end_ms, text, words)
+                 VALUES (1, 0, 0, 900, 'Hi.', '[]'), (2, 0, 0, 900, 'Hi.', '[]'), (3, 0, 0, 900, 'Hi.', '[]'), (4, 0, 0, 900, 'Hi.', '[]');
+             INSERT INTO attempts (id, item_id, started_at, updated_at) VALUES (1, 2, 0, 0), (2, 4, 0, 0);
+             INSERT INTO answers (attempt_id, idx, kind, original, answered_at) VALUES (1, 0, 'typed', 'Hi.', 0);",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let rows: Vec<(i64, String, i64, i64)> = conn
+            .prepare("SELECT t.item_id, t.state, t.done_ms, (SELECT count(*) FROM sentences s WHERE s.item_id = t.item_id) FROM transcripts t ORDER BY t.item_id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![(1, "queued".into(), 0, 0), (2, "done".into(), 9000, 1), (3, "done".into(), 9000, 1), (4, "queued".into(), 0, 0)]
+        );
     }
 
     #[test]
