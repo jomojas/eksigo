@@ -59,7 +59,7 @@ The riskiest parts come first: Whisper building on both systems, then the dictat
 
 Rough times; the order can change with feedback from the first users.
 
-**Order decided 2026-11-13:** accounts and sync, then the iPhone app (listen and review on the phone, practise on the computer), then the website and finding the first users. AI, Premium and the rest follow. **Changed the same day:** AI came right after accounts (sync follows), since ChatGPT Plus can be used without OpenAI's approval. Speaking is postponed (under *Later*). Video and YouTube are not planned (DESIGN.md, *Listen*).
+**Order decided 2026-11-13:** accounts and sync, then the iPhone app (listen and review on the phone, practise on the computer), then the website and finding the first users. AI, the paid AI and the rest follow. **Changed the same day:** AI came right after accounts (sync follows), since ChatGPT Plus can be used without OpenAI's approval. Speaking is postponed (under *Later*). Video and YouTube are not planned (DESIGN.md, *Listen*).
 
 ## Website v2 (1–2 days)
 
@@ -72,11 +72,11 @@ Rough times; the order can change with feedback from the first users.
 ## AI (about 1 week)
 
 - Done 2026-11-13: no approval was needed (open-source apps on the user's computer may use ChatGPT plans; DESIGN.md section 6).
-- Settings → AI, in the order of DESIGN.md section 6: *Sign in with ChatGPT* and *Eksigo Premium* (comes with the Premium step). No Claude subscription login (not allowed by Anthropic). The learner's own API key, first offered under *Advanced*, was removed on 2026-12-01.
+- Settings → AI, in the order of DESIGN.md section 6: *Sign in with ChatGPT* and *Eksigo AI* (its own step, below). No Claude subscription login (not allowed by Anthropic). The learner's own API key, first offered under *Advanced*, was removed on 2026-12-01.
 - One AI module in the Rust core (`ai.rs`): the Responses API for ChatGPT.
 - Explain a word or phrase in its sentence when asked (`E`), and by itself only when the dictionary and the translator found nothing; *Ask about this sentence* (`?`) with *Why did I miss this?* by reason (new word, sounds different, didn't catch it, spelling, guessed) and the learner's own questions, answers shown as they're written; the episode review by the same reasons. All in the learner's language (redesigned 2026-11-13 after the first try: an AI call on every lookup was slow and unasked for).
 - The model is *Automatic* (a small one), with a *Model* choice in Settings › AI.
-- Still to do: fill in OpenAI's interest form for Premium.
+- OpenAI's interest form was sent in on 2026-12-15, because of Eksigo AI.
 - Later: *Practise these sentences* from the episode review (needs practising only some sentences of an episode).
 
 **Done when:** with ChatGPT connected, the AI review on the review screen and *Explain* on a word both work, and the sign-in never appears in any file or log.
@@ -101,14 +101,18 @@ Rough times; the order can change with feedback from the first users.
 
 **Done when:** last night's missed sentences play on the phone the next morning, and the update passes App Store review.
 
-## Premium (about 1 week)
+## Eksigo AI
 
-- Web checkout through Paddle or Lemon Squeezy, with a webhook on the server.
-- *Eksigo (Premium)* as one more provider: the server forwards AI requests within the allowance.
-- Server transcription with Groq for slow computers.
-- **Before this step:** the price and allowance (section 14), checked against current AI prices.
+The paid AI for learners without ChatGPT Plus or Pro (DESIGN.md section 6, decided 2026-12-15). Each step is its own pull request, and learners see nothing until the last one.
 
-**Done when:** a test purchase turns on Premium, and the AI review works without a key.
+1. Server: the AI requests, counting what they cost, every limit, the owner's messages. Only testers can use it (built 2026-12-15).
+2. Desktop: the choice in Settings › AI and switching, in six languages; the instructions shared with the server.
+3. Payment: Stripe Managed Payments, in test mode.
+4. Words: privacy policy, terms, website, README.
+5. A real purchase, cancelled and refunded; our count compared with the AI company's bill; a company outside China tested.
+6. Release, and open it to everyone. Not before OpenAI has answered the interest form.
+
+**Done when:** the AI stops at the end of the allowance and starts again on the right day, and people who use ChatGPT or no AI notice no difference.
 
 ## Later
 

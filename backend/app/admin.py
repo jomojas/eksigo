@@ -2,6 +2,8 @@
 
     docker compose exec api python -m app.admin users
     docker compose exec api python -m app.admin plan <user_id> free|premium
+    docker compose exec api python -m app.admin ai
+    docker compose exec api python -m app.admin ai-tester <user_id> on|off
     docker compose exec api python -m app.admin backup [--keep 14]
 """
 
@@ -10,8 +12,9 @@ import sqlite3
 import sys
 from datetime import UTC, datetime
 
+from app import ai_usage
 from app.config import Settings, get_settings
-from app.db import open_db
+from app.db import now_iso, open_db
 
 
 def cmd_users(args, conn: sqlite3.Connection, settings: Settings) -> int:
@@ -24,13 +27,45 @@ def cmd_users(args, conn: sqlite3.Connection, settings: Settings) -> int:
 
 
 def cmd_plan(args, conn: sqlite3.Connection, settings: Settings) -> int:
-    """Set an account's plan by hand (before web checkout exists, DESIGN.md section 6)."""
+    """Set an account's plan by hand (before web checkout exists, DESIGN.md section 6). A plan's months count from the
+    day it's turned on."""
     with conn:
         changed = conn.execute("UPDATE users SET plan = ? WHERE id = ?", (args.plan, args.user_id)).rowcount
+        if changed:
+            ai_usage.account(conn, args.user_id)
+            if args.plan == "premium":
+                conn.execute("UPDATE ai_accounts SET paid_since = COALESCE(paid_since, ?) WHERE user_id = ?",
+                             (now_iso(), args.user_id))  # fmt: skip
+            else:
+                conn.execute("UPDATE ai_accounts SET paid_since = NULL WHERE user_id = ?", (args.user_id,))
     if not changed:
         print(f"no user #{args.user_id}", file=sys.stderr)
         return 1
     print(f"#{args.user_id} is now {args.plan}")
+    return 0
+
+
+def cmd_ai_tester(args, conn: sqlite3.Connection, settings: Settings) -> int:
+    """Let an account use Eksigo AI while config.yaml says `access: testers`."""
+    if conn.execute("SELECT 1 FROM users WHERE id = ?", (args.user_id,)).fetchone() is None:
+        print(f"no user #{args.user_id}", file=sys.stderr)
+        return 1
+    with conn:
+        ai_usage.account(conn, args.user_id)
+        conn.execute("UPDATE ai_accounts SET tester = ? WHERE user_id = ?", (int(args.on == "on"), args.user_id))
+    print(f"#{args.user_id}: Eksigo AI tester {args.on}")
+    return 0
+
+
+def cmd_ai(args, conn: sqlite3.Connection, settings: Settings) -> int:
+    """What Eksigo AI cost: the last days for everyone, and this month by feature."""
+    money = lambda micros: f"${micros / 1_000_000:.4f}"
+    for r in conn.execute("SELECT * FROM ai_days ORDER BY day DESC, paid_by LIMIT 28"):
+        print(f"{r['day']}  {r['paid_by']:<5}  {r['requests']:>5} requests  {money(r['cost'])}")
+    for r in conn.execute("SELECT feature, COUNT(*) AS n, SUM(cost) AS cost, MAX(cost) AS most, SUM(state = 'failed') AS failed "
+                          "FROM ai_requests WHERE at >= ? GROUP BY feature ORDER BY cost DESC",
+                          (f"{datetime.now(UTC):%Y-%m}-01",)):  # fmt: skip
+        print(f"{r['feature']:<18}  {r['n']:>5} requests, {r['failed']} failed  {money(r['cost'])}, at most {money(r['most'])}")
     return 0
 
 
@@ -55,6 +90,11 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
     p.add_argument("user_id", type=int)
     p.add_argument("plan", choices=["free", "premium"])
     p.set_defaults(func=cmd_plan)
+    sub.add_parser("ai", help="what Eksigo AI cost").set_defaults(func=cmd_ai)
+    p = sub.add_parser("ai-tester", help="let an account try Eksigo AI")
+    p.add_argument("user_id", type=int)
+    p.add_argument("on", choices=["on", "off"])
+    p.set_defaults(func=cmd_ai_tester)
     p = sub.add_parser("backup", help="back up the database to <data>/backups")
     p.add_argument("--keep", type=int, default=14)
     p.set_defaults(func=cmd_backup)

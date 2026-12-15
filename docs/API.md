@@ -2,7 +2,7 @@
 
 The contract between the apps (desktop, iPhone) and the server, at `https://api.eksigo.com`. The design reasons are in [DESIGN.md](DESIGN.md). The v1 API (breakdowns, lessons, practice, App Store purchases) is gone; it lives in the v1 repository.
 
-Status: accounts, dictionaries and cover art are implemented in `backend/` (2026-11-10), sync on 2026-11-13. Premium AI (DESIGN.md section 6) comes later.
+Status: accounts, dictionaries and cover art are implemented in `backend/` (2026-11-10), sync on 2026-11-13. Eksigo AI (DESIGN.md section 6) is implemented but open only to testers (2026-12-15); its payment endpoints come later.
 
 ## Conventions
 - HTTPS and JSON. Interactive docs at `/v1/docs`.
@@ -20,9 +20,15 @@ Every error has the same shape:
 | 400 | `bad_request` | The body or query is invalid |
 | 401 | `sign_in_required` | No valid session (missing, signed out, expired after 180 idle days, or the account was deleted) |
 | 401 | `invalid_token` | An Apple or Google identity token failed its checks |
+| 402 | `trial_used_up`, `month_used_up` | Eksigo AI: the free trial, or this month's allowance, is used up |
+| 403 | `ai_off` | Eksigo AI isn't available for this account |
 | 404 | `not_found` | Unknown path or item; also Google sign-in when it isn't set up |
 | 413 | `sync_full` | The account has reached the sync limit |
+| 413 | `too_long` | Eksigo AI: more text than the feature takes |
+| 429 | `busy` | Eksigo AI: two requests of this account are already running |
 | 500 | `internal` | A bug on our side |
+| 502 | `ai_failed` | The AI company couldn't answer; trying again may work |
+| 503 | `ai_paused` | Eksigo AI is paused (a limit for everyone together was reached) |
 
 ## Accounts (DESIGN.md section 8)
 
@@ -69,7 +75,7 @@ Returns `User`:
 ```json
 {"id": 12, "name": "Mei Lin", "email": "x@privaterelay.appleid.com", "plan": "free", "provider": "apple"}
 ```
-- `plan`: `free` or `premium`.
+- `plan`: `free`, or `premium` with an Eksigo AI subscription.
 - `provider`: `apple`, `google` or `dev`.
 
 ### `DELETE /v1/me`
@@ -111,6 +117,39 @@ Kinds. Times inside `data` are unix seconds unless the name ends in `Ms`; an epi
 | `listen` | `<audioUrl>` | phone | the latest listen to an episode: `audioUrl`, `feedUrl`, `guid`, `episode`, `show`, `artworkUrl`, `durationS`, `positionS`, `finished`, `listenedAt` (unix ms) |
 
 A device keeps records of kinds it doesn't know and doesn't send them back.
+
+## Eksigo AI (DESIGN.md section 6)
+
+### `GET /v1/ai`
+Signed in. What this account can still use:
+```json
+{"available": true, "source": "plan", "state": "ready", "usedPercent": 37, "resetsAt": "2027-01-15T09:20:00Z"}
+```
+- **`available`:** `false`, alone, when Eksigo AI isn't open to this account. The app then doesn't show it.
+- **`source`:** `plan` or `trial`.
+- **`state`:** `ready`, `used_up` or `paused`.
+- **`usedPercent`:** 100 only when it is used up.
+- **`resetsAt`:** when the plan's next month starts; `null` for a trial, which is once per account.
+
+### `POST /v1/ai/{feature}`
+Signed in. The app sends the learner's text; the server writes the instructions.
+```json
+{"lang": "zh", "turns": [{"role": "user", "text": "Sentence: I got held up at work.\nSelected: held up"}]}
+```
+- **`feature`:** `explain`, `sentence`, `why`, `review`, `speak-parts`, `speak-expressions`, `speak-feedback`, `real-talk` or `real-talk-merge`.
+- **`lang`:** the learner's language: `zh`, `ja`, `ko`, `es`, `fr` or `en`.
+- **`turns`:** the learner first and last, the AI in between. Only `explain` and `sentence` are conversations (at most 24 turns); the others take one message.
+- **`part`, `parts`:** for `real-talk`, when a long conversation is sent in parts.
+
+An error before the answer starts has the usual shape. Otherwise the answer is a stream of server-sent events:
+```
+data: {"text": "Held up means "}
+data: {"text": "delayed."}
+data: {"done": true, "ai": {"available": true, "source": "plan", "state": "ready", "usedPercent": 38, "resetsAt": "…"}}
+```
+- The last event has `done`, or `error` (`{"code", "message"}`) when the answer broke off: what came before it isn't complete. `ai` is the new `GET /v1/ai`.
+- Lines starting with `:` only keep the connection open while the AI thinks.
+- When the app goes away, the server still finishes and counts the request.
 
 ## Free resources (no account needed)
 

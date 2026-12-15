@@ -13,3 +13,19 @@ auth:
   apple_services_id: com.eksigo.desktop.signin
   apple_team_id: XHVYM8BZF6
   apple_key_id: 2F643K3VP5
+
+# Eksigo AI (DESIGN.md section 6). Its spending limits and key are in .env.
+ai:
+  # off, testers (accounts switched on with `python -m app.admin ai-tester`) or everyone.
+  access: testers
+  base_url: https://api.deepseek.com
+  model: deepseek-flash
+  effort: low
+  # Dollars per million tokens in DeepSeek's busy hours (checked 2026-12-15). Chinese public holidays are cheaper too;
+  # they are counted at the busy price.
+  price:
+    input: 0.30
+    cached: 0.006
+    output: 1.20
+  off_peak: 0.5
+  peak_hours: [[1, 4], [6, 10]]
