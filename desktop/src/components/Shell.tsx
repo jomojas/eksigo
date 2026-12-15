@@ -295,11 +295,13 @@ function AiStatusLine() {
       ? status.chatgpt?.limited
         ? ["dot dot-bad", "ChatGPT limit reached"]
         : ["dot dot-ok", "Using ChatGPT plan"]
-      : e?.state === "used_up"
-        ? ["dot dot-bad", e.source === "trial" ? "Eksigo AI: free trial used up" : "Eksigo AI: used for this month"]
-        : e?.state === "paused"
-          ? ["dot dot-bad", "Eksigo AI is paused"]
-          : ["dot dot-ok", e?.source === "trial" ? "Using Eksigo AI · free trial" : "Using Eksigo AI"];
+      : e?.plan && !e.plan.paid
+        ? ["dot dot-bad", "Eksigo AI: payment failed"]
+        : e?.state === "used_up"
+          ? ["dot dot-bad", e.source === "trial" ? "Eksigo AI: free trial used up" : "Eksigo AI: used for this month"]
+          : e?.state === "paused"
+            ? ["dot dot-bad", "Eksigo AI is paused"]
+            : ["dot dot-ok", e?.source === "trial" ? "Using Eksigo AI · free trial" : "Using Eksigo AI"];
   return (
     <span>
       <span className={dot} aria-hidden="true" />

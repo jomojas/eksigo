@@ -117,9 +117,19 @@ def trials_paused(conn: sqlite3.Connection, limits: AILimits, now: datetime) -> 
     return _total(conn, f"{now:%Y-%m}-%", "trial") >= limits.trials_month or today(conn, now) >= limits.trials_day
 
 
+RENEWAL_GRACE = timedelta(days=7)  # for hearing from Stripe that a renewal was paid
+
+
+def lapsed(conn: sqlite3.Connection, user_id: int, now: datetime) -> bool:
+    """A bought plan whose paid time is over, though Stripe hasn't said so: it can't be reached."""
+    row = conn.execute("SELECT paid_until, renews FROM subscriptions WHERE user_id = ? AND status IN ('active', 'trialing')",
+                       (user_id,)).fetchone()  # fmt: skip
+    return row is not None and parse(row["paid_until"]) + (RENEWAL_GRACE if row["renews"] else timedelta()) < now
+
+
 def allowance(conn: sqlite3.Connection, limits: AILimits, user: sqlite3.Row, now: datetime) -> Allowance:
     spent = "SELECT COALESCE(SUM(cost), 0) FROM ai_requests WHERE user_id = ? AND paid_by = ? AND at >= ?"
-    if user["plan"] == "premium":
+    if user["plan"] == "premium" and not lapsed(conn, user["id"], now):
         row = conn.execute("SELECT paid_since FROM ai_accounts WHERE user_id = ?", (user["id"],)).fetchone()
         start, end = month_of(parse((row and row["paid_since"]) or user["created_at"]), now)
         used = conn.execute(spent, (user["id"], "plan", iso(start))).fetchone()[0]

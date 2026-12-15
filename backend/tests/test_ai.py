@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import admin, ai
+from app.billing import Billing
 from app.config import AILimits
 from app.db import connect
 from app.main import create_app
@@ -95,7 +96,8 @@ def rows(on, sql="SELECT * FROM ai_requests"):
 
 def test_an_answer_is_streamed_and_counted(client, on, company, tester):
     assert client.get("/v1/ai", headers=tester).json() == {
-        "available": True, "source": "trial", "state": "ready", "usedPercent": 0, "resetsAt": None}  # fmt: skip
+        "available": True, "source": "trial", "state": "ready", "usedPercent": 0, "resetsAt": None,
+        "prices": None, "plan": None}  # fmt: skip
     r = ask(client, tester)
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
     *text, done = events(r)
@@ -243,7 +245,7 @@ def test_the_cost_is_counted_when_the_app_goes_away(on, cfg):
     async def go():
         headers = sign_in(on)
         admin.main(["ai-tester", "1", "on"], on)
-        service = ai.EksigoAI(cfg, replace(on, alert_webhook=""), httpx.MockTransport(lambda _: httpx.Response(200, stream=Slow())))
+        service = ai.EksigoAI(cfg, replace(on, alert_webhook=""), Billing(cfg, on), httpx.MockTransport(lambda _: httpx.Response(200, stream=Slow())))
         await service.start()
         body = ai.Ask(lang="en", turns=[ai.Turn(role="user", text="x")])
         answer = await service.ask(headers["Authorization"], "explain", body)

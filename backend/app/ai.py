@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from app import ai_usage, auth
 from app.ai_usage import Hold, Tokens
+from app.billing import Billing
 from app.config import Config, Settings
 from app.db import connect
 from app.errors import APIError
@@ -141,16 +142,16 @@ Event = tuple[str, Any]  # ("open", None), ("text", str), ("done", status JSON) 
 
 
 class EksigoAI:
-    def __init__(self, cfg: Config, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
+    def __init__(self, cfg: Config, settings: Settings, billing: Billing, transport: httpx.AsyncBaseTransport | None = None):
         self.cfg, self.ai, self.settings = cfg, cfg.ai, settings
-        self.transport = transport
+        self.transport, self.billing = transport, billing
         self.client: httpx.AsyncClient | None = None
         self.running: set[asyncio.Task] = set()
         self.credit_at = 0.0
 
     @property
     def on(self) -> bool:
-        return self.ai.access != "off" and bool(self.settings.ai_key) and self.settings.ai_limits is not None
+        return self.ai.access != "off" and self.settings.ai_ready
 
     async def start(self) -> None:
         # The answer itself has LONGEST_S; `read` is the longest silence.
@@ -179,10 +180,11 @@ class EksigoAI:
         if user is None:
             if not self.on or self.ai.access != "everyone":
                 return {"available": False}
-            return {"available": True, "source": "trial", "state": "sign_in", "usedPercent": 0, "resetsAt": None}
+            signed_out = {"available": True, "source": "trial", "state": "sign_in", "usedPercent": 0, "resetsAt": None}
+            return signed_out | self.billing.status(conn, None)
         if not self.on or not ai_usage.may_use(conn, self.ai, user["id"]):
             return {"available": False}
-        return ai_usage.allowance(conn, self.settings.ai_limits, user, now()).json()
+        return ai_usage.allowance(conn, self.settings.ai_limits, user, now()).json() | self.billing.status(conn, user["id"])
 
     def _status_of(self, conn, user_id: int) -> dict[str, Any]:
         user = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()

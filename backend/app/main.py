@@ -1,5 +1,6 @@
-"""The API (docs/API.md): accounts, sync, Eksigo AI, offline dictionaries and cover art."""
+"""The API (docs/API.md): accounts, sync, Eksigo AI and paying for it, offline dictionaries and cover art."""
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -14,7 +15,7 @@ from fastapi import Depends, FastAPI, Header, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from app import ai, ai_usage, artwork, auth, desktop_auth, dictionaries, sync
+from app import ai, ai_usage, artwork, auth, billing, desktop_auth, dictionaries, pages, sync
 from app.config import Config, Settings, get_config, get_settings
 from app.db import connect, open_db
 from app.errors import APIError, install_error_handlers
@@ -55,6 +56,10 @@ class SyncRequest(BaseModel):
     changes: list[SyncChange] = Field(default_factory=list)
 
 
+class Checkout(BaseModel):
+    interval: billing.Interval
+
+
 class DevSignIn(BaseModel):
     name: str = Field(min_length=1, max_length=40)
 
@@ -70,13 +75,15 @@ def json_response(request: Request, data: Any) -> Response:
 
 
 def create_app(settings: Settings | None = None, cfg: Config | None = None,
-               ai_transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:  # fmt: skip
-    """`ai_transport`: for tests, what stands in for the AI company."""
+               ai_transport: httpx.AsyncBaseTransport | None = None,
+               stripe_transport: httpx.BaseTransport | None = None) -> FastAPI:  # fmt: skip
+    """The transports: for tests, what stands in for the AI company and for Stripe."""
     settings = settings or get_settings()
     cfg = cfg or get_config()
     apple_keys = auth.AppleKeys()
     google_keys = auth.GoogleKeys()
-    eksigo_ai = ai.EksigoAI(cfg, settings, ai_transport)
+    money = billing.Billing(cfg, settings, stripe_transport)
+    eksigo_ai = ai.EksigoAI(cfg, settings, money, ai_transport)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -84,7 +91,9 @@ def create_app(settings: Settings | None = None, cfg: Config | None = None,
         ai_usage.close_lost(conn)
         conn.close()
         await eksigo_ai.start()
+        money.start()
         yield
+        await money.stop()
         await eksigo_ai.stop()
 
     app = FastAPI(title="Eksigo API", version="2", lifespan=lifespan,
@@ -197,7 +206,7 @@ def create_app(settings: Settings | None = None, cfg: Config | None = None,
     @app.delete("/v1/me", status_code=204)
     def delete_me(conn: DB, authorization: Authorization = None):
         user = auth.require_user(conn, cfg, authorization)
-        auth.delete_user(conn, user["id"])
+        money.delete_account(conn, user["id"])
         desktop_auth.revoke_apple(cfg, settings, user)
         return Response(status_code=204)
 
@@ -218,6 +227,45 @@ def create_app(settings: Settings | None = None, cfg: Config | None = None,
     async def ai_ask(feature: str, body: ai.Ask, authorization: Authorization = None):
         return StreamingResponse(await eksigo_ai.ask(authorization, feature, body), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-store"})  # fmt: skip
+
+    # ------------------------------------------------------------ paying for it (billing.py)
+
+    @app.post("/v1/billing/checkout")
+    def billing_checkout(conn: DB, body: Checkout, authorization: Authorization = None):
+        return {"url": money.checkout(conn, auth.require_user(conn, cfg, authorization), body.interval)}
+
+    @app.post("/v1/billing/portal")
+    def billing_portal(conn: DB, authorization: Authorization = None):
+        return {"url": money.portal(conn, auth.require_user(conn, cfg, authorization))}
+
+    @app.get("/v1/billing/done")
+    def billing_done(conn: DB, session_id: str = "", cancelled: int = 0, managed: int = 0):
+        """Where Stripe's pages send the browser at the end."""
+        if managed:
+            return HTMLResponse(pages.page(True, "All done", "Go back to Eksigo. You can close this tab."))
+        if cancelled:
+            return HTMLResponse(pages.page(False, "Nothing was paid", "Go back to Eksigo to try again whenever you like."))
+        try:
+            paid = money.paid(conn, session_id)
+        except APIError:
+            paid = False
+        if paid:
+            return HTMLResponse(pages.page(True, "Eksigo AI is yours", "Go back to Eksigo; it's already on. You can close this tab."))
+        return HTMLResponse(pages.page(True, "Almost there", "Go back to Eksigo. It switches on as soon as the payment is confirmed."))
+
+    @app.post("/v1/billing/webhook")
+    async def billing_webhook(request: Request, stripe_signature: Annotated[str | None, Header()] = None):
+        payload = await request.body()
+
+        def take() -> None:
+            conn = connect(settings.db_path)
+            try:
+                money.webhook(conn, payload, stripe_signature)
+            finally:
+                conn.close()
+
+        await asyncio.to_thread(take)
+        return {"received": True}
 
     # ------------------------------------------------------------ free resources, no account needed
 

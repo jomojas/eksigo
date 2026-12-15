@@ -76,13 +76,16 @@ export type AiProvider = "eksigo" | "chatgpt";
 export type AiStatus = {
   using: AiProvider | null;
   /** Null: not offered to this account. `agreed`: told who gets the text, and continued. `sign_in`: signed out, and it
-   * could be tried. `resetsAt`: when the plan's next month starts. */
+   * could be tried. `resetsAt`: when the plan's next month starts. `prices`: in cents; null when it can't be bought.
+   * `plan`: bought; `paid` false: its last payment didn't go through. `renews` false: cancelled, ends on `until`. */
   eksigo: {
     agreed: boolean;
     source: "plan" | "trial";
     state: "ready" | "used_up" | "paused" | "sign_in";
     usedPercent: number;
     resetsAt: string | null;
+    plan: { interval: "month" | "year"; until: string; renews: boolean; paid: boolean } | null;
+    prices: { currency: string; month: number; year: number } | null;
   } | null;
   /** `model`: in use, once known; `chosen`: picked by the learner rather than by Eksigo. */
   chatgpt: { email: string | null; plan: string | null; limited: boolean; reconnect: boolean; model: string | null; chosen: boolean } | null;
@@ -607,6 +610,9 @@ export const backend = {
   aiRefresh: () => call<AiStatus>("ai_refresh", {}, () => sample.aiStatus()),
   /** For Eksigo AI, only once the learner was told who gets the text and continued. */
   aiChoose: (provider: AiProvider) => call<AiStatus>("ai_choose", { provider }, () => sample.aiChoose(provider)),
+  /** Opens Stripe's payment page, or the page to manage the plan, in the browser. */
+  aiBuy: (interval: "month" | "year") => call<void>("ai_buy", { interval }, () => sample.aiBuy(interval)),
+  aiManagePlan: () => call<void>("ai_manage_plan", {}, () => undefined),
   aiDisconnect: () => call<AiStatus>("ai_disconnect", {}, () => sample.aiDisconnect()),
   aiModels: () => call<AiModel[]>("ai_models", {}, () => sample.aiModels()),
   /** null: Eksigo picks a small model. */

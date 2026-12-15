@@ -264,18 +264,26 @@ function makeSentences(durationMs: number, upToMs: number, lines = SAMPLE_TEXT):
 const listeners = new Map<string, Set<(p: unknown) => void>>();
 let sampleAccount: Account | null = null;
 let sampleAi: AiStatus = { using: null, eksigo: null, chatgpt: null };
-/** Which Eksigo AI the preview pretends: `?eksigo=trial` (offered, the default), `plan`, `used`, `paused`, `off`. Not in the demo. */
+/** Which Eksigo AI the preview pretends: `?eksigo=trial` (offered, the default), `plan`, `used`, `paused`, `failed` (the last payment), `off`. Not in the demo. */
 const sampleEksigo = demo || typeof location === "undefined" ? "off" : (new URLSearchParams(location.search).get("eksigo") ?? "trial");
 
 /** As the server would say it for whoever is signed in. */
 function eksigoNow(): AiStatus["eksigo"] {
   if (sampleEksigo === "off") return null;
-  if (!sampleAccount) return { agreed: false, source: "trial", state: "sign_in", usedPercent: 0, resetsAt: null };
+  if (!sampleAccount) return { agreed: false, source: "trial", state: "sign_in", usedPercent: 0, resetsAt: null, plan: null, prices: samplePrices };
   if (sampleAi.eksigo && sampleAi.eksigo.state !== "sign_in") return sampleAi.eksigo;
-  const paid = sampleEksigo !== "trial";
+  const paid = sampleEksigo !== "trial" && sampleEksigo !== "failed";
   const next = new Date();
   next.setMonth(next.getMonth() + 1);
-  return { agreed: false, source: paid ? "plan" : "trial", state: "ready", usedPercent: paid ? 30 : 0, resetsAt: paid ? next.toISOString() : null };
+  return { agreed: false, source: paid ? "plan" : "trial", state: "ready", usedPercent: paid ? 30 : 0, resetsAt: paid ? next.toISOString() : null, plan: paid ? samplePlan("month") : sampleEksigo === "failed" ? { ...samplePlan("month"), renews: false, paid: false } : null, prices: samplePrices };
+}
+
+const samplePrices = { currency: "usd", month: 400, year: 3000 };
+
+function samplePlan(interval: "month" | "year") {
+  const until = new Date();
+  until.setMonth(until.getMonth() + (interval === "year" ? 12 : 1));
+  return { interval, until: until.toISOString(), renews: true, paid: true };
 }
 
 /** Who answers, or why not; each answer uses some of Eksigo AI. */
@@ -960,6 +968,16 @@ export const sample = {
     sampleAi = { ...sampleAi, using: provider, eksigo: eksigo && { ...eksigo, agreed: eksigo.agreed || provider === "eksigo" } };
     emit("ai", sampleAi);
     return sampleAi;
+  },
+
+  // Pretend payment: paid after six seconds.
+  aiBuy(interval: "month" | "year") {
+    window.setTimeout(() => {
+      const next = new Date();
+      next.setMonth(next.getMonth() + 1);
+      const eksigo = eksigoNow();
+      if (eksigo) sampleAi = { ...sampleAi, eksigo: { ...eksigo, source: "plan", state: "ready", usedPercent: 0, resetsAt: next.toISOString(), plan: samplePlan(interval) } };
+    }, 6000);
   },
 
   aiConnect(): Promise<AiStatus | null> {

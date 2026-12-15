@@ -25,6 +25,17 @@ export function dayMonth(iso: string): string {
   return new Date(iso).toLocaleDateString(locale(), { day: "numeric", month: "long" });
 }
 
+/** "15 January 2027": a day that can be far away. */
+export function fullDay(iso: string): string {
+  return new Date(iso).toLocaleDateString(locale(), { day: "numeric", month: "long", year: "numeric" });
+}
+
+/** "$4", "$2.50", from cents. */
+export function money(amount: number, currency: string): string {
+  const digits = amount % 100 ? 2 : 0;
+  return new Intl.NumberFormat(locale(), { style: "currency", currency, currencyDisplay: "narrowSymbol", minimumFractionDigits: digits, maximumFractionDigits: digits }).format(amount / 100);
+}
+
 /** Time practised: "12 min", "3 h 20". */
 export function practised(seconds: number): string {
   const m = Math.round(seconds / 60);

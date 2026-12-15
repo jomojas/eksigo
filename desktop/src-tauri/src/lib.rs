@@ -282,6 +282,29 @@ async fn ai_refresh(app: AppHandle, db: State<'_, Db>) -> CmdResult<ai::Status> 
     Ok(ai::status(&db))
 }
 
+/// Opens the payment page for the monthly or yearly plan in the browser.
+#[tauri::command]
+async fn ai_buy(app: AppHandle, db: State<'_, Db>, interval: String) -> CmdResult<()> {
+    open_payment_page(&app, &db, Some(&interval)).await
+}
+
+/// Opens the page where the learner cancels, changes the card or switches plans.
+#[tauri::command]
+async fn ai_manage_plan(app: AppHandle, db: State<'_, Db>) -> CmdResult<()> {
+    open_payment_page(&app, &db, None).await
+}
+
+async fn open_payment_page(app: &AppHandle, db: &Db, interval: Option<&str>) -> CmdResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    match eksigo_ai::payment_page(db, interval).await.map_err(err)? {
+        Some(url) => app.opener().open_url(url, None::<&str>).map_err(|e| format!("Couldn't open the browser: {e}")),
+        None => {
+            ai_changed(app, db);
+            Ok(())
+        }
+    }
+}
+
 /// The learner picked an AI (for Eksigo AI: and continued after being told who gets the text).
 #[tauri::command]
 fn ai_choose(app: AppHandle, db: State<Db>, provider: ai::Provider) -> CmdResult<ai::Status> {
@@ -1504,6 +1527,8 @@ pub fn run() {
             ai_open_again,
             ai_disconnect,
             ai_refresh,
+            ai_buy,
+            ai_manage_plan,
             ai_choose,
             ai_models,
             ai_set_model,

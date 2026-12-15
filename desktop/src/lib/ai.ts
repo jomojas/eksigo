@@ -13,9 +13,12 @@ export type AiState = {
   /** OpenAI's page is open in the browser. */
   waiting: boolean;
   error: string | null;
+  /** The plan whose payment page is open in the browser. */
+  buying: "month" | "year" | null;
+  buyError: string | null;
 };
 
-let current: AiState = { status: undefined, waiting: false, error: null };
+let current: AiState = { status: undefined, waiting: false, error: null, buying: null, buyError: null };
 const subscribers = new Set<(s: AiState) => void>();
 let started = false;
 
@@ -28,7 +31,10 @@ function start() {
   if (started) return;
   started = true;
   on("ai", (status) => set({ status }));
-  on("account", refresh);
+  on("account", (account) => {
+    if (!account) bought = false;
+    refresh();
+  });
   backend.aiStatus().then(
     (status) => {
       set({ status });
@@ -50,6 +56,12 @@ async function refresh() {
     (status) => set({ status }),
     () => {},
   );
+  if (bought && current.status?.eksigo?.plan?.paid) {
+    cancelBuying();
+    bought = false;
+    await chooseAi("eksigo").catch(() => {});
+    backend.refreshAccount().catch(() => {});
+  }
 }
 
 /** Picks the AI to use. ChatGPT picked while Eksigo AI is used up or paused only fills in until it starts again. */
@@ -65,6 +77,47 @@ export async function startEksigo(provider?: Provider) {
   }
   await chooseAi("eksigo");
 }
+
+// ---- buying a plan
+
+/** Counts payment pages: opening it again or cancelling ends the earlier wait. */
+let purchase = 0;
+/** A payment page was opened in this run: Eksigo AI is the one in use as soon as it's paid, however late that is heard. */
+let bought = false;
+const ASK_EVERY_MS = 3000;
+const WAIT_MS = 30 * 60_000;
+
+/** Opens the payment page and keeps asking whether it's paid (`refresh` then starts Eksigo AI). */
+export async function buyPlan(interval: "month" | "year") {
+  const mine = ++purchase;
+  set({ buying: interval, buyError: null });
+  try {
+    await backend.aiBuy(interval);
+    bought = true;
+    for (const until = Date.now() + WAIT_MS; mine === purchase && Date.now() < until; ) {
+      await new Promise((r) => setTimeout(r, ASK_EVERY_MS));
+      if (mine === purchase) await refresh();
+    }
+    if (mine === purchase) set({ buying: null });
+  } catch (e) {
+    if (mine === purchase) set({ buying: null, buyError: String(e) });
+    refresh(); // perhaps a plan was bought on another computer
+  }
+}
+
+/** Stops waiting. The page in the browser can still be paid. */
+export function cancelBuying() {
+  purchase++;
+  set({ buying: null });
+}
+
+export async function managePlan() {
+  await backend.aiManagePlan();
+  refreshedAt = 0; // what changes there shows as soon as they come back
+}
+
+/** The free trial or nothing so far, and a plan can be bought. */
+export const canUpgrade = (s: AiStatus | undefined) => !!s?.eksigo?.prices && !s.eksigo.plan && s.eksigo.source === "trial" && s.eksigo.state !== "sign_in";
 
 /** Eksigo AI can't answer for now, and ChatGPT is there to fill in. */
 export const chatGptCanFillIn = (s: AiStatus | undefined) =>
@@ -122,7 +175,9 @@ export function problemText(p: AiProblem): string {
       return at ? t("You've used this month's Eksigo AI. It starts again on {day}.", { day: dayMonth(at) }) : t("You've used this month's Eksigo AI.");
     }
     case "trialUsedUp":
-      return t("You've used up the free trial of Eksigo AI.");
+      return current.status?.eksigo?.plan
+        ? t("Your last payment didn't go through. Update your card to keep using your plan.")
+        : t("You've used up the free trial of Eksigo AI.");
     case "paused":
       return t("Eksigo AI is paused for now. Try again later.");
     case "signIn":
@@ -133,6 +188,7 @@ export function problemText(p: AiProblem): string {
 }
 
 export const SETTINGS_AI = "/settings?s=ai";
+export const SETTINGS_PLANS = "/settings?s=ai&plans=1";
 
 /** Picks the model (null: Eksigo picks a small one). */
 export async function setModel(model: string | null) {
