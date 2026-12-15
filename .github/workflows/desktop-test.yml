@@ -42,8 +42,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          # Bumped when GGML_* below change: whisper.cpp's build doesn't notice them, so the cached copy would stay.
-          key: ggml-generic-cpu-v1
+          # Bumped when GGML_* below change (whisper.cpp's build doesn't notice them, so the cached copy would stay), or when a
+          # new runner image moves a library the cached CMake build points at (v2: OpenSSL on macOS, 2026-12-15).
+          key: ggml-generic-cpu-v2
           workspaces: |
             desktop/src-tauri
             desktop/translate
