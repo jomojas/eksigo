@@ -165,17 +165,20 @@ h4 {
   border-color: var(--primary-press);
 }
 
-/* Beside the downloads, but not one of them. */
-.btn-quiet {
-  background: transparent;
-  border-color: var(--hairline);
-  color: var(--ink-muted);
+/* Pale, so it stands out on the black page without looking like the main download; the logo in Discord's own blue. */
+.btn-discord {
+  background: #e6e8ff;
+  border-color: #e6e8ff;
+  color: #23264d;
 }
 
-.btn-quiet:hover {
-  background: var(--surface-2);
-  border-color: var(--hairline-strong);
-  color: var(--ink);
+.btn-discord:hover {
+  background: #fff;
+  border-color: #fff;
+}
+
+.btn-discord svg {
+  color: #5865f2;
 }
 
 .btn-inverse {
