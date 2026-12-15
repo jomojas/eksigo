@@ -165,6 +165,19 @@ h4 {
   border-color: var(--primary-press);
 }
 
+/* Beside the downloads, but not one of them. */
+.btn-quiet {
+  background: transparent;
+  border-color: var(--hairline);
+  color: var(--ink-muted);
+}
+
+.btn-quiet:hover {
+  background: var(--surface-2);
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+}
+
 .btn-inverse {
   background: var(--ink);
   border-color: var(--ink);
