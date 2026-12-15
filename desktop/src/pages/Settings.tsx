@@ -219,7 +219,7 @@ function AiSection() {
             <div className="account-row-h" style={{ marginTop: 3 }}>
               {chatgpt?.reconnect
                 ? t("The connection to ChatGPT ended. Connect again to keep using your plan.")
-                : t("For ChatGPT Plus and Pro. Eksigo uses your plan, so there's nothing extra to pay.")}
+                : t("For ChatGPT Plus and Pro; free accounts don't work. Eksigo uses your plan, so there's nothing extra to pay.")}
             </div>
           </div>
           {!connected && !waiting && (
