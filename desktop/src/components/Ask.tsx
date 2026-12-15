@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router";
-import { problemText, saveWordFrom, SETTINGS_AI, useAi } from "../lib/ai";
+import { chatGptCanFillIn, chooseAi, problemText, saveWordFrom, SETTINGS_AI, useAi } from "../lib/ai";
 import { aiProblem, backend, type AiMessage, type AiProblem, type AiStatus, type Reason, type WhyItem } from "../lib/backend";
 import { useMeaningLanguage } from "../lib/words";
 import { Icon, type IconName } from "./Icon";
@@ -31,7 +31,7 @@ export function ReasonTag({ reason, many = false }: { reason: Reason; many?: boo
   );
 }
 
-export const sourceName = (ai: AiStatus | undefined) => (ai?.using === "chatgpt" ? t("ChatGPT plan") : "");
+export const sourceName = (ai: AiStatus | undefined) => (ai?.using === "eksigo" ? "Eksigo AI" : ai?.using === "chatgpt" ? t("ChatGPT plan") : "");
 
 export function AiSource({ ai, children }: { ai: AiStatus | undefined; children?: ReactNode }) {
   return (
@@ -43,38 +43,58 @@ export function AiSource({ ai, children }: { ai: AiStatus | undefined; children?
   );
 }
 
-/** What went wrong, and the one thing to do about it: raise the limit, try again, or go to Settings › AI. */
+/** What went wrong, and the one thing to do about it. */
 export function AiProblemLine({ problem, onRetry, onLeave }: { problem: AiProblem; onRetry?: () => void; onLeave?: () => void }) {
-  const navigate = useNavigate();
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }} role="alert">
       <span className="lookup-sub" style={{ flexGrow: 1, minWidth: 180 }}>
         {problemText(problem)}
       </span>
-      {problem.kind === "limit" ? (
-        <button type="button" className="btn btn-sm" onClick={() => backend.manageUsage()}>
-          {t("Manage usage")}
-          <Icon name="external" size={12} />
-        </button>
-      ) : problem.kind === "failed" ? (
-        onRetry && (
-          <button type="button" className="btn btn-sm btn-ghost" onClick={onRetry}>
-            {t("Try again")}
-          </button>
-        )
-      ) : (
-        <button
-          type="button"
-          className="btn btn-sm"
-          onClick={() => {
-            onLeave?.();
-            navigate(SETTINGS_AI);
-          }}
-        >
-          {t("Settings › AI")}
-        </button>
-      )}
+      <AiWayOut problem={problem} onRetry={onRetry} onLeave={onLeave} />
     </div>
+  );
+}
+
+/** The button for a problem: use ChatGPT instead, raise its limit, try again, or go to the settings. */
+export function AiWayOut({ problem, onRetry, onLeave }: { problem: AiProblem; onRetry?: () => void; onLeave?: () => void }) {
+  const { status } = useAi();
+  const navigate = useNavigate();
+  const { kind } = problem;
+  if ((kind === "monthUsedUp" || kind === "trialUsedUp" || kind === "paused") && chatGptCanFillIn(status)) return <UseChatGpt onDone={onRetry} />;
+  if (kind === "limit")
+    return (
+      <button type="button" className="btn btn-sm" onClick={() => backend.manageUsage()}>
+        {t("Manage usage")}
+        <Icon name="external" size={12} />
+      </button>
+    );
+  if (kind === "failed" || kind === "paused")
+    return onRetry ? (
+      <button type="button" className="btn btn-sm btn-ghost" onClick={onRetry}>
+        {t("Try again")}
+      </button>
+    ) : null;
+  const account = kind === "signIn";
+  return (
+    <button
+      type="button"
+      className="btn btn-sm"
+      onClick={() => {
+        onLeave?.();
+        navigate(account ? "/settings?s=account" : SETTINGS_AI);
+      }}
+    >
+      {t(account ? "Account and sync" : "Settings › AI")}
+    </button>
+  );
+}
+
+/** ChatGPT answers until Eksigo AI starts again; then (`onDone`) what was asked is asked again. */
+export function UseChatGpt({ onDone }: { onDone?: () => void }) {
+  return (
+    <button type="button" className="btn btn-sm btn-primary" onClick={() => chooseAi("chatgpt").then(onDone, () => {})}>
+      {t("Use ChatGPT instead")}
+    </button>
   );
 }
 
@@ -242,7 +262,7 @@ export function AskPanel({
       <div className={docked ? "ask ask-docked ask-off" : "ask ask-off"} role="region" aria-label={t("AI not set up")}>
         <div style={{ flexGrow: 1 }}>
           <div className="account-row-t">{t("Ask the AI about this sentence")}</div>
-          <div className="account-row-h">{t("Why you missed it, what it means, the grammar, or your own question. Connect ChatGPT Plus or Pro once, in Settings › AI.")}</div>
+          <div className="account-row-h">{t("Why you missed it, what it means, the grammar, or your own question. Set it up once, in Settings › AI.")}</div>
         </div>
         <button type="button" className="btn btn-sm" onClick={() => navigate(SETTINGS_AI)}>
           {t("Set up AI")}

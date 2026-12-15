@@ -1,6 +1,7 @@
 // Line icons from the design canvas, drawn on a 24px grid with a 1.6px stroke.
 
 const PATHS = {
+  eksigo: '<path d="M18.5 8.2A7.2 7.2 0 1 0 18.5 15.8"/><circle cx="12.4" cy="12" r="1.8" fill="currentColor"/>',
   today: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2"/>',
   podcasts: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/>',
   library: '<path d="M4 5h4v14H4zM10 5h4v14h-4zM16 6l3.5-1 2.5 13.5-3.5 1z"/>',

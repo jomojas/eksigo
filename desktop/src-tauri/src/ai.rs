@@ -1,12 +1,12 @@
 //! AI (DESIGN.md section 6, designs D16–D19): explaining words in their sentence when asked, a conversation about
 //! one sentence (why it was misheard, by reason, and the learner's own questions), and a review of each finished
-//! episode by reason, using the learner's ChatGPT plan.
+//! episode by reason. Every AI feature asks through `ask`, which sends it to the AI in use: the learner's ChatGPT
+//! plan (here), or Eksigo AI through our server (eksigo_ai.rs). What the AI is told is in prompts.rs.
 //!
 //! **ChatGPT** (Plus or Pro): OpenAI's *Sign in with ChatGPT* with plan usage, open to open-source apps that run on
 //! the user's computer. The browser signs in and asks to let Eksigo use the plan; the first time, OpenAI registers
 //! this install and gives it a client ID. No secret and no key, and Eksigo's server isn't involved. Requests go to
-//! OpenAI's Responses API with the access token, streamed and not stored. There is no "bring your own API key":
-//! the other way in will be Eksigo Premium, AI provided by Eksigo.
+//! OpenAI's Responses API with the access token, streamed and not stored. There is no "bring your own API key".
 //!
 //! Tokens live in the macOS Keychain or the Windows Credential Manager; the rest (which account, which model) in the
 //! settings. Only the sentence and what was typed are sent, never the audio.
@@ -30,7 +30,9 @@ use crate::{
     account::{self, NotSignedIn, SignIn},
     compare::{Mark, Marked},
     db::Db,
-    dictation, transcribe,
+    dictation,
+    eksigo_ai::{self, Allowance},
+    prompts, transcribe,
 };
 
 const ISSUER: &str = "https://auth.openai.com";
@@ -71,6 +73,14 @@ pub enum AiError {
     Limit,
     /// ChatGPT's sign-in ended (revoked, expired): connect again.
     Reconnect,
+    /// This month's Eksigo AI is used up.
+    MonthUsedUp,
+    /// The free trial of Eksigo AI is used up.
+    TrialUsedUp,
+    /// Eksigo AI is paused for now (a busy day).
+    Paused,
+    /// The Eksigo account's sign-in ended: sign in again.
+    SignIn,
     Failed(String),
 }
 
@@ -86,17 +96,39 @@ impl fmt::Display for AiError {
             AiError::NotSetUp => write!(f, "AI isn't set up yet."),
             AiError::Limit => write!(f, "You've used this week's ChatGPT limit for Eksigo."),
             AiError::Reconnect => write!(f, "Connect ChatGPT again."),
+            AiError::MonthUsedUp => write!(f, "You've used this month's Eksigo AI."),
+            AiError::TrialUsedUp => write!(f, "You've used up the free trial of Eksigo AI."),
+            AiError::Paused => write!(f, "Eksigo AI is paused for now. Try again later."),
+            AiError::SignIn => write!(f, "Sign in again to use Eksigo AI."),
             AiError::Failed(m) => write!(f, "{m}"),
         }
+    }
+}
+
+impl AiError {
+    /// Nothing else can be asked until the learner does something or time passes.
+    pub fn stops(&self) -> bool {
+        !matches!(self, AiError::Failed(_))
     }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
-    /// What explanations use now: "chatgpt", or None when AI isn't set up.
+    /// What every AI feature uses now: "eksigo", "chatgpt", or None when AI isn't set up.
     pub using: Option<&'static str>,
     pub chatgpt: Option<ChatGptStatus>,
+    /// None: Eksigo AI isn't offered to this account.
+    pub eksigo: Option<EksigoStatus>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct EksigoStatus {
+    /// The learner was told who gets the text, and continued.
+    pub agreed: bool,
+    #[serde(flatten)]
+    pub allowance: Allowance,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -124,6 +156,37 @@ struct Stored {
     client_id: Option<String>,
     #[serde(default)]
     chatgpt: Option<ChatGpt>,
+    /// The AI the learner picked. None: whichever is set up.
+    #[serde(default)]
+    choice: Option<Provider>,
+    /// The account that was told who gets Eksigo AI's text, and continued.
+    #[serde(default)]
+    agreed: Option<i64>,
+    /// "Use ChatGPT instead" was pressed: it takes over whenever Eksigo AI is used up or paused, and only then.
+    #[serde(default)]
+    chatgpt_takes_over: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Provider {
+    Eksigo,
+    Chatgpt,
+}
+
+/// Which AI answers. One that isn't set up (signed out, disconnected) gives way to the other.
+fn in_use(s: &Stored, chatgpt: bool, eksigo: Option<&EksigoStatus>) -> Option<Provider> {
+    let eksigo = eksigo.filter(|e| e.agreed);
+    match (eksigo, chatgpt) {
+        (None, false) => None,
+        (None, true) => Some(Provider::Chatgpt),
+        (Some(_), false) => Some(Provider::Eksigo),
+        (Some(e), true) => Some(match s.choice {
+            Some(Provider::Eksigo) if e.allowance.stopped() && s.chatgpt_takes_over => Provider::Chatgpt,
+            Some(Provider::Eksigo) => Provider::Eksigo,
+            _ => Provider::Chatgpt,
+        }),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -191,11 +254,22 @@ fn host_id(db: &Db) -> Result<String> {
     Ok(id)
 }
 
+fn eksigo_status(db: &Db, s: &Stored) -> Option<EksigoStatus> {
+    let account = account::stored(db).map(|a| a.id);
+    let allowance = eksigo_ai::known(db, account, chrono::Utc::now())?;
+    Some(EksigoStatus { agreed: account.is_some() && s.agreed == account, allowance })
+}
+
 pub fn status(db: &Db) -> Status {
     let s = load(db);
     let connected = s.chatgpt.is_some() && tokens().is_some();
+    let eksigo = eksigo_status(db, &s);
     Status {
-        using: connected.then_some("chatgpt"),
+        using: in_use(&s, connected, eksigo.as_ref()).map(|p| match p {
+            Provider::Eksigo => "eksigo",
+            Provider::Chatgpt => "chatgpt",
+        }),
+        eksigo,
         chatgpt: s.chatgpt.map(|c| ChatGptStatus {
             email: c.email,
             plan: c.plan,
@@ -205,6 +279,30 @@ pub fn status(db: &Db) -> Status {
             model: c.chosen.or(c.model),
         }),
     }
+}
+
+/// The learner picked an AI. For Eksigo AI this is also their *Continue* after being told who gets the text.
+/// ChatGPT picked because Eksigo AI is used up only fills in until it starts again.
+pub fn choose(db: &Db, provider: Provider) -> Result<Status> {
+    let mut s = load(db);
+    let eksigo = eksigo_status(db, &s);
+    match provider {
+        Provider::Eksigo => {
+            let account = account::stored(db).context("Sign in to use Eksigo AI.")?;
+            if eksigo.is_none() {
+                bail!("Eksigo AI isn't available for this account.");
+            }
+            s.agreed = Some(account.id);
+            s.choice = Some(Provider::Eksigo);
+        }
+        Provider::Chatgpt if eksigo.is_some_and(|e| e.agreed && e.allowance.stopped()) && s.choice != Some(Provider::Chatgpt) => {
+            s.choice = Some(Provider::Eksigo);
+            s.chatgpt_takes_over = true;
+        }
+        Provider::Chatgpt => s.choice = Some(Provider::Chatgpt),
+    }
+    save(db, &s)?;
+    Ok(status(db))
 }
 
 /// Eksigo used to take the learner's own API key. A key kept from then is removed from the keychain, and its
@@ -490,7 +588,8 @@ async fn exchange(db: &Db, client_id: &str, code: &str, verifier: &str, redirect
     let (model, chosen) = (same.and_then(|c| c.model.clone()), same.and_then(|c| c.chosen.clone()));
     s.chatgpt = Some(ChatGpt { subject: id.subject, email: id.email, plan: id.plan, model, chosen, limited_at: None });
     save(db, &s)?;
-    Ok(status(db))
+    // What was just set up is what gets used.
+    choose(db, Provider::Chatgpt)
 }
 
 /// Ends the connection here and at OpenAI (best effort: it can also be removed in ChatGPT's settings).
@@ -802,42 +901,33 @@ fn set_limit_and_model(db: &Db, limited_at: Option<i64>, forget_model: bool) -> 
     save(db, &s)
 }
 
-/// Asks ChatGPT, the answer arriving piece by piece.
-pub(crate) async fn ask(db: &Db, instructions: &str, turns: &[Turn], on_text: OnText<'_>) -> Result<String, AiError> {
-    let s = load(db);
-    if s.chatgpt.is_none() {
-        return Err(AiError::NotSetUp);
+/// One request: which feature it is for, and what the learner's side of it says.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Ask<'a> {
+    pub feature: prompts::Feature,
+    pub lang: &'a str,
+    pub turns: Vec<Turn>,
+    /// A long Real Talk conversation is marked in parts: this one, of how many.
+    pub part: Option<(usize, usize)>,
+}
+
+impl<'a> Ask<'a> {
+    pub fn new(feature: prompts::Feature, lang: &'a str, text: impl Into<String>) -> Self {
+        Ask { feature, lang, turns: vec![user(text)], part: None }
     }
-    if tokens().is_none() {
-        return Err(AiError::Reconnect);
+}
+
+/// Asks the AI in use, the answer arriving piece by piece.
+pub(crate) async fn ask(db: &Db, a: &Ask<'_>, on_text: OnText<'_>) -> Result<String, AiError> {
+    match status(db).using {
+        Some("eksigo") => eksigo_ai::ask(db, a, on_text).await,
+        Some(_) => chatgpt_ask(db, &prompts::instructions(a.feature, a.lang, a.part), &a.turns, on_text).await,
+        None if load(db).chatgpt.is_some() => Err(AiError::Reconnect),
+        None => Err(AiError::NotSetUp),
     }
-    chatgpt_ask(db, instructions, turns, on_text).await
 }
 
 // ---------------------------------------------------------------- what the AI is asked
-
-fn language(code: &str) -> &'static str {
-    match code {
-        "zh" => "Simplified Chinese",
-        "ja" => "Japanese",
-        "ko" => "Korean",
-        "es" => "Spanish",
-        "fr" => "French",
-        _ => "English",
-    }
-}
-
-pub(crate) fn learner(lang: &str) -> String {
-    let l = language(lang);
-    if l == "English" {
-        "The learner listens to English podcasts to improve their listening. Write in plain, simple English.".into()
-    } else {
-        format!("The learner listens to English podcasts to improve their listening. Their own language is {l}: write in {l}, keeping English words, phrases and examples in English.")
-    }
-}
-
-const FOLLOW_UP: &str = "If they write in another language, answer in that language. Plain text in short paragraphs: no Markdown \
-                         headings, tables or bold.";
 
 /// A question asked before and its answer, sent again so a follow-up makes sense.
 #[derive(Debug, Clone, Deserialize)]
@@ -851,16 +941,12 @@ pub struct Exchange {
 /// What a word or phrase means in this sentence (pressing Explain, or by itself when neither the dictionary nor
 /// the translator had anything), or, with `question`, the learner's own question about these words.
 pub async fn explain(db: &Db, lang: &str, text: &str, sentence: &str, history: &[Exchange], question: Option<&str>, on_text: OnText<'_>) -> Result<String, AiError> {
-    let instructions = format!(
-        "{} Explain what the selected words mean in this sentence: the sense they have here, and anything that makes \
-         them tricky (an idiom, a phrasal verb, a usual pattern). Two or three short sentences, under 70 words, without \
-         repeating the sentence. When they then ask about these words, answer directly, under 100 words. {FOLLOW_UP}",
-        learner(lang)
-    );
     let mut turns = vec![user(format!("Sentence: {sentence}\nSelected: {text}"))];
     for (i, e) in history.iter().enumerate() {
-        if i > 0 || !e.question.is_empty() {
+        if i > 0 {
             turns.push(user(e.question.clone()));
+        } else if !e.question.is_empty() {
+            turns[0].text.push_str(&format!("\n\n{}", e.question));
         }
         turns.push(Turn { role: "assistant", text: e.answer.clone() });
     }
@@ -870,7 +956,7 @@ pub async fn explain(db: &Db, lang: &str, text: &str, sentence: &str, history: &
         None if history.is_empty() => {}
         None => return Err(AiError::Failed("Ask a question first.".into())),
     }
-    let answer = ask(db, &instructions, &turns, on_text).await?;
+    let answer = ask(db, &Ask { feature: "explain", lang, turns, part: None }, on_text).await?;
     Ok(answer.trim().to_string())
 }
 
@@ -900,15 +986,6 @@ fn marked(words: &[Marked]) -> String {
 }
 
 /// Why a mistake happened. The same five everywhere: a sentence's answer, and the episode review.
-const REASONS: &str = "- newWord: they don't know the word or phrase: they typed its sounds as other words or syllables, or \
-                       left a gap at an uncommon word. Not for a word already in their saved words.\n\
-                       - soundsDifferent: they know the words, but fast speech changes how they sound (weak forms, \
-                       linking, sounds dropped at the end of a word, similar vowels).\n\
-                       - didntCatch: it went by too fast or too quietly, or it's a name or a number, and nothing \
-                       suggests they don't know it.\n\
-                       - spelling: they heard it right and spelled it wrong.\n\
-                       - guessed: they typed other real words that fit the meaning or the grammar but aren't what was said.";
-
 const REASON_KEYS: &[&str] = &["newWord", "soundsDifferent", "didntCatch", "spelling", "guessed"];
 
 fn reason_or_other(r: &str) -> String {
@@ -1050,17 +1127,7 @@ pub async fn ask_sentence(
         if !mistakes {
             return Err(AiError::Failed("This sentence has no mistakes to explain.".into()));
         }
-        let instructions = format!(
-            "{} They typed what they heard in one sentence of an episode. Mistakes are in ⟦ ⟧: in the sentence, the words \
-             they missed or got wrong; in what they typed, their wrong words (_ is a gap they left). Work out why each \
-             mistake happened, choosing one reason:\n{REASONS}\nAnswer only with JSON: {{\"items\": [{{\"reason\": \"one of \
-             the five\", \"original\": \"the words in the sentence\", \"typed\": \"what they typed instead, or _ when \
-             nothing\", \"said\": \"how it sounds here, in IPA between slashes\", \"meaning\": \"for newWord only: a short \
-             meaning, else empty\", \"why\": \"one or two short sentences\"}}]}}. Words next to each other are one \
-             mistake. At most four items, most useful first.",
-            learner(lang)
-        );
-        let mut w: Why = json_in(&ask(db, &instructions, &[user(context)], &|_| {}).await?)?;
+        let mut w: Why = json_in(&ask(db, &Ask::new("why", lang, context), &|_| {}).await?)?;
         if w.items.is_empty() {
             return Err(AiError::Failed("The AI found nothing to explain in this sentence.".into()));
         }
@@ -1069,12 +1136,6 @@ pub async fn ask_sentence(
         }
         (WHY_QUESTION.to_string(), Some(w), String::new())
     } else {
-        let instructions = format!(
-            "{} They're working on one sentence from an episode they listen to, and ask about it. Answer their question \
-             directly and briefly: under 120 words unless they ask for more. Use the sentences around it only to \
-             understand this one. {FOLLOW_UP}",
-            learner(lang)
-        );
         // The last few questions, so a follow-up makes sense; the sentence goes with the first.
         let recent = &earlier[earlier.len().saturating_sub(6)..];
         let mut turns: Vec<Turn> = Vec::new();
@@ -1084,7 +1145,7 @@ pub async fn ask_sentence(
         }
         turns.push(user(question));
         turns[0].text = format!("{context}\n{}", turns[0].text);
-        let answer = ask(db, &instructions, &turns, on_text).await?;
+        let answer = ask(db, &Ask { feature: "sentence", lang, turns, part: None }, on_text).await?;
         (question.to_string(), None, answer.trim().to_string())
     };
     let (question, why, answer) = message;
@@ -1184,18 +1245,7 @@ pub async fn review(db: &Db, lang: &str, attempt_id: i64) -> Result<Option<Revie
         }
         input
     };
-    let instructions = format!(
-        "{} They just finished dictating an episode, sentence by sentence. Below are the sentences they got wrong, \
-         numbered; mistakes are in ⟦ ⟧. Give each mistake one reason:\n{REASONS}\nThen group the mistakes by reason, \
-         biggest group first. Answer only with JSON: {{\"summary\": \"one or two sentences on how it went and the main \
-         reason for the mistakes\", \"patterns\": [{{\"reason\": \"one of the five\", \"count\": number of mistakes, \
-         \"words\": [up to five of the missed words or phrases, as in the original; for newWord, the words worth \
-         learning], \"explanation\": \"one or two sentences about this group\", \"sentences\": [the sentence \
-         numbers]}}], \"next\": \"one concrete thing to do next time, in a sentence or two\"}}. One pattern per reason \
-         that occurs.",
-        learner(lang)
-    );
-    let mut r: Review = json_in(&ask(db, &instructions, &[user(input)], &|_| {}).await?)?;
+    let mut r: Review = json_in(&ask(db, &Ask::new("review", lang, input), &|_| {}).await?)?;
     for p in &mut r.patterns {
         p.reason = reason_or_other(&p.reason);
     }
@@ -1289,6 +1339,56 @@ mod tests {
         set_limit_and_model(&db, None, true).unwrap();
         let c = load(&db).chatgpt.unwrap();
         assert_eq!((c.model, c.chosen), (None, None));
+    }
+
+    #[test]
+    fn one_ai_is_in_use_at_a_time() {
+        let eksigo = |state: &str, agreed| EksigoStatus {
+            agreed,
+            allowance: Allowance { source: "trial".into(), state: state.into(), used_percent: 0, resets_at: None },
+        };
+        let (ready, gone, new) = (eksigo("ready", true), eksigo("used_up", true), eksigo("ready", false));
+        let mut s = Stored::default();
+        assert_eq!(in_use(&s, false, None), None);
+        assert_eq!(in_use(&s, false, Some(&new)), None, "nothing is sent before they continued");
+        assert_eq!(in_use(&s, true, Some(&new)), Some(Provider::Chatgpt));
+        s.choice = Some(Provider::Eksigo);
+        assert_eq!(in_use(&s, true, Some(&ready)), Some(Provider::Eksigo));
+        assert_eq!(in_use(&s, true, None), Some(Provider::Chatgpt), "signed out");
+        assert_eq!(in_use(&s, true, Some(&gone)), Some(Provider::Eksigo), "never switched without asking");
+        s.chatgpt_takes_over = true;
+        assert_eq!(in_use(&s, true, Some(&gone)), Some(Provider::Chatgpt));
+        assert_eq!(in_use(&s, true, Some(&eksigo("paused", true))), Some(Provider::Chatgpt));
+        assert_eq!(in_use(&s, true, Some(&ready)), Some(Provider::Eksigo), "the new month is used again");
+        s.choice = Some(Provider::Chatgpt);
+        assert_eq!(in_use(&s, false, Some(&ready)), Some(Provider::Eksigo), "disconnected");
+    }
+
+    #[test]
+    fn choosing_eksigo_ai_needs_an_account_and_is_remembered() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(choose(&db, Provider::Eksigo).is_err());
+        db.set_setting("account", r#"{"id": 2, "name": null, "email": null, "plan": "free"}"#).unwrap();
+        assert!(choose(&db, Provider::Eksigo).is_err(), "not offered to this account");
+        let offer = |state: &str| format!(r#"{{"account": 2, "allowance": {{"source": "plan", "state": "{state}", "usedPercent": 3, "resetsAt": "2999-01-15T00:00:00Z"}}}}"#);
+        db.set_setting("ai.eksigo", &offer("ready")).unwrap();
+        assert_eq!(status(&db).using, None);
+        let s = choose(&db, Provider::Eksigo).unwrap();
+        assert_eq!((s.using, s.eksigo.unwrap().agreed), (Some("eksigo"), true));
+        // Used up or paused, ChatGPT only fills in: the choice stays.
+        for state in ["used_up", "paused"] {
+            db.set_setting("ai.eksigo", &offer(state)).unwrap();
+            choose(&db, Provider::Eksigo).unwrap();
+            choose(&db, Provider::Chatgpt).unwrap();
+            let s = load(&db);
+            assert_eq!((s.choice, s.chatgpt_takes_over), (Some(Provider::Eksigo), true));
+        }
+        db.set_setting("ai.eksigo", &offer("ready")).unwrap();
+        choose(&db, Provider::Chatgpt).unwrap();
+        assert_eq!(load(&db).choice, Some(Provider::Chatgpt));
+        // Another account hasn't been told who gets the text.
+        db.set_setting("account", r#"{"id": 3, "name": null, "email": null, "plan": "free"}"#).unwrap();
+        assert_eq!(status(&db).eksigo, None);
     }
 
     #[test]

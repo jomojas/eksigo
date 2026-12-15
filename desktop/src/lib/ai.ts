@@ -1,8 +1,10 @@
-// AI (DESIGN.md section 6, designs D16–D19): what is connected, and connecting ChatGPT through the browser.
+// AI (DESIGN.md section 6, designs D16–D19): Eksigo AI and ChatGPT, which is in use, and setting them up.
 // One state for the whole app, so Settings, the lookup card and the review always agree.
 
 import { useEffect, useState } from "react";
-import { backend, on, type AiProblem, type AiStatus, type SavedWord } from "./backend";
+import { signIn } from "./account";
+import { backend, on, type AiProblem, type AiProvider, type AiStatus, type Provider, type SavedWord } from "./backend";
+import { dayMonth } from "./format";
 import { t } from "./i18n";
 
 export type AiState = {
@@ -26,11 +28,47 @@ function start() {
   if (started) return;
   started = true;
   on("ai", (status) => set({ status }));
+  on("account", refresh);
   backend.aiStatus().then(
+    (status) => {
+      set({ status });
+      refresh();
+    },
+    () => set({ status: { using: null, eksigo: null, chatgpt: null } }),
+  );
+  // It can also change elsewhere (used on another computer, bought in the browser): asked again on coming back.
+  window.addEventListener("focus", () => {
+    if (Date.now() - refreshedAt > 60_000) refresh();
+  });
+}
+
+let refreshedAt = 0;
+
+async function refresh() {
+  refreshedAt = Date.now();
+  await backend.aiRefresh().then(
     (status) => set({ status }),
-    () => set({ status: { using: null, chatgpt: null } }),
+    () => {},
   );
 }
+
+/** Picks the AI to use. ChatGPT picked while Eksigo AI is used up or paused only fills in until it starts again. */
+export async function chooseAi(provider: AiProvider) {
+  set({ status: await backend.aiChoose(provider) });
+}
+
+/** *Continue*, after being told who gets the text; with a `provider`, signing in first. */
+export async function startEksigo(provider?: Provider) {
+  if (provider) {
+    if (!(await signIn(provider))) return;
+    await refresh();
+  }
+  await chooseAi("eksigo");
+}
+
+/** Eksigo AI can't answer for now, and ChatGPT is there to fill in. */
+export const chatGptCanFillIn = (s: AiStatus | undefined) =>
+  s?.using === "eksigo" && (s.eksigo?.state === "used_up" || s.eksigo?.state === "paused") && !!s.chatgpt && !s.chatgpt.reconnect;
 
 export function useAi(): AiState {
   const [state, setState] = useState(current);
@@ -74,11 +112,21 @@ export async function disconnectChatGpt() {
 export function problemText(p: AiProblem): string {
   switch (p.kind) {
     case "notSetUp":
-      return t("AI isn't set up yet. Connect ChatGPT in Settings › AI.");
+      return t("AI isn't set up yet. Set it up in Settings › AI.");
     case "limit":
       return t("You've used this week's ChatGPT limit for Eksigo. Raise it in ChatGPT, or wait until it resets.");
     case "reconnect":
       return t("ChatGPT needs connecting again, in Settings › AI.");
+    case "monthUsedUp": {
+      const at = current.status?.eksigo?.resetsAt;
+      return at ? t("You've used this month's Eksigo AI. It starts again on {day}.", { day: dayMonth(at) }) : t("You've used this month's Eksigo AI.");
+    }
+    case "trialUsedUp":
+      return t("You've used up the free trial of Eksigo AI.");
+    case "paused":
+      return t("Eksigo AI is paused for now. Try again later.");
+    case "signIn":
+      return t("Sign in again to use Eksigo AI.");
     default:
       return p.message ?? t("The AI couldn't answer. Try again.");
   }

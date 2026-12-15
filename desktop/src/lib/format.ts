@@ -20,6 +20,11 @@ export function shortDate(unix: number | null | undefined): string {
   return d.toLocaleDateString(locale(), { day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) });
 }
 
+/** "15 January", from the server's "2027-01-15T09:20:00Z". */
+export function dayMonth(iso: string): string {
+  return new Date(iso).toLocaleDateString(locale(), { day: "numeric", month: "long" });
+}
+
 /** Time practised: "12 min", "3 h 20". */
 export function practised(seconds: number): string {
   const m = Math.round(seconds / 60);

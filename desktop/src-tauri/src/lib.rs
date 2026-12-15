@@ -6,6 +6,7 @@ pub mod compare;
 pub mod db;
 pub mod dictation;
 mod dictionary;
+mod eksigo_ai;
 mod words;
 pub mod library;
 mod listening;
@@ -13,6 +14,7 @@ pub mod models;
 pub mod player;
 pub mod podcasts;
 mod practice;
+mod prompts;
 mod mishear;
 mod progress;
 mod realtalk;
@@ -262,12 +264,32 @@ async fn ai_disconnect(app: AppHandle, db: State<'_, Db>) -> CmdResult<ai::Statu
     Ok(ai::status(&db))
 }
 
-/// A limit reached or a sign-in ended changes what Settings shows.
+/// After a request: a limit reached, a sign-in ended, or a little more of Eksigo AI used changes what is shown.
 fn ai_result<T>(app: &AppHandle, db: &Db, r: Result<T, ai::AiError>) -> Result<T, ai::AiError> {
-    if matches!(r, Err(ai::AiError::Limit | ai::AiError::Reconnect)) {
-        ai_changed(app, db);
+    if matches!(r, Err(ai::AiError::SignIn)) {
+        let _ = app.emit("account", account::stored(db));
+        let _ = app.emit("sync", app.state::<sync::Syncer>().status(db));
     }
+    ai_changed(app, db);
     r
+}
+
+/// Asks the server about Eksigo AI: whether this account can use it, and how much is used.
+#[tauri::command]
+async fn ai_refresh(app: AppHandle, db: State<'_, Db>) -> CmdResult<ai::Status> {
+    eksigo_ai::refresh(&db).await.map_err(err)?;
+    ai_changed(&app, &db);
+    Ok(ai::status(&db))
+}
+
+/// The learner picked an AI (for Eksigo AI: and continued after being told who gets the text).
+#[tauri::command]
+fn ai_choose(app: AppHandle, db: State<Db>, provider: ai::Provider) -> CmdResult<ai::Status> {
+    let s = ai::choose(&db, provider).map_err(err)?;
+    ai_changed(&app, &db);
+    let a = app.clone();
+    tauri::async_runtime::spawn(async move { listening::send_waiting(&a, false).await });
+    Ok(s)
 }
 
 /// The models the ChatGPT plan offers, for choosing one in Settings › AI.
@@ -1481,6 +1503,8 @@ pub fn run() {
             ai_cancel,
             ai_open_again,
             ai_disconnect,
+            ai_refresh,
+            ai_choose,
             ai_models,
             ai_set_model,
             ai_explain,

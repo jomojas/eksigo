@@ -11,6 +11,7 @@ import type {
   SaidWord,
   Heard,
   SyncStatus,
+  AiProvider,
   AiStatus,
   AiMessage,
   AiModel,
@@ -262,7 +263,36 @@ function makeSentences(durationMs: number, upToMs: number, lines = SAMPLE_TEXT):
 
 const listeners = new Map<string, Set<(p: unknown) => void>>();
 let sampleAccount: Account | null = null;
-let sampleAi: AiStatus = { using: null, chatgpt: null };
+let sampleAi: AiStatus = { using: null, eksigo: null, chatgpt: null };
+/** Which Eksigo AI the preview pretends: `?eksigo=trial` (offered, the default), `plan`, `used`, `paused`, `off`. Not in the demo. */
+const sampleEksigo = demo || typeof location === "undefined" ? "off" : (new URLSearchParams(location.search).get("eksigo") ?? "trial");
+
+/** As the server would say it for whoever is signed in. */
+function eksigoNow(): AiStatus["eksigo"] {
+  if (sampleEksigo === "off") return null;
+  if (!sampleAccount) return { agreed: false, source: "trial", state: "sign_in", usedPercent: 0, resetsAt: null };
+  if (sampleAi.eksigo && sampleAi.eksigo.state !== "sign_in") return sampleAi.eksigo;
+  const paid = sampleEksigo !== "trial";
+  const next = new Date();
+  next.setMonth(next.getMonth() + 1);
+  return { agreed: false, source: paid ? "plan" : "trial", state: "ready", usedPercent: paid ? 30 : 0, resetsAt: paid ? next.toISOString() : null };
+}
+
+/** Who answers, or why not; each answer uses some of Eksigo AI. */
+function askSampleAi() {
+  if (!sampleAi.using) throw { kind: "notSetUp" };
+  if (sampleAi.using !== "eksigo" || !sampleAi.eksigo) return;
+  const e = sampleAi.eksigo;
+  const usedPercent = sampleEksigo === "used" ? 100 : Math.min(100, e.usedPercent + 4);
+  sampleAi = { ...sampleAi, eksigo: { ...e, usedPercent, state: usedPercent === 100 ? "used_up" : "ready" } };
+  emit("ai", sampleAi);
+  if (sampleEksigo === "paused") {
+    sampleAi = { ...sampleAi, eksigo: { ...e, state: "paused" } };
+    emit("ai", sampleAi);
+    throw { kind: "paused" };
+  }
+  if (e.state === "used_up" || sampleEksigo === "used") throw { kind: e.source === "plan" ? "monthUsedUp" : "trialUsedUp" };
+}
 const sampleThreads = new Map<string, AiMessage[]>();
 
 /** Hands an answer over a few characters at a time, as ChatGPT does. */
@@ -507,13 +537,13 @@ export const speakSample = {
     return speakPartsOf(itemId);
   },
   async speakSplit(itemId: number): Promise<SpeakParts> {
-    if (!sampleAi.using) throw { kind: "notSetUp" };
+    askSampleAi();
     await new Promise((r) => setTimeout(r, 1500));
     speakSplit = true;
     return speakPartsOf(itemId);
   },
   async speakExpressions(_part: number): Promise<SpeakExpression[]> {
-    if (!sampleAi.using) throw { kind: "notSetUp" };
+    askSampleAi();
     await new Promise((r) => setTimeout(r, 1200));
     return sampleExpressions;
   },
@@ -573,7 +603,7 @@ export const speakSample = {
     return { ...t };
   },
   async speakFeedback(id: number): Promise<SpeakTry> {
-    if (!sampleAi.using) throw { kind: "notSetUp" };
+    askSampleAi();
     await new Promise((r) => setTimeout(r, 2500));
     const t = speakTries.find((t) => t.id === id);
     if (!t) throw notFound("recording");
@@ -918,8 +948,19 @@ export const sample = {
     cancelSampleSignIn = null;
   },
 
-  // Pretend AI: connecting ChatGPT "opens the browser" and comes back after two seconds; any key works.
-  aiStatus: (): AiStatus => sampleAi,
+  // Pretend AI: connecting ChatGPT "opens the browser" and comes back after two seconds.
+  aiStatus(): AiStatus {
+    const eksigo = eksigoNow();
+    sampleAi = { ...sampleAi, eksigo, using: sampleAi.using === "eksigo" && !eksigo?.agreed ? (sampleAi.chatgpt ? "chatgpt" : null) : sampleAi.using };
+    return sampleAi;
+  },
+
+  aiChoose(provider: AiProvider): AiStatus {
+    const eksigo = eksigoNow();
+    sampleAi = { ...sampleAi, using: provider, eksigo: eksigo && { ...eksigo, agreed: eksigo.agreed || provider === "eksigo" } };
+    emit("ai", sampleAi);
+    return sampleAi;
+  },
 
   aiConnect(): Promise<AiStatus | null> {
     return new Promise((resolve) => {
@@ -943,7 +984,7 @@ export const sample = {
 
   async aiDisconnect(): Promise<AiStatus> {
     await new Promise((r) => setTimeout(r, 300));
-    sampleAi = { ...sampleAi, chatgpt: null, using: null };
+    sampleAi = { ...sampleAi, chatgpt: null, using: sampleAi.eksigo?.agreed ? "eksigo" : null };
     emit("ai", sampleAi);
     return sampleAi;
   },
@@ -965,7 +1006,7 @@ export const sample = {
   },
 
   async aiExplain(text: string, question: string | null, onText: (t: string) => void): Promise<string> {
-    if (!sampleAi.using) throw { kind: "notSetUp" };
+    askSampleAi();
     const answer = question
       ? `可以这样理解：“${text}” 强调的是把事情做完的过程。比如 She always follows through on her promises（她答应的事总会做到）。`
       : `这里的 “${text}” 指把已经开始或答应的事真正做完，而不是半途而废。常见搭配：follow through on a plan / a promise。`;
@@ -982,7 +1023,7 @@ export const sample = {
   },
 
   async aiAsk(itemId: number, attemptId: number | null, idx: number, question: string, why: boolean, onText: (t: string) => void): Promise<AiMessage> {
-    if (!sampleAi.using) throw { kind: "notSetUp" };
+    askSampleAi();
     let m: AiMessage;
     if (why) {
       await new Promise((r) => setTimeout(r, 1500));
@@ -1009,7 +1050,7 @@ export const sample = {
   },
 
   async aiReview(): Promise<EpisodeReview | null> {
-    if (!sampleAi.using) throw { kind: "notSetUp" };
+    askSampleAi();
     await new Promise((r) => setTimeout(r, 2500));
     return {
       summary: "听得不错。漏听的地方几乎都不是生词，而是快语速下的连读、弱读和吞音。",
@@ -1538,7 +1579,7 @@ function seedDemo() {
   ];
   typed.forEach((text, i) => sample.answer(session.attempt.id, i, "typed", text, 2, 40));
 
-  sampleAi = { using: "chatgpt", chatgpt: { email: "alex@example.com", plan: "plus", limited: false, reconnect: false, model: "gpt-5-mini", chosen: false } };
+  sampleAi = { using: "chatgpt", eksigo: null, chatgpt: { email: "alex@example.com", plan: "plus", limited: false, reconnect: false, model: "gpt-5-mini", chosen: false } };
   rtSetUp = true;
   rtModels = "ready";
 }

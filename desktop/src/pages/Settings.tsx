@@ -1,21 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { backend, inApp, isTranslationModel, on, type Account, type AiModel, type AiStatus, type DictionaryList, type ModelInfo, type StorageUsage, type TranslationModel } from "../lib/backend";
+import { backend, inApp, isTranslationModel, on, type Account, type DictionaryList, type ModelInfo, type StorageUsage, type TranslationModel } from "../lib/backend";
 import { useTheme, type ThemeChoice } from "../lib/theme";
 import { Kbd, Page, useAppInfo } from "../components/Shell";
 import { Icon } from "../components/Icon";
 import { bytes, plural } from "../lib/format";
 import { isMac } from "../lib/platform";
 import { useActivity } from "../lib/transcripts";
+import { SignInButtons, SignInWait } from "../components/SignIn";
 import { PlaybackSettings } from "../components/DictationSettings";
 import { useDictationSettings } from "../lib/dictation";
 import { MEANING_LANGUAGES, useMeaningLanguage } from "../lib/words";
 import { checkForUpdate, restartToUpdate, useUpdate } from "../lib/updates";
-import { cancelSignIn, deleteAccount, displayName, providerName, signIn, signOut, useAccount } from "../lib/account";
+import { deleteAccount, displayName, providerName, signIn, signOut, useAccount } from "../lib/account";
 import { syncedAgo, syncNow, useSync } from "../lib/sync";
-import { cancelConnect, connectChatGpt, disconnectChatGpt, setModel, useAi } from "../lib/ai";
 import { t, useUiLanguage, UI_LANGUAGES, type UiLanguage } from "../lib/i18n";
 import { SHORTCUT } from "../lib/realtalk";
+import { AiSection } from "./AiSettings";
 
 // Settings (design D12): every section, with AI (D16). The open
 // section is in the address (#/settings?s=storage), so other screens can link straight to one.
@@ -27,7 +28,7 @@ const SECTIONS: { id: SectionId; label: string; later?: boolean; words: string }
   { id: "dictation", label: "Dictation", words: "playback speed plays mode auto manual pause slow" },
   { id: "speech", label: "Speech model", words: "whisper transcription model download phrase translator machine translation" },
   { id: "dictionaries", label: "Dictionaries", words: "meanings language translation chinese japanese korean spanish french english" },
-  { id: "ai", label: "AI", words: "chatgpt openai plan explain review" },
+  { id: "ai", label: "AI", words: "eksigo ai chatgpt openai deepseek plan trial explain review" },
   { id: "account", label: "Account and sync", words: "sign in apple google iphone sync" },
   { id: "storage", label: "Storage", words: "space disk size folder data episodes audio delete" },
   { id: "shortcuts", label: "Shortcuts", words: "keys keyboard" },
@@ -131,190 +132,6 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
   );
 }
 
-/** Which of the plan's models answers: Eksigo picks a small one unless the learner picks another. */
-function ModelRow({ chatgpt }: { chatgpt: NonNullable<AiStatus["chatgpt"]> }) {
-  const [models, setModels] = useState<AiModel[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    backend.aiModels().then(
-      (m) => live && setModels(m),
-      () => live && setModels([]),
-    );
-    return () => {
-      live = false;
-    };
-  }, []);
-  const current = chatgpt.model;
-  const name = (slug: string | null) => models?.find((m) => m.slug === slug)?.name ?? slug;
-  const value = chatgpt.chosen && current ? current : "";
-  // The one in use stays listed even when the list couldn't be read.
-  const listed = models && current && chatgpt.chosen && !models.some((m) => m.slug === current) ? [...models, { slug: current, name: current, small: false }] : (models ?? []);
-  return (
-    <div className="ai-kv">
-      <span>{t("Model")}</span>
-      <span style={{ marginLeft: "auto", fontSize: 12 }}>{error ?? t("Small ones are faster and use less of your limit")}</span>
-      <select
-        className="select"
-        style={{ margin: "4px 0", maxWidth: 240 }}
-        value={value}
-        disabled={models === null}
-        onChange={(e) => {
-          setError(null);
-          setModel(e.target.value || null).catch((err) => setError(String(err)));
-        }}
-        aria-label={t("Model")}
-      >
-        <option value="">{t("Automatic")}{!chatgpt.chosen && current ? ` · ${name(current)}` : " " + t("(recommended)")}</option>
-        {listed.map((m) => (
-          <option key={m.slug} value={m.slug}>
-            {m.name}
-            {m.small ? " · " + t("faster, uses less") : ""}
-          </option>
-        ))}
-      </select>
-    </div>
-  );
-}
-
-/** AI (design D16): the learner's ChatGPT plan; Eksigo Premium (AI provided by Eksigo) comes later. */
-function AiSection() {
-  const { status, waiting, error } = useAi();
-  const [lang] = useMeaningLanguage();
-  const [busy, setBusy] = useState(false);
-  const chatgpt = status?.chatgpt ?? null;
-  const connected = !!chatgpt && !chatgpt.reconnect;
-  const language = MEANING_LANGUAGES.find(([c]) => c === lang)?.[1] ?? "English";
-  if (status === undefined) return null;
-  return (
-    <section aria-labelledby="ai" style={{ maxWidth: 680, display: "flex", flexDirection: "column" }}>
-      <h1 id="ai" className="h1">
-        {t("AI")}
-      </h1>
-      <p className="muted" style={{ fontSize: 14, lineHeight: 1.55, marginTop: 8, maxWidth: 620 }}>
-        {t("AI explains words in their sentence when you ask, answers your questions about a sentence (like why you missed it), and reviews each episode you finish. It uses your ChatGPT plan. Only the sentence and what you typed are sent, never the audio.")}
-      </p>
-
-      <div className="panel ai-card" style={{ marginTop: 22 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-          <span className="ai-logo" aria-hidden="true">
-            <Icon name="chat" size={18} />
-          </span>
-          <div style={{ flexGrow: 1, minWidth: 0 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <span className="account-row-t">{t("ChatGPT")}</span>
-              {connected && !chatgpt.limited && (
-                <span className="badge" style={{ height: 20, fontSize: 11 }}>
-                  <span className="dot dot-ok" aria-hidden="true" />
-                  {t("Connected")}
-                </span>
-              )}
-              {connected && chatgpt.limited && (
-                <span className="badge" style={{ height: 20, fontSize: 11 }}>
-                  <span className="dot dot-bad" aria-hidden="true" />
-                  {t("Weekly limit reached")}
-                </span>
-              )}
-            </div>
-            <div className="account-row-h" style={{ marginTop: 3 }}>
-              {chatgpt?.reconnect
-                ? t("The connection to ChatGPT ended. Connect again to keep using your plan.")
-                : t("For ChatGPT Plus and Pro; free accounts don't work. Eksigo uses your plan, so there's nothing extra to pay.")}
-            </div>
-          </div>
-          {!connected && !waiting && (
-            <button type="button" className="btn btn-primary" style={{ height: 36, padding: "0 14px" }} onClick={connectChatGpt}>
-              {t(chatgpt?.reconnect ? "Connect again" : "Continue with ChatGPT")}
-            </button>
-          )}
-        </div>
-
-        {waiting && (
-          <div role="status" style={{ display: "flex", gap: 14, alignItems: "flex-start", borderTop: "1px solid var(--hairline)", paddingTop: 14 }}>
-            <span className="spin" aria-hidden="true" />
-            <div style={{ flexGrow: 1 }}>
-              <div className="account-row-t">{t("Finish connecting in your browser")}</div>
-              <div className="account-row-h">
-                {inApp
-                  ? t("OpenAI's page opened in your browser. Sign in, then allow Eksigo to use your ChatGPT plan. Eksigo carries on here when you're done.")
-                  : t("In the app, OpenAI's page opens in your browser. Here in the preview, ChatGPT connects after two seconds.")}
-              </div>
-              <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-                <button type="button" className="btn btn-sm" onClick={() => backend.aiOpenAgain()}>
-                  <Icon name="external" size={13} />
-                  {t("Open the page again")}
-                </button>
-                <button type="button" className="btn btn-sm btn-ghost" onClick={cancelConnect}>
-                  {t("Cancel")}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {connected && (
-          <div style={{ display: "flex", flexDirection: "column" }}>
-            {chatgpt.limited && (
-              <div className="ai-warn" role="alert" style={{ marginBottom: 12 }}>
-                <Icon name="alert" size={16} />
-                <div style={{ flexGrow: 1 }}>
-                  <div className="account-row-t">{t("You've used this week's limit for Eksigo")}</div>
-                  <div className="account-row-h" style={{ color: "var(--ink-muted)" }}>
-                    {t("You set it in ChatGPT. AI comes back when the limit resets, or raise it now. Dictation, looking words up and practice work as usual.")}
-                  </div>
-                </div>
-                <button type="button" className="btn btn-sm btn-primary" style={{ flexShrink: 0 }} onClick={() => backend.manageUsage()}>
-                  {t("Manage usage")}
-                  <Icon name="external" size={12} />
-                </button>
-              </div>
-            )}
-            <div className="ai-kv">
-              <span>{t("Account")}</span>
-              <b>{[chatgpt.email, chatgpt.plan && chatgpt.plan[0].toUpperCase() + chatgpt.plan.slice(1)].filter(Boolean).join(" · ") || t("Connected")}</b>
-            </div>
-            {!chatgpt.reconnect && <ModelRow chatgpt={chatgpt} />}
-            <div className="ai-kv">
-              <span>{t("Using ChatGPT plan")}</span>
-              <b style={{ fontWeight: 400, color: "var(--ink-subtle)" }}>{t("for explanations and reviews, up to the weekly limit you set in ChatGPT")}</b>
-            </div>
-            <div style={{ display: "flex", gap: 8, paddingTop: 12, borderTop: "1px solid var(--hairline)" }}>
-              {!chatgpt.limited && (
-                <button type="button" className="btn btn-sm" onClick={() => backend.manageUsage()}>
-                  {t("Manage usage")}
-                  <Icon name="external" size={12} />
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn btn-sm btn-ghost"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  await disconnectChatGpt().catch(() => {});
-                  setBusy(false);
-                }}
-              >
-                {t("Disconnect")}
-              </button>
-            </div>
-          </div>
-        )}
-        {error && (
-          <div className="notice notice-error" role="alert" style={{ fontSize: 13 }}>
-            {error}
-          </div>
-        )}
-      </div>
-
-      <p className="muted" style={{ fontSize: 12, lineHeight: 1.6, marginTop: 22, paddingTop: 14, borderTop: "1px solid var(--hairline)" }}>
-        {t("Explanations are written in {language}, the language of word meanings in Dictionaries.", { language: t(language) })}
-      </p>
-    </section>
-  );
-}
-
-/** Account and sync (design D14). Optional: everything works without one. */
 function AccountSection() {
   const { account, waiting, error } = useAccount();
   return (
@@ -330,36 +147,10 @@ function AccountSection() {
             {t("An account keeps your words and practice the same on this computer and your iPhone. Everything works without one; nothing you've done is lost when you sign in.")}
           </p>
           {waiting ? (
-            <div className="account-wait" role="status">
-              <span className="spin" aria-hidden="true" />
-              <div style={{ flexGrow: 1 }}>
-                <div className="account-row-t">{t("Finish signing in in your browser")}</div>
-                <div className="account-row-h">
-                  {inApp
-                    ? t("A {provider} sign-in page opened in your browser. Eksigo carries on here when you're done.", { provider: providerName(waiting) })
-                    : t("In the app, a {provider} sign-in page opens in your browser. Here in the preview, you're signed in after two seconds.", { provider: providerName(waiting) })}
-                </div>
-                <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-                  <button type="button" className="btn btn-sm" onClick={() => backend.openSignInAgain()}>
-                    <Icon name="upload" size={13} />
-                    {t("Open the page again")}
-                  </button>
-                  <button type="button" className="btn btn-sm btn-ghost" onClick={cancelSignIn}>
-                    {t("Cancel")}
-                  </button>
-                </div>
-              </div>
-            </div>
+            <SignInWait provider={waiting} />
           ) : (
             <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 10, marginTop: 24 }}>
-              <button type="button" className="btn provider provider-apple" onClick={() => signIn("apple")}>
-                <AppleLogo />
-                {t("Continue with Apple")}
-              </button>
-              <button type="button" className="btn provider" onClick={() => signIn("google")}>
-                <GoogleLogo />
-                {t("Continue with Google")}
-              </button>
+              <SignInButtons onPick={signIn} />
               <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, marginTop: 4 }}>
                 {t("Your browser opens to sign in, then sends you back here.")}
               </p>
@@ -524,24 +315,6 @@ function SignedIn({ account }: { account: Account }) {
   );
 }
 
-export function AppleLogo({ size = 16 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M16.4 12.6c0-2.3 1.9-3.4 2-3.5-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.2-2.8.8-3.5.8-.7 0-1.8-.8-3-.8-1.5 0-3 .9-3.8 2.3-1.6 2.8-.4 7 1.2 9.3.8 1.1 1.7 2.4 2.9 2.3 1.2 0 1.6-.7 3-.7s1.8.7 3 .7c1.3 0 2.1-1.1 2.8-2.3.9-1.3 1.3-2.6 1.3-2.6s-2.5-1-2.5-3.7zM14.1 5.8c.6-.8 1.1-1.9 1-3-.9 0-2.1.6-2.7 1.4-.6.7-1.1 1.8-1 2.9 1 .1 2.1-.5 2.7-1.3z" />
-    </svg>
-  );
-}
-
-export function GoogleLogo({ size = 16 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <path fill="#4285F4" d="M22.5 12.3c0-.8-.1-1.5-.2-2.2H12v4.2h5.9a5 5 0 01-2.2 3.3v2.7h3.5c2.1-1.9 3.3-4.7 3.3-8z" />
-      <path fill="#34A853" d="M12 23c3 0 5.5-1 7.3-2.7l-3.5-2.7c-1 .7-2.3 1.1-3.8 1.1-2.9 0-5.4-2-6.3-4.7H2.1v2.8A11 11 0 0012 23z" />
-      <path fill="#FBBC05" d="M5.7 14c-.2-.7-.4-1.3-.4-2s.1-1.4.4-2V7.2H2.1a11 11 0 000 9.6z" />
-      <path fill="#EA4335" d="M12 5.4c1.6 0 3.1.6 4.2 1.7l3.2-3.2A11 11 0 0012 1 11 11 0 002.1 7.2L5.7 10c.9-2.7 3.4-4.6 6.3-4.6z" />
-    </svg>
-  );
-}
 
 function Dictation() {
   const [settings, update] = useDictationSettings();

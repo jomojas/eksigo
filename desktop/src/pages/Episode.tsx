@@ -228,7 +228,7 @@ function Actions({ episode, item, onChange, onError }: { episode: Episode | null
           </span>
         )}
         <span>
-          <b style={{ fontWeight: 500, color: "var(--ink-muted)" }}>{t("Speak:")}</b> {t("retell it out loud, part by part; ChatGPT marks what you said.")}
+          <b style={{ fontWeight: 500, color: "var(--ink-muted)" }}>{t("Speak:")}</b> {t("retell it out loud, part by part; AI marks what you said.")}
         </span>
       </div>
     </div>

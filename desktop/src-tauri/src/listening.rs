@@ -161,7 +161,7 @@ pub enum Blocked {
 impl std::fmt::Display for Blocked {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Blocked::NotConnected => f.write_str("Connect ChatGPT first."),
+            Blocked::NotConnected => f.write_str("Set up AI first, in Settings › AI."),
             Blocked::NotSetUp => f.write_str("Allow the microphone first."),
             Blocked::NoModels => f.write_str("The speech models are still downloading."),
             Blocked::Failed(m) => f.write_str(m),
@@ -232,7 +232,7 @@ pub fn setup(app: &AppHandle) -> anyhow::Result<()> {
     app.manage(tray::Tray::default());
     let handle = app.clone();
     std::thread::Builder::new().name("eksigo-realtalk".into()).spawn(move || write_down(handle, wake))?;
-    // Text still waiting for ChatGPT is sent now, and tried again every ten minutes.
+    // Text still waiting for the AI is sent now, and tried again every ten minutes.
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut starting = true;
@@ -621,20 +621,18 @@ pub fn retry(app: &AppHandle) {
     let _ = app.state::<Listening>().worker.send(());
 }
 
-/// Sends what is waiting for ChatGPT. `starting`: also what was given up on until now.
+/// Sends what is waiting for the AI. `starting`: also what was given up on until now.
 pub async fn send_waiting(app: &AppHandle, starting: bool) {
     let db = app.state::<Db>();
     let ids = realtalk_feedback::to_send(&db.conn(), starting).unwrap_or_default();
     for id in ids {
         let lang = learner_language(&db);
         let result = realtalk_feedback::send(&db, &app.state::<Sending>(), &lang, id).await;
-        if matches!(result, Err(AiError::Limit | AiError::Reconnect)) {
-            let _ = app.emit("ai", ai::status(&db));
-        }
+        let _ = app.emit("ai", ai::status(&db));
         changed(app);
         // The rest would be refused the same way.
-        if matches!(result, Err(AiError::Limit | AiError::Reconnect | AiError::NotSetUp)) {
-            let rest = result.err().map(|e| e.to_string());
+        if let Some(e) = result.err().filter(AiError::stops) {
+            let rest = e.to_string();
             let _ = db.conn().execute("UPDATE conversations SET state = 'waiting', error = ?1 WHERE state = 'asking'", [rest]);
             changed(app);
             return;
