@@ -37,7 +37,7 @@ class Company:
     def __init__(self):
         self.asked, self.keys, self.told = [], [], []
         self.answer = lambda: httpx.Response(200, text=sse("It means ", "to finish.", usage=USAGE))
-        self.balance = "20.00"
+        self.balance, self.currency = "20.00", "USD"
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.url.host == "discord.test":
@@ -45,7 +45,7 @@ class Company:
             return httpx.Response(204)
         self.keys.append(request.headers["authorization"])
         if request.url.path == "/user/balance":
-            return httpx.Response(200, json={"balance_infos": [{"currency": "USD", "total_balance": self.balance}]})
+            return httpx.Response(200, json={"balance_infos": [{"currency": self.currency, "total_balance": self.balance}]})
         self.asked.append(json.loads(request.content))
         r = self.answer()
         if isinstance(r, Exception):
@@ -116,6 +116,11 @@ def test_what_the_ai_company_gets(client, on, company, tester):
     assert "Simplified Chinese" in system["content"] and "only help with English" in system["content"]
     assert user == {"role": "user", "content": f"Sentence: {SECRET}\nSelected: private"}
     assert len(sent["user_id"]) == 32 and "tester" not in json.dumps(sent)
+    # Only the features that answer in JSON are held to it.
+    assert "response_format" not in sent
+    ask(client, tester, "why", lang="ko")
+    assert company.asked[1]["response_format"] == {"type": "json_object"}
+    assert "notes) in Korean" in company.asked[1]["messages"][0]["content"]
 
 
 def test_the_text_is_never_stored_or_logged(client, on, company, tester, caplog):
@@ -138,11 +143,13 @@ def test_only_testers_until_it_opens(client, on, cfg, company, tester):
     assert client.get("/v1/ai", headers=other).json() == {"available": False}
     r = ask(client, other)
     assert r.status_code == 403 and r.json()["error"]["code"] == "ai_off"
-    assert client.get("/v1/ai").status_code == 401 and ask(client, {}).status_code == 401
+    assert client.get("/v1/ai").json() == {"available": False} and ask(client, {}).status_code == 401
+    assert client.get("/v1/ai", headers={"Authorization": "Bearer ended"}).status_code == 401
     assert admin.main(["ai-tester", "1", "off"], on) == 0
     assert ask(client, tester).status_code == 403
     assert company.asked == []
     cfg.ai.access = "everyone"
+    assert client.get("/v1/ai").json()["state"] == "sign_in"
     assert ask(client, other).status_code == 200
     cfg.ai.access = "off"
     assert ask(client, other).status_code == 403
@@ -205,9 +212,10 @@ def told(company):
     return company.told
 
 
-def test_the_owner_hears_about_low_credit_once(client, on, company, tester, caplog):
+@pytest.mark.parametrize(("balance", "currency"), [("4.20", "USD"), ("30.24", "CNY")])
+def test_the_owner_hears_about_low_credit_once(client, on, company, tester, caplog, balance, currency):
     caplog.set_level(logging.INFO)
-    company.balance = "4.20"
+    company.balance, company.currency = balance, currency
     ask(client, tester)
     ask(client, tester)
     assert told(company) == ["The AI credit is low: $4.20 left."]

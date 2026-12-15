@@ -35,6 +35,8 @@ LONGEST_S = 240
 KEEP_ALIVE_S = 10
 # How often the prepaid credit is looked up.
 CREDIT_EVERY_S = 3600
+# The credit can be held in yuan. About this many to a dollar: near enough to say it is running low.
+YUAN_PER_DOLLAR = 7.2
 
 
 # ---------------------------------------------------------------- what the AI is told
@@ -93,7 +95,7 @@ def instructions(feature: str, ask: Ask) -> str:
     # "part" is both the sentence about the part and, inside it, its number.
     text = text.replace("<<part>>", part).replace("<<part>>", str(ask.part)).replace("<<parts>>", str(ask.parts))
     rule = PROMPTS["only_english"]["question" if FEATURES[feature].conversation else "form"]
-    return f"{text} {rule}"
+    return f"{text} {rule}".replace("<<language>>", language or "plain, simple English")
 
 
 def check(feature: str, ask: Ask) -> Feature:
@@ -173,6 +175,11 @@ class EksigoAI:
     # ---- the account
 
     def status(self, conn, user) -> dict[str, Any]:
+        """`user` None: signed out. Then it can only be offered, to everyone or not at all."""
+        if user is None:
+            if not self.on or self.ai.access != "everyone":
+                return {"available": False}
+            return {"available": True, "source": "trial", "state": "sign_in", "usedPercent": 0, "resetsAt": None}
         if not self.on or not ai_usage.may_use(conn, self.ai, user["id"]):
             return {"available": False}
         return ai_usage.allowance(conn, self.settings.ai_limits, user, now()).json()
@@ -199,7 +206,7 @@ class EksigoAI:
         held, system, sent = await asyncio.to_thread(self._db, self._begin, authorization, feature, ask)
         events: asyncio.Queue[Event] = asyncio.Queue()
         # Its own task: when the app goes away, the answer is still read to its end, where the cost is reported.
-        task = asyncio.create_task(self._run(held, system, sent, ask, FEATURES[feature].most_output, events))
+        task = asyncio.create_task(self._run(held, system, sent, ask, FEATURES[feature], events))
         self.running.add(task)
         task.add_done_callback(self.running.discard)
         # Read only when the task ended without saying so (a full disk, the server stopping): the app isn't left waiting.
@@ -228,7 +235,7 @@ class EksigoAI:
             if kind != "text":
                 return
 
-    async def _run(self, held: Hold, system: str, sent: int, ask: Ask, most_output: int, events: "asyncio.Queue[Event]") -> None:
+    async def _run(self, held: Hold, system: str, sent: int, ask: Ask, feature: Feature, events: "asyncio.Queue[Event]") -> None:
         tokens: Tokens | None = None
         got = 0  # bytes of the answer and the thinking, to estimate from when the cost isn't reported
         accepted = reached = False
@@ -237,11 +244,13 @@ class EksigoAI:
             "model": self.ai.model,
             "messages": [{"role": "system", "content": system}] + [{"role": t.role, "content": t.text} for t in ask.turns],
             "reasoning_effort": self.ai.effort,
-            "max_tokens": most_output,
+            "max_tokens": feature.most_output,
             "stream": True,
             "stream_options": {"include_usage": True},
             "user_id": held.ref,
         }
+        if not feature.conversation:  # these answer in JSON; without this, a quote inside a text can break it
+            body["response_format"] = {"type": "json_object"}
         try:
             async with (
                 asyncio.timeout(LONGEST_S),
@@ -300,7 +309,10 @@ class EksigoAI:
         r = await self.client.get(f"{self.ai.base_url}/user/balance", headers={"Authorization": f"Bearer {self.settings.ai_key}"})
         if r.status_code != 200:
             return None
-        return next((float(b["total_balance"]) for b in r.json().get("balance_infos", []) if b.get("currency") == "USD"), None)
+        left = {b.get("currency"): float(b["total_balance"]) for b in r.json().get("balance_infos", [])}
+        if "USD" not in left and "CNY" not in left:
+            return None
+        return left.get("USD", 0.0) + left.get("CNY", 0.0) / YUAN_PER_DOLLAR
 
     async def _tell_owner(self, credit_gone: bool) -> None:
         if not self.settings.alert_webhook:

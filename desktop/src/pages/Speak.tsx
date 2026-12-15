@@ -1,15 +1,16 @@
 // Speak (DESIGN.md section 2, "Speak: retell what you heard"; designs D21–D25). The learner retells an episode out
 // loud, part by part: the parts list (D21), one part with its suggested expressions (D22), recording (D23),
-// listening back before submitting (D24) and the feedback (D25). It needs ChatGPT; without it, the page says what
-// Speak does and offers Connect ChatGPT. The recording stays on this computer: only its text is sent.
+// listening back before submitting (D24) and the feedback (D25). It needs AI; without it, the page says what
+// Speak does and how to set it up. The recording stays on this computer: only its text is sent.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
-import { AiProblemLine } from "../components/Ask";
+import { AiProblemLine, AiWayOut } from "../components/Ask";
 import { Icon } from "../components/Icon";
 import { MissingFile } from "../components/MissingFile";
 import { Kbd, Page } from "../components/Shell";
-import { cancelConnect, connectChatGpt, useAi } from "../lib/ai";
+import { SetUpAi } from "../components/SetUpAi";
+import { problemText, useAi } from "../lib/ai";
 import {
   aiProblem,
   backend,
@@ -96,39 +97,23 @@ function triesLabel(p: SpeakPart): ReactNode {
   return `${tn(p.tries, "1 try", "{n} tries")} · ${whenDay(p.lastTryAt).toLowerCase()}`;
 }
 
-/** Speak needs ChatGPT: what it does, and Connect ChatGPT. */
-function NeedsChatGpt() {
-  const { waiting, error } = useAi();
+/** Speak needs AI: what it does, and the way to set it up. */
+function NeedsAi() {
   return (
     <div className="panel" style={{ padding: 28, display: "flex", flexDirection: "column", gap: 14, maxWidth: 640 }}>
       <div style={{ color: "var(--ink)" }}>
         <Icon name="podcasts" size={16} stroke={1.8} />
       </div>
       <h2 className="h2" style={{ fontSize: 17 }}>
-        {t("Speak needs ChatGPT")}
+        {t("Speak needs AI")}
       </h2>
       <p style={{ fontSize: 14, lineHeight: 1.6, color: "var(--ink-muted)" }}>
         {t(
-          "You retell the episode out loud, part by part. ChatGPT splits the episode by topic, suggests expressions to use, and marks each recording: grammar, more natural ways to say things, and a revised version of what you said.",
+          "You retell the episode out loud, part by part. AI splits the episode by topic, suggests expressions to use, and marks each recording: grammar, more natural ways to say things, and a revised version of what you said.",
         )}
       </p>
       <p style={{ fontSize: 13, lineHeight: 1.55, color: "var(--ink-subtle)" }}>{t("Your recording stays on this computer. Only its text is sent.")}</p>
-      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-        {waiting ? (
-          <>
-            <span className="spin spin-sm" aria-hidden="true" />
-            <span style={{ fontSize: 13 }}>{t("Finish connecting in your browser…")}</span>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={cancelConnect}>
-              {t("Cancel")}
-            </button>
-          </>
-        ) : (
-          <button type="button" className="btn btn-primary" onClick={connectChatGpt}>
-            {t("Connect ChatGPT")}
-          </button>
-        )}
-      </div>
-      {error && <p style={{ fontSize: 13, color: "var(--semantic-error)" }}>{t(error)}</p>}
+      <SetUpAi />
     </div>
   );
 }
@@ -166,7 +151,7 @@ function SpeakParts() {
   useEffect(() => {
     backend.speakParts(itemId).then(setPage, () => {});
   }, [itemId]);
-  // Split once the whole transcript is ready (and kept: this asks ChatGPT only the first time).
+  // Split once the whole transcript is ready (and kept: this asks the AI only the first time).
   const done = transcript?.state === "done";
   const needSplit = !!page && page.parts.length === 0 && done && using;
   useEffect(() => {
@@ -226,7 +211,7 @@ function SpeakParts() {
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               <h1 className="h1">{t("Speak")}</h1>
               <p style={{ fontSize: 13, lineHeight: 1.5, color: "var(--ink-subtle)", maxWidth: 560 }}>
-                {t("Retell each part in your own words, using the expressions suggested for it. ChatGPT marks your recording and shows how a native speaker would say it.")}
+                {t("Retell each part in your own words, using the expressions suggested for it. AI marks your recording and shows how a native speaker would say it.")}
               </p>
             </div>
             <span style={{ flexGrow: 1 }} />
@@ -240,7 +225,7 @@ function SpeakParts() {
           {item?.state === "missing" && <MissingFile item={item} onRemoved={() => navigate("/library")} />}
           {item && item.state !== "ready" && item.state !== "missing" && <div className="notice">{t("This episode isn’t downloaded. Download it on its page first.")}</div>}
 
-          {ai !== undefined && !using && <NeedsChatGpt />}
+          {ai !== undefined && !using && <NeedsAi />}
 
           {using && page && parts.length === 0 && (
             <div className="panel" style={{ overflow: "hidden" }}>
@@ -250,15 +235,15 @@ function SpeakParts() {
                   <b style={{ fontWeight: 500, color: "var(--ink)", fontSize: 14 }}>{t("Getting the episode ready…")}</b>
                   <span style={{ fontSize: 12, color: "var(--ink-subtle)" }}>
                     {done
-                      ? t("ChatGPT is splitting it into parts by topic. This happens once.")
+                      ? t("AI is splitting it into parts by topic. This happens once.")
                       : transcript?.state === "failed"
                         ? t(transcript.error ?? "Transcription failed.")
                         : isBusy(transcript?.state) && transcript?.durationMs
-                          ? t("Transcribing: {a} of {b}. ChatGPT splits it into parts by topic once the whole transcript is ready.", {
+                          ? t("Transcribing: {a} of {b}. AI splits it into parts by topic once the whole transcript is ready.", {
                               a: clock(transcript.doneMs / 1000),
                               b: clock(transcript.durationMs / 1000),
                             })
-                          : t("ChatGPT splits it into parts by topic once the whole transcript is ready.")}
+                          : t("AI splits it into parts by topic once the whole transcript is ready.")}
                   </span>
                   {problem && (
                     <div style={{ marginTop: 6 }}>
@@ -341,7 +326,7 @@ function SpeakParts() {
                 </div>
               </div>
               <p style={{ fontSize: 12, color: "var(--ink-subtle)" }}>
-                {t("Split by ChatGPT when you first opened Speak, and kept.")}
+                {t("Split by AI when you first opened Speak, and kept.")}
                 {page && page.adsMs.length > 0 && ` ${tn(page.adsMs.length, "The ad at {time} that you marked in dictation is left out.", "The {n} ads you marked in dictation are left out.", { time: clock(page.adsMs[0] / 1000) })}`}
               </p>
             </>
@@ -385,7 +370,7 @@ function SpeakParts() {
             </>
           ) : (
             <p style={{ fontSize: 13, lineHeight: 1.5 }}>
-              {t("Each part is about one topic, ten minutes or more. Listen to it, then retell it out loud; ChatGPT marks what you said.")}
+              {t("Each part is about one topic, ten minutes or more. Listen to it, then retell it out loud; AI marks what you said.")}
             </p>
           )}
           <div style={{ flexGrow: 1 }} />
@@ -532,7 +517,7 @@ function SpeakPart() {
     return (
       <Page crumbs={crumbs}>
         <div className="page">
-          <NeedsChatGpt />
+          <NeedsAi />
         </div>
       </Page>
     );
@@ -736,7 +721,7 @@ function Prepare({
               <div role="status" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13, color: "var(--ink-muted)" }}>
                   <span className="spin" aria-hidden="true" />
-                  {t("ChatGPT is picking expressions for this part…")}
+                  {t("AI is picking expressions for this part…")}
                 </div>
                 <div className="skel" style={{ width: "70%" }} />
                 <div className="skel" style={{ width: "55%" }} />
@@ -1063,7 +1048,7 @@ function Check({
   };
   const toggle = () => (player.playing ? player.stop() : playFrom(at));
 
-  // Submitting: written down on this computer, then marked by ChatGPT.
+  // Submitting: written down on this computer, then marked by the AI.
   const [step, setStep] = useState<"idle" | "writing" | "marking">("idle");
   const [discarding, setDiscarding] = useState(false);
   const [problem, setProblem] = useState<AiProblem | null>(null);
@@ -1110,7 +1095,8 @@ function Check({
     else return false;
     return true;
   });
-  const limit = problem?.kind === "limit";
+  // Nothing can be marked for now: the recording waits.
+  const limit = !!problem && ["limit", "monthUsedUp", "trialUsedUp", "paused"].includes(problem.kind);
   return (
     <Page crumbs={crumbs} keys={[["Space", "Play"], ["Enter", "Submit"], ["Del", "Discard"]]}>
       <div style={{ display: "flex", minHeight: "100%" }}>
@@ -1187,7 +1173,7 @@ function Check({
               {step === "marking" && (
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                   <span className="spin spin-sm" aria-hidden="true" />
-                  <span style={{ fontSize: 13, color: "var(--ink)" }}>{t("ChatGPT is marking it…")}</span>
+                  <span style={{ fontSize: 13, color: "var(--ink)" }}>{t("AI is marking it…")}</span>
                   <span className="muted" style={{ marginLeft: "auto", fontSize: 12 }}>
                     {t("usually under a minute")}
                   </span>
@@ -1198,25 +1184,24 @@ function Check({
 
           {limit && (
             <div className="panel" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }} role="alert">
-              <b style={{ fontWeight: 500, fontSize: 14, color: "var(--ink)" }}>{t("ChatGPT’s weekly limit is reached")}</b>
+              <b style={{ fontWeight: 500, fontSize: 14, color: "var(--ink)" }}>{problem.kind === "limit" ? t("ChatGPT’s weekly limit is reached") : problemText(problem)}</b>
               <p style={{ fontSize: 13, lineHeight: 1.55, color: "var(--ink-muted)" }}>
-                {t("Your recording is kept. Submit it when the limit resets, or raise the limit in ChatGPT.")}
+                {problem.kind === "limit"
+                  ? t("Your recording is kept. Submit it when the limit resets, or raise the limit in ChatGPT.")
+                  : t("Your recording is kept, so you can submit it later.")}
               </p>
               <div style={{ display: "flex", gap: 8 }}>
-                <button type="button" className="btn btn-primary" onClick={onLater}>
+                <button type="button" className="btn btn-sm" onClick={onLater}>
                   {t("Submit later")}
                 </button>
-                <button type="button" className="btn" onClick={() => backend.manageUsage()}>
-                  {t("Manage usage")}
-                  <Icon name="external" size={12} />
-                </button>
+                <AiWayOut problem={problem} onRetry={submit} />
               </div>
             </div>
           )}
 
           <div style={{ flexGrow: 1 }} />
           <p style={{ fontSize: 12, lineHeight: 1.5, color: "var(--ink-subtle)" }}>
-            {t("On Submit, your recording is written down word for word on this computer, and only that text goes to ChatGPT. The audio never leaves this computer.")}
+            {t("On Submit, your recording is written down word for word on this computer, and only that text goes to the AI. The audio never leaves this computer.")}
           </p>
         </section>
         <aside className="insp" aria-label={t("This recording")}>
@@ -1246,7 +1231,7 @@ function Check({
                   </span>
                 ))}
               </div>
-              <p style={{ fontSize: 12, color: "var(--ink-subtle)" }}>{t("ChatGPT checks which you used.")}</p>
+              <p style={{ fontSize: 12, color: "var(--ink-subtle)" }}>{t("AI checks which you used.")}</p>
             </div>
           )}
         </aside>
@@ -1350,7 +1335,7 @@ function Feedback({
         <section className="page" style={{ flexGrow: 1, minWidth: 0, gap: 22, paddingBottom: 32 }}>
           <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
             <div className="eyebrow">
-              {t("Part {n} of {total}", { n: part.part + 1, total })} · {t("try {n}", { n: tr.n })} · {t("feedback from ChatGPT")}
+              {t("Part {n} of {total}", { n: part.part + 1, total })} · {t("try {n}", { n: tr.n })} · {t("feedback from AI")}
             </div>
             <h1 className="h1">{part.title}</h1>
           </div>
@@ -1575,7 +1560,7 @@ export function SpeakOffer({ itemId, compact = false }: { itemId: number; compac
         <Icon name="podcasts" size={16} />
       </span>
       <span style={{ flexGrow: 1, fontSize: 13, lineHeight: 1.5 }}>
-        <b style={{ fontWeight: 500, color: "var(--ink)" }}>{t("Now retell it.")}</b> {t("Speak: tell each part in your own words, and ChatGPT marks what you said.")}
+        <b style={{ fontWeight: 500, color: "var(--ink)" }}>{t("Now retell it.")}</b> {t("Speak: tell each part in your own words, and AI marks what you said.")}
       </span>
       <button type="button" className="btn btn-sm" onClick={() => navigate(speakPath(itemId))}>
         {t("Speak")}

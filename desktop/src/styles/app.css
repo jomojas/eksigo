@@ -1868,6 +1868,60 @@ body.watch-full .statusbar {
   flex-direction: column;
   gap: 14px;
 }
+.ai-card[data-on] {
+  border-color: var(--ink-muted);
+}
+.ai-card .account-wait {
+  margin-top: 0;
+}
+.ai-pick {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  cursor: pointer;
+}
+.ai-pick:has(:disabled) {
+  cursor: default;
+}
+/* A real radio button, drawn like the welcome screen's: accent-color is missing in macOS before 26. */
+.ai-radio {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  border-radius: 9999px;
+  border: 1.5px solid var(--hairline-tertiary);
+  flex-shrink: 0;
+  cursor: inherit;
+}
+.ai-radio:checked {
+  border: 5px solid var(--ink);
+}
+.ai-radio:disabled {
+  opacity: 0.4;
+}
+.ai-radio:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.ai-used {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 6px;
+  border: 0 solid;
+  border-radius: 9999px;
+  background: var(--hairline-strong);
+  overflow: clip;
+}
+.ai-used::-webkit-progress-bar {
+  background: transparent;
+}
+.ai-used::-webkit-progress-value {
+  background: var(--ink-muted);
+  border-radius: 9999px;
+  transition: inline-size 0.3s;
+}
 .ai-logo {
   width: 36px;
   height: 36px;

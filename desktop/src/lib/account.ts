@@ -52,14 +52,17 @@ export function useAccount(): AccountState {
 /** Counts sign-ins: only the latest one speaks (a replaced one comes back cancelled). */
 let attempt = 0;
 
-export async function signIn(provider: Provider) {
+/** The account, or null when it was cancelled or failed (`error` says why). */
+export async function signIn(provider: Provider): Promise<Account | null> {
   const mine = ++attempt;
   set({ waiting: provider, error: null });
   try {
     const account = await backend.signIn(provider);
     if (mine === attempt) set({ waiting: null, ...(account ? { account } : {}) });
+    return account;
   } catch (e) {
     if (mine === attempt) set({ waiting: null, error: String(e) });
+    return null;
   }
 }
 

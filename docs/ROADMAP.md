@@ -106,7 +106,7 @@ Rough times; the order can change with feedback from the first users.
 The paid AI for learners without ChatGPT Plus or Pro (DESIGN.md section 6, decided 2026-12-15). Each step is its own pull request, and learners see nothing until the last one.
 
 1. Server: the AI requests, counting what they cost, every limit, the owner's messages. Only testers can use it (built 2026-12-15).
-2. Desktop: the choice in Settings › AI and switching, in six languages; the instructions shared with the server.
+2. Desktop: the choice in Settings › AI and switching, in six languages; the instructions shared with the server (built 2026-12-15).
 3. Payment: Stripe Managed Payments, in test mode.
 4. Words: privacy policy, terms, website, README.
 5. A real purchase, cancelled and refunded; our count compared with the AI company's bill; a company outside China tested.

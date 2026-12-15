@@ -27,7 +27,7 @@ jobs:
         with:
           filters: |
             backend: ["backend/**", ".github/workflows/ci.yml", ".github/workflows/backend.yml", ".github/workflows/backend-test.yml"]
-            desktop: ["desktop/**", ".github/workflows/ci.yml", ".github/workflows/desktop-test.yml"]
+            desktop: ["desktop/**", "backend/app/prompts.json", ".github/workflows/ci.yml", ".github/workflows/desktop-test.yml"]
             ios: ["ios/**", ".github/workflows/ci.yml", ".github/workflows/ios.yml"]
 
   backend:

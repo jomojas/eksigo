@@ -284,15 +284,26 @@ function AccountChip() {
 }
 
 /** A new version downloaded in the background, ready once the app restarts. */
-/** What AI requests use now (design D16): nothing when AI isn't set up. */
+/** What AI requests use now (design D16). */
 function AiStatusLine() {
   const { status } = useAi();
-  if (!status?.using) return null;
-  const limited = status.chatgpt?.limited;
+  const e = status?.eksigo;
+  if (!status || (!status.using && !e)) return null;
+  const [dot, text] = !status.using
+    ? ["dot", "AI is off"]
+    : status.using === "chatgpt"
+      ? status.chatgpt?.limited
+        ? ["dot dot-bad", "ChatGPT limit reached"]
+        : ["dot dot-ok", "Using ChatGPT plan"]
+      : e?.state === "used_up"
+        ? ["dot dot-bad", e.source === "trial" ? "Eksigo AI: free trial used up" : "Eksigo AI: used for this month"]
+        : e?.state === "paused"
+          ? ["dot dot-bad", "Eksigo AI is paused"]
+          : ["dot dot-ok", e?.source === "trial" ? "Using Eksigo AI · free trial" : "Using Eksigo AI"];
   return (
     <span>
-      <span className={limited ? "dot dot-bad" : "dot dot-ok"} aria-hidden="true" />
-      {t(limited ? "ChatGPT limit reached" : "Using ChatGPT plan")}
+      <span className={dot} aria-hidden="true" />
+      {t(text)}
     </span>
   );
 }

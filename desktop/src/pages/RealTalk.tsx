@@ -1,14 +1,16 @@
 // Real Talk (DESIGN.md section 2, "Real Talk: your own conversations"; designs D26–D28). The conversations the
 // learner had on this computer, listened to through their own microphone (D26), and the feedback on one of them
 // (D28). Listening itself has no window of ours (D27): it lives in the menu bar or tray (tray.rs), so this page only
-// repeats its Pause and Stop. It needs ChatGPT; without it, the page says what Real Talk does and offers Connect
-// ChatGPT. The audio is deleted once written down: only the English text is kept, here.
+// repeats its Pause and Stop. It needs AI; without it, the page says what Real Talk does and how to set
+// it up. The audio is deleted once written down: only the English text is kept, here.
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router";
 import { Icon } from "../components/Icon";
 import { Kbd, Page } from "../components/Shell";
-import { cancelConnect, connectChatGpt, useAi } from "../lib/ai";
+import { UseChatGpt } from "../components/Ask";
+import { SetUpAi } from "../components/SetUpAi";
+import { chatGptCanFillIn, useAi } from "../lib/ai";
 import {
   backend,
   on,
@@ -187,7 +189,7 @@ export function RealTalk() {
           )}
           {page.listening && <ListeningBar now={page.listening} onPause={(p) => run(() => backend.pauseListening(p))} onStop={() => run(backend.stopListening)} busy={busy} />}
 
-          {!connected && <NeedsChatGpt />}
+          {!connected && <NeedsAi />}
           {firstTime && <FirstTime busy={busy} taken={page.shortcutTaken} onAllow={() => run(backend.allowMicrophone)} />}
           {page.conversations.length > 0 ? (
             <Conversations list={page.conversations} />
@@ -229,36 +231,20 @@ function ListeningBar({ now, busy, onPause, onStop }: { now: RealTalkNow; busy: 
   );
 }
 
-function NeedsChatGpt() {
-  const { waiting, error } = useAi();
+function NeedsAi() {
   return (
     <div className="panel rt-intro">
       <Icon name="chat" size={16} stroke={1.8} />
       <h2 className="h2" style={{ fontSize: 17 }}>
-        {t("Real Talk needs ChatGPT")}
+        {t("Real Talk needs AI")}
       </h2>
       <p style={{ fontSize: 14, lineHeight: 1.6, color: "var(--ink-muted)" }}>
         {t(
-          "Press one shortcut when you join a video call or a voice chat. Eksigo listens to your microphone, writes your English down on this computer, and ChatGPT points out mistakes, more natural ways to say things and your habits.",
+          "Press one shortcut when you join a video call or a voice chat. Eksigo listens to your microphone, writes your English down on this computer, and AI points out mistakes, more natural ways to say things and your habits.",
         )}
       </p>
       <p style={{ fontSize: 13, lineHeight: 1.55, color: "var(--ink-subtle)" }}>{t("The audio is deleted once it's text. Only the text is sent.")}</p>
-      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-        {waiting ? (
-          <>
-            <span className="spin spin-sm" aria-hidden="true" />
-            <span style={{ fontSize: 13 }}>{t("Finish connecting in your browser…")}</span>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={cancelConnect}>
-              {t("Cancel")}
-            </button>
-          </>
-        ) : (
-          <button type="button" className="btn btn-primary" onClick={connectChatGpt}>
-            {t("Connect ChatGPT")}
-          </button>
-        )}
-      </div>
-      {error && <p style={{ fontSize: 13, color: "var(--semantic-error)" }}>{t(error)}</p>}
+      <SetUpAi />
     </div>
   );
 }
@@ -273,7 +259,7 @@ function FirstTime({ busy, taken, onAllow }: { busy: boolean; taken: boolean; on
       </>,
     ],
     ["Talk as you normally would", t("Only your microphone is heard, never the call's sound. Only your English is kept, and the audio is deleted.")],
-    ["Read the feedback", t("The text goes to ChatGPT by itself when you stop. The feedback is here a few minutes later.")],
+    ["Read the feedback", t("The text goes to the AI by itself when you stop. The feedback is here a few minutes later.")],
   ];
   return (
     <div className="panel rt-intro">
@@ -310,7 +296,7 @@ function State({ c, hint = false }: { c: Conversation; hint?: boolean }) {
   if (c.state === "waiting")
     return (
       <span className="tag sp-tag-dash" title={c.error ? t(c.error) : undefined}>
-        {t("Waiting for ChatGPT")}
+        {t("Waiting for the AI")}
       </span>
     );
   return (
@@ -387,7 +373,7 @@ function HowItWorks({ page }: { page: RealTalkPage }) {
         <Prop name="Listens to">{t("Your microphone")}</Prop>
         <Prop name="Audio">{t("Deleted after text")}</Prop>
         <Prop name="Kept">{t("Only your English")}</Prop>
-        <Prop name="Sent to ChatGPT">{t("The text, by itself")}</Prop>
+        <Prop name="Sent to the AI">{t("The text, by itself")}</Prop>
         <Prop name="Longest">{t("3 hours")}</Prop>
       </div>
       <p style={{ fontSize: 12, lineHeight: 1.55, color: "var(--ink-subtle)" }}>
@@ -451,6 +437,7 @@ function ConversationPage() {
   const [lang] = useMeaningLanguage();
   const [c, setC] = useState<ConversationDetail | null>(null);
   const [confirm, setConfirm] = useState(false);
+  const { status: ai } = useAi();
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(() => {
     backend.conversation(id).then(setC, () => navigate("/real-talk", { replace: true }));
@@ -512,7 +499,7 @@ function ConversationPage() {
           <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
             <div className="eyebrow">
               {when(c)} · {length(c.ms)} · {t("English: {n}", { n: length(c.englishMs) })}
-              {f && ` · ${t("feedback from ChatGPT")}`}
+              {f && ` · ${t("feedback from AI")}`}
             </div>
             <h1 className="h1">{named(c)}</h1>
           </div>
@@ -537,6 +524,7 @@ function ConversationPage() {
                     ? `${c.error ? `${t(c.error)} ` : ""}${t("The text is kept and sent when it can be.")}`
                     : t("The feedback appears here by itself.")}
               </span>
+              {c.state === "waiting" && chatGptCanFillIn(ai) && <UseChatGpt />}
             </div>
           )}
 

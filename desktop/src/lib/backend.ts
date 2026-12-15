@@ -70,14 +70,29 @@ export type Heard = {
 };
 export type Provider = "apple" | "google";
 
-/** AI (ai.rs): ChatGPT (Plus or Pro) through the browser. `using`: what explanations use. */
+export type AiProvider = "eksigo" | "chatgpt";
+
+/** AI (ai.rs): Eksigo AI, and ChatGPT (Plus or Pro) through the browser. `using`: what every AI feature uses. */
 export type AiStatus = {
-  using: "chatgpt" | null;
+  using: AiProvider | null;
+  /** Null: not offered to this account. `agreed`: told who gets the text, and continued. `sign_in`: signed out, and it
+   * could be tried. `resetsAt`: when the plan's next month starts. */
+  eksigo: {
+    agreed: boolean;
+    source: "plan" | "trial";
+    state: "ready" | "used_up" | "paused" | "sign_in";
+    usedPercent: number;
+    resetsAt: string | null;
+  } | null;
   /** `model`: in use, once known; `chosen`: picked by the learner rather than by Eksigo. */
   chatgpt: { email: string | null; plan: string | null; limited: boolean; reconnect: boolean; model: string | null; chosen: boolean } | null;
 };
-/** Why an AI request gave no answer. `notSetUp`: ChatGPT isn't connected; `limit`: ChatGPT's weekly limit for Eksigo. */
-export type AiProblem = { kind: "notSetUp" | "limit" | "reconnect" | "failed"; message?: string };
+/** Why an AI request gave no answer. `notSetUp`: no AI is; `limit`, `reconnect`: ChatGPT's weekly limit for Eksigo, its
+ * sign-in ended; `monthUsedUp`, `trialUsedUp`, `paused`, `signIn`: Eksigo AI's. */
+export type AiProblem = {
+  kind: "notSetUp" | "limit" | "reconnect" | "monthUsedUp" | "trialUsedUp" | "paused" | "signIn" | "failed";
+  message?: string;
+};
 /** Why a mistake happened (ai.rs REASONS): the same five for a sentence and for the episode review. */
 export type Reason = "newWord" | "soundsDifferent" | "didntCatch" | "spelling" | "guessed";
 /** `meaning`: for a new word only. */
@@ -588,6 +603,10 @@ export const backend = {
   aiConnect: () => call<AiStatus | null>("ai_connect", {}, () => sample.aiConnect()),
   aiCancel: () => call<void>("ai_cancel", {}, () => sample.aiCancel()),
   aiOpenAgain: () => call<void>("ai_open_again", {}, () => undefined),
+  /** Asks the server whether this account can use Eksigo AI, and how much is used. */
+  aiRefresh: () => call<AiStatus>("ai_refresh", {}, () => sample.aiStatus()),
+  /** For Eksigo AI, only once the learner was told who gets the text and continued. */
+  aiChoose: (provider: AiProvider) => call<AiStatus>("ai_choose", { provider }, () => sample.aiChoose(provider)),
   aiDisconnect: () => call<AiStatus>("ai_disconnect", {}, () => sample.aiDisconnect()),
   aiModels: () => call<AiModel[]>("ai_models", {}, () => sample.aiModels()),
   /** null: Eksigo picks a small model. */
@@ -619,7 +638,7 @@ export const backend = {
   speakDiscard: (id: number) => call<void>("speak_discard", { id }, () => sample.speakDiscard(id)),
   /** Submit, first step: the recording written down word for word on this computer. */
   speakWriteDown: (id: number) => call<SpeakTry>("speak_write_down", { id }, () => sample.speakWriteDown(id)),
-  /** Submit, second step: only the text goes to ChatGPT. */
+  /** Submit, second step: only the text goes to the AI. */
   speakFeedback: (lang: string, id: number) => call<SpeakTry>("speak_feedback", { lang, id }, () => sample.speakFeedback(id)),
   speakWaveform: (id: number, bars: number) => call<number[]>("speak_waveform", { id, bars }, () => sample.speakWaveform(bars)),
 

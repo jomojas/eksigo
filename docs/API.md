@@ -121,13 +121,14 @@ A device keeps records of kinds it doesn't know and doesn't send them back.
 ## Eksigo AI (DESIGN.md section 6)
 
 ### `GET /v1/ai`
-Signed in. What this account can still use:
+What this account can still use:
 ```json
 {"available": true, "source": "plan", "state": "ready", "usedPercent": 37, "resetsAt": "2027-01-15T09:20:00Z"}
 ```
 - **`available`:** `false`, alone, when Eksigo AI isn't open to this account. The app then doesn't show it.
+- **Signed out** (no `Authorization`): `state` is `sign_in` once Eksigo AI is open to everyone, before that `available` is `false`.
 - **`source`:** `plan` or `trial`.
-- **`state`:** `ready`, `used_up` or `paused`.
+- **`state`:** `ready`, `used_up`, `paused`, or `sign_in` when signed out.
 - **`usedPercent`:** 100 only when it is used up.
 - **`resetsAt`:** when the plan's next month starts; `null` for a trial, which is once per account.
 

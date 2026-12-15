@@ -3,7 +3,7 @@
 //!
 //! - **Parts by topic.** Once the whole transcript is ready, the AI is sent the numbered sentences with their times
 //!   (ads marked in dictation left out) and answers with where each part starts and a short title. Kept, so a long
-//!   episode spends the learner's ChatGPT limit on it once.
+//!   episode spends the learner's AI on it once.
 //! - **Expressions.** 8–10 for each part, asked for when the part is first opened and kept (per language, since
 //!   their meanings are in the learner's language).
 //! - **Tries.** Each recording is a WAV file in the data folder (recorder.rs). On Submit it is written down word for
@@ -22,7 +22,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ai::{self, AiError},
+    ai::{self, AiError, Ask},
     audio,
     db::Db,
     sentences::Word,
@@ -277,14 +277,7 @@ pub async fn split(db: &Db, item_id: i64) -> Result<Parts, AiError> {
         let title: String = conn.query_row("SELECT title FROM items WHERE id = ?1", [item_id], |r| r.get(0)).unwrap_or_default();
         (split_input(&title, &sentences, &ads), sentences, ads)
     };
-    let instructions = "You split a podcast episode's transcript into parts by topic, for a learner of English who will \
-         listen to one part and then retell it out loud in their own words. Below are its sentences, numbered, each \
-         with the time it starts. Make parts of about 10 minutes or more (never under 5), each about one topic or a \
-         few close ones, starting where a new topic starts. Never cut a sentence. An episode under 20 minutes is one \
-         part. Give each part a short title in English, 3 to 8 words, naming its topic without giving away what is \
-         said about it. Answer only with JSON: {\"parts\": [{\"start\": the number of the sentence the part starts \
-         with, \"title\": \"...\"}]}, in order, the first starting with the first sentence.";
-    let answer: SplitAnswer = ai::json_in(&ai::ask(db, instructions, &[ai::user(input)], &|_| {}).await?)?;
+    let answer: SplitAnswer = ai::json_in(&ai::ask(db, &Ask::new("speak-parts", "en", input), &|_| {}).await?)?;
     let new = parts_from(&answer, &sentences, &ads);
     if new.is_empty() {
         return Err(AiError::Failed("The AI's answer wasn't in the expected form. Try again.".into()));
@@ -423,18 +416,7 @@ pub async fn expressions(db: &Db, lang: &str, item_id: i64, part: i64) -> Result
         let sentences = part_sentences(&conn, item_id, &p)?;
         (format!("Part: {}\n\n{}", p.title, numbered(&sentences)), sentences)
     };
-    let instructions = format!(
-        "{} They listened to one part of an episode (below, its sentences numbered) and will now retell it out loud in \
-         their own words. Suggest 8 to 10 expressions that would help them retell it naturally: about two thirds from \
-         the part itself (phrases, phrasal verbs, idioms and collocations worth reusing; no names, no single easy \
-         words), the rest ones a native speaker would also naturally use to talk about it but that aren't in it. \
-         Expressions only: no summary of the content. Answer only with JSON: {{\"expressions\": [{{\"text\": \"the \
-         expression in a form to reuse, in English\", \"meaning\": \"a short meaning\", \"fromEpisode\": true or false, \
-         \"sentence\": for one from the part, the number of the sentence it's in, else 0, \"example\": \"for one not \
-         from the part, a short example sentence in English about this part, else empty\"}}]}}.",
-        ai::learner(lang)
-    );
-    let answer: ExpressionsAnswer = ai::json_in(&ai::ask(db, &instructions, &[ai::user(input)], &|_| {}).await?)?;
+    let answer: ExpressionsAnswer = ai::json_in(&ai::ask(db, &Ask::new("speak-expressions", lang, input), &|_| {}).await?)?;
     let list = expressions_from(answer, &sentences);
     if list.is_empty() {
         return Err(AiError::Failed("The AI's answer wasn't in the expected form. Try again.".into()));
@@ -835,28 +817,7 @@ pub async fn feedback(db: &Db, submitting: &Submitting, data_dir: &Path, lang: &
         input.push_str(&format!("This retelling (try {}), word for word:\n{text}", t.n));
         (input, expressions, words_of(&conn, id)?, sentences)
     };
-    let instructions = format!(
-        "{} They listened to one part of an episode and retold it out loud in their own words. Their recording was \
-         written down word for word on their computer by speech recognition: fillers, repeats and false starts are \
-         theirs and aren't mistakes. Speech recognition can get verb and plural endings (-s, -ed) wrong either way, \
-         so don't mark or praise those with certainty: when a mistake is only such an ending, say it may be the \
-         transcription and that they can listen to themselves. Mark the retelling. Answer only with JSON: \
-         {{\"summary\": \"two short sentences: how it went, and the main thing to work on\", \"improved\": \"only when \
-         earlier tries are given: one sentence on what improved since the last try and what is still the same, \
-         quoting briefly (last time 'he go', this time right); else empty\", \"grammar\": [{{\"said\": \"their words, \
-         copied exactly, with the wrong words in ⟦ ⟧\", \"fix\": \"the same words corrected, the changed words in ⟦ ⟧\", \
-         \"why\": \"one short line\"}}], \"natural\": [{{\"said\": \"their words, copied exactly, that sound unnatural\", \
-         \"fix\": \"what a native speaker would say, the new expression in ⟦ ⟧\", \"why\": \"one short line\"}}], \
-         \"expressions\": [{{\"text\": \"each suggested expression, as listed\", \"use\": \"well, notQuite or notUsed\", \
-         \"quote\": \"their words where they used it, copied exactly; empty when not used\"}}], \"leftOut\": \
-         [{{\"point\": \"a main point of the part their retelling missed, in one short sentence\", \"sentence\": the \
-         number of the sentence where it's said}}], \"revised\": \"their retelling rewritten as a native speaker would \
-         say it, in English: following their order and ideas, completed from the original where they left out \
-         something important; the suggested expressions it uses in ⟦ ⟧\"}}. At most 8 grammar mistakes and 6 \
-         unnatural expressions, the most useful first; at most 4 points left out, main points only.",
-        ai::learner(lang)
-    );
-    let raw = parse_feedback(&ai::ask(db, &instructions, &[ai::user(input)], &|_| {}).await?)?;
+    let raw = parse_feedback(&ai::ask(db, &Ask::new("speak-feedback", lang, input), &|_| {}).await?)?;
     let f = finish_feedback(raw, &expressions, &words, &sentences);
     let conn = db.conn();
     save_feedback(&conn, id, &f, lang)?;

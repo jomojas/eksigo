@@ -212,7 +212,7 @@ def create_app(settings: Settings | None = None, cfg: Config | None = None,
 
     @app.get("/v1/ai")
     def ai_status(conn: DB, authorization: Authorization = None):
-        return eksigo_ai.status(conn, auth.require_user(conn, cfg, authorization))
+        return eksigo_ai.status(conn, auth.require_user(conn, cfg, authorization) if authorization else None)
 
     @app.post("/v1/ai/{feature}")
     async def ai_ask(feature: str, body: ai.Ask, authorization: Authorization = None):
