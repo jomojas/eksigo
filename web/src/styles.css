@@ -165,20 +165,20 @@ h4 {
   border-color: var(--primary-press);
 }
 
-/* Pale, so it stands out on the black page without looking like the main download; the logo in Discord's own blue. */
+/* A lavender outline: coloured enough to notice, quieter than the main download. */
 .btn-discord {
-  background: #e6e8ff;
-  border-color: #e6e8ff;
-  color: #23264d;
+  background: transparent;
+  border-color: #6f79d8;
+  color: #c3c9ff;
 }
 
 .btn-discord:hover {
-  background: #fff;
-  border-color: #fff;
+  background: rgb(94 106 210 / 0.18);
+  border-color: #8f98ea;
 }
 
 .btn-discord svg {
-  color: #5865f2;
+  color: #a5adff;
 }
 
 .btn-inverse {
