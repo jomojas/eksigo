@@ -1,5 +1,4 @@
-"""The API (docs/API.md): accounts, sync, offline dictionaries and cover art. Premium AI comes later
-(DESIGN.md section 13)."""
+"""The API (docs/API.md): accounts, sync, Eksigo AI, offline dictionaries and cover art."""
 
 import hashlib
 import json
@@ -10,11 +9,12 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any, Literal
 from urllib.parse import parse_qsl
 
+import httpx
 from fastapi import Depends, FastAPI, Header, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from app import artwork, auth, desktop_auth, dictionaries, sync
+from app import ai, ai_usage, artwork, auth, desktop_auth, dictionaries, sync
 from app.config import Config, Settings, get_config, get_settings
 from app.db import connect, open_db
 from app.errors import APIError, install_error_handlers
@@ -45,7 +45,7 @@ class DesktopToken(BaseModel):
 class SyncChange(BaseModel):
     kind: str = Field(min_length=1, max_length=20)
     key: str = Field(min_length=1, max_length=500)
-    changedAt: int = Field(ge=0)  # noqa: N815 (the API's JSON is camelCase)
+    changedAt: int = Field(ge=0)
     deleted: bool = False
     data: dict[str, Any] | None = None
 
@@ -69,16 +69,23 @@ def json_response(request: Request, data: Any) -> Response:
     return Response(body, media_type="application/json", headers=headers)
 
 
-def create_app(settings: Settings | None = None, cfg: Config | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, cfg: Config | None = None,
+               ai_transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:  # fmt: skip
+    """`ai_transport`: for tests, what stands in for the AI company."""
     settings = settings or get_settings()
     cfg = cfg or get_config()
     apple_keys = auth.AppleKeys()
     google_keys = auth.GoogleKeys()
+    eksigo_ai = ai.EksigoAI(cfg, settings, ai_transport)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        open_db(settings.db_path).close()  # apply migrations once at startup
+        conn = open_db(settings.db_path)  # apply migrations once at startup
+        ai_usage.close_lost(conn)
+        conn.close()
+        await eksigo_ai.start()
         yield
+        await eksigo_ai.stop()
 
     app = FastAPI(title="Eksigo API", version="2", lifespan=lifespan,
                   docs_url="/v1/docs", openapi_url="/v1/openapi.json", redoc_url=None)  # fmt: skip
@@ -200,6 +207,17 @@ def create_app(settings: Settings | None = None, cfg: Config | None = None) -> F
     def sync_changes(conn: DB, body: SyncRequest, authorization: Authorization = None):
         user = auth.require_user(conn, cfg, authorization)
         return sync.apply(conn, user["id"], body.since, [c.model_dump() for c in body.changes])
+
+    # ------------------------------------------------------------ Eksigo AI (DESIGN.md section 6)
+
+    @app.get("/v1/ai")
+    def ai_status(conn: DB, authorization: Authorization = None):
+        return eksigo_ai.status(conn, auth.require_user(conn, cfg, authorization))
+
+    @app.post("/v1/ai/{feature}")
+    async def ai_ask(feature: str, body: ai.Ask, authorization: Authorization = None):
+        return StreamingResponse(await eksigo_ai.ask(authorization, feature, body), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store"})  # fmt: skip
 
     # ------------------------------------------------------------ free resources, no account needed
 

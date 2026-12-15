@@ -1,6 +1,6 @@
 # Server
 
-FastAPI and SQLite: optional accounts (Sign in with Apple or Google), offline dictionaries and cover art. Sync and Premium AI come later (DESIGN.md section 13). The API is described in [docs/API.md](../docs/API.md).
+FastAPI and SQLite: optional accounts (Sign in with Apple or Google), sync, Eksigo AI (open only to testers), offline dictionaries and cover art. The API is described in [docs/API.md](../docs/API.md).
 
 ## Run it locally
 
@@ -39,11 +39,23 @@ Then restart: `docker compose up -d`.
 
 **Trying it locally:** run the server with `EKSIGO_PUBLIC_BASE_URL=http://localhost:8000` and add `http://localhost:8000/v1/auth/google/callback` to the Google client. Start the app with `EKSIGO_API=http://localhost:8000 npm run tauri dev`. Apple accepts only https return URLs, so Apple is tried on the real server.
 
+## Eksigo AI (once)
+
+Off until both lines are in `/opt/eab/.env` (DESIGN.md section 6). Then `docker compose up -d`.
+- `EKSIGO_AI_KEY`: the AI company's key, made for this server only. Keep its credit prepaid, without automatic top-up.
+- `EKSIGO_AI_LIMITS`: the most it may cost, in dollars, on one line. `.env.example` explains each limit. The real numbers aren't in this repository. A mistake in the line turns the AI off and is written in the log.
+
+Optional: `EKSIGO_ALERT_WEBHOOK`, a webhook of a private Discord channel for messages about spending.
+
+Who can use it is `access` in `config.yaml`; with `testers`, an account is switched on with `ai-tester` below. The instructions to the AI are in `app/prompts.json`.
+
 ## Operator commands (on the VPS, in `/opt/eab`)
 
 ```bash
 docker compose exec api python -m app.admin users
 docker compose exec api python -m app.admin plan <user_id> premium
+docker compose exec api python -m app.admin ai-tester <user_id> on
+docker compose exec api python -m app.admin ai
 docker compose exec api python -m app.admin backup
 ```
 

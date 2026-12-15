@@ -3,7 +3,7 @@
 An open-source English listening practice system for learners (Chinese speakers first; the interface also in Japanese, Korean, Spanish and French):
 - **Desktop app (Windows and Mac): dictation.** At night, the learner settles in and dictates an episode they listened to that day, sentence by sentence, then reviews their mistakes. Transcription runs on the computer, so the core is free.
 - **iPhone app: listening companion.** By day, a free podcast player. It also plays back last night's missed sentences and reviews saved words.
-- **Server:** accounts, sync of small text between the two, and an optional Premium that runs the AI for learners without a ChatGPT plan.
+- **Server:** accounts, sync of small text between the two, and an optional paid service, Eksigo AI, for learners without a ChatGPT plan.
 
 Status: redesigned 2026-11-10. The previous design (Breakdown on the iPhone, built until 2026-11-08) lives in the private repository `jomojas/english-audio-breakdown` (tag `v1-breakdown`, design in its `docs/archive/DESIGN-v1.md`). This repository starts fresh: v1 code is copied over only where it still fits (section 13, step 1). Decisions go here before any code is written.
 
@@ -21,7 +21,7 @@ So:
 - **Day, on the phone:** listen to episodes you choose. Review last night's mistakes and saved words.
 - **Night, on the laptop:** dictate today's episode, review the mistakes, practise speaking, save words.
 
-Many desktop dictation apps exist, so making money is not the goal. The project becomes open source, and an optional Premium covers the AI and server costs (section 6).
+Many desktop dictation apps exist, so making money is not the goal. The project becomes open source, and the optional, paid Eksigo AI covers the AI and server costs (section 6).
 
 ---
 
@@ -34,7 +34,7 @@ Many desktop dictation apps exist, so making money is not the goal. The project 
 **First launch (about one minute; v0.1 decided 2026-11-12):**
 1. *Which language do you speak?* The language word meanings are shown in, your computer's language already chosen. The interface itself is English in v0.1; translating it comes later, and this step will then set both.
 2. *The speech model:* Fast (150 MB), with Accurate shown as *Later* until it arrives. It downloads in the background, in the status bar, while the learner carries on; if it fails, the first transcription downloads it again.
-3. Later: AI (*None for now* / *Sign in with ChatGPT* / *Eksigo Premium*), added as a step once there's AI to set up. Everything except the AI features in section 5 works without it.
+3. Later: AI (*None for now* / *Sign in with ChatGPT* / *Eksigo AI*), added as a step once there's AI to set up. Everything except the AI features in section 5 works without it.
 4. Later: sign-in, optional, only for syncing with the phone. Apple or Google, the same accounts as the iPhone app. Sign in with Apple on Windows uses Apple's web sign-in (needs a Services ID and a return URL on the server).
 
 The welcome shows once; the app remembers it in its own database, so updates don't show it again.
@@ -121,7 +121,7 @@ The **review** (after stopping or finishing, and from each attempt on the Episod
      - It runs in a **helper program** bundled beside the app (llama.cpp and whisper.cpp can't share one program), started when needed and closed after 5 idle minutes.
   3. **Pronunciation for anything selected:** ▶ *As said in the episode* plays exactly those words, from the word timings transcription keeps; *Slow voice* reads them with the computer's own voice. The dictionary's IPA where it has it.
   4. **Add to My words** (`A`) for any selection, with the sentence, what was typed, the words' place in the audio, the meaning (or each word's), and the learner's own note.
-  5. *Explain in this sentence* needs AI: ChatGPT, or Premium later.
+  5. *Explain in this sentence* needs AI: ChatGPT, or Eksigo AI later.
 - **The dictionary:** downloaded once from `GET /v1/dictionaries` for the language chosen in Settings › Dictionaries (*Word meanings in*, by default the computer's language). Chinese (`zh-1`, 5 MB) is built from ECDICT: about 50,000 common words, 58,000 phrases and their word forms, with English definitions.
 - Later: mark **"the transcript is wrong here"** (doesn't count against the learner), adjust a sentence's start or end, merge or split sentences.
 - Later: **mistakes grouped by rules, without AI**: dropped small words (weak forms: *to, of, have, can*), numbers, names, similar-sounding words (*can/can't, fifteen/fifty*, from a pronunciation dictionary), dropped endings (*-ed, -s*).
@@ -203,7 +203,6 @@ Checking a typed translation needs an LLM, so it can only come later, as an AI f
 - **Publisher's transcript first:** when the feed has one (`podcast:transcript`), it is usually more accurate than Whisper. It is aligned to the audio for timestamps.
 - **Transcribe while dictating, not in advance.** Dictation is far slower than the audio, because each sentence plays 3–5 times and the learner types in between. Whisper on even a slow laptop runs at about real-time speed or faster. So the app transcribes the first minute, dictation starts, and Whisper stays ahead. The server does no work, and nothing has to run during the day.
 - **Speed depends on the computer.** It's fast on Apple Silicon. On an old Windows laptop without a good graphics card it can be about as long as the episode. The learner chooses the model size: *Fast* or *Accurate*.
-- **Premium only:** server transcription with Groq Whisper (about $0.04 per audio hour) for slow computers.
 - **Not in the first version:**
   - **A shared transcript cache on the server.** It only helps when the audio file is identical (section 4), which mostly means podcasts without inserted ads.
   - **Transcribing on the iPhone.** iOS limits background work.
@@ -248,7 +247,7 @@ Checking a typed translation needs an LLM, so it can only come later, as an AI f
 | Sync with the phone | Our server, small amounts of text (section 7). Free, because the phone needs it |
 | Phone: missed-sentence playlist, spaced-repetition word review | On the phone |
 
-**AI features (the learner's ChatGPT plan, or Premium):**
+**AI features (the learner's ChatGPT plan, or Eksigo AI):**
 
 | Feature | What the AI adds | Rough cost per use* |
 |---|---|---|
@@ -258,27 +257,26 @@ Checking a typed translation needs an LLM, so it can only come later, as an AI f
 | Speak | Parts by topic, expressions to use, feedback on each retelling (grammar, native expressions, a revised version) | a few cents per long episode + per attempt |
 | Real Talk | Feedback on the learner's own conversations: grammar, native expressions, habits, sentences said better | about a cent per conversation |
 | Weekly report | Across sessions: what's improving, what to focus on | ~$0.005 |
-| Server transcription (Premium only) | Groq Whisper for slow computers | ~$0.04 per audio hour |
 
-\*Rough figures at DeepSeek-class prices (2026-11-10). They need checking before the Premium price is set.
+\*Rough figures at DeepSeek-class prices (2026-11-10). The server counts what each request really costs (section 6).
 
 Only the aligned mistakes go to the AI, never the whole transcript. That keeps it cheap and its answers reliable. **The exceptions are Speak**, which sends the transcript once to split it by topic, then one part at a time, **and Real Talk**, which sends the learner's own side of a conversation.
 
 ---
 
-## 6. AI access and Premium
+## 6. AI access and Eksigo AI
 
-- **One rule: every AI feature works with a ChatGPT plan the learner already pays for. Premium only means they need none**, plus server transcription. Nothing is locked behind payment that their ChatGPT plan wouldn't unlock.
+- **One rule: every AI feature works with a ChatGPT plan the learner already pays for. Eksigo AI only means they need none.** Nothing is locked behind payment that their ChatGPT plan wouldn't unlock.
 - **How a learner connects AI (decided 2026-11-13).** Learners shouldn't have to create API keys. In Settings › AI and the welcome, in this order:
-  1. **Sign in with ChatGPT**, for ChatGPT Plus and Pro subscribers: OpenAI's official programme lets apps use the subscriber's plan, with a weekly limit per app the subscriber sets in ChatGPT. **No approval needed (checked 2026-11-13):** plan usage is open to open-source apps that run on the user's computer, which Eksigo is (AGPL, and AI calls go straight from the desktop). OpenAI's interest form is for paid or hosted apps; Eksigo fills it in for Premium, without waiting on it.
+  1. **Sign in with ChatGPT**, for ChatGPT Plus and Pro subscribers: OpenAI's official programme lets apps use the subscriber's plan, with a weekly limit per app the subscriber sets in ChatGPT. **No approval needed (checked 2026-11-13):** plan usage is open to open-source apps that run on the user's computer, which Eksigo is (AGPL, and AI calls go straight from the desktop). OpenAI's interest form is for paid or hosted apps; Eksigo sent it in on 2026-12-15 because of Eksigo AI, and sells nothing before OpenAI answers.
      - How it works: the app listens on `127.0.0.1` and opens `auth.openai.com` with PKCE, a nonce, the scopes `openid profile email offline_access resource.invoke chatgpt.tokens.use.direct`, the resource `https://api.openai.com/v1` and a stable, opaque install ID (`ext_agent_host_id`, a `urn:uuid`). The first time, OpenAI registers this install and returns its client ID with the code; it is kept and reused. No secret, no key, no Eksigo server.
      - Requests go to OpenAI's Responses API with the access token, `store: false`, streamed, and with little reasoning (`effort: low`; dropped for a model that refuses it), since the answers are short. The refresh token renews the access token; Disconnect revokes it.
      - **Model (decided 2026-11-13):** *Automatic* by default: a small model from the plan's list (a "mini" one first), which answers sooner and uses less of the weekly limit. Settings › AI has a *Model* list of what the plan offers, small ones marked, for anyone who wants a stronger one. If a model goes away, Eksigo goes back to Automatic.
      - When the weekly limit is reached, Settings, the card and the review say so and offer **Manage usage** (`chatgpt.com/settings/usage`). Dictation and the dictionary carry on as usual.
      - OpenAI's DevKit is under a noncommercial licence, so Eksigo has its own Rust implementation of the same protocol rather than the kit's code.
-  2. **Eksigo Premium**, for everyone else: sign in and subscribe on the web, nothing to set up. For many Chinese learners, who can't easily subscribe to ChatGPT or Claude, this is the main way.
+  2. **Eksigo AI**, for everyone else (planned 2026-12-15, below): sign in to an Eksigo account and subscribe on the web, nothing to set up.
 - **Not offered: Claude subscriptions.** Anthropic's terms allow Claude Free, Pro and Max logins only in Claude.ai and Claude Code, and it has blocked third-party apps that used them (2026). Using a subscriber's Claude login would break and could get their account suspended. Nor does Eksigo borrow the Codex CLI's ChatGPT login unofficially. Either is reconsidered only if the provider offers an official programme.
-- **No "bring your own API key" (decided 2026-12-01).** The desktop used to take the learner's own key (OpenAI, DeepSeek, Anthropic, Groq, OpenRouter or an OpenAI-compatible URL) under *Advanced*. It was removed: ChatGPT and, later, Eksigo Premium are the only ways in. A key kept from before is removed from the Keychain or the Credential Manager when the app starts.
+- **No "bring your own API key" (decided 2026-12-01).** The desktop used to take the learner's own key (OpenAI, DeepSeek, Anthropic, Groq, OpenRouter or an OpenAI-compatible URL) under *Advanced*. It was removed: ChatGPT and, later, Eksigo AI are the only ways in. A key kept from before is removed from the Keychain or the Credential Manager when the app starts.
 - **What AI does (redesigned 2026-11-13, designs D16–D19), always in the learner's language with English words kept in English.** The AI is asked only when the learner asks, or when nothing else has an answer; the dictionary and the translator answer first, at once and for free.
   - **Lookup card** (Results and Listen, D19): **Explain in this sentence** (`E`) says what the selection means here. It is asked by itself only when neither the dictionary nor the translator found anything (a new coinage, slang). After it, *Ask about these words…* takes follow-up questions. The explanation is saved with the word.
   - **Ask about this sentence** (`?`, D17): a conversation under a sentence on Results, in the side panel on Listen. One-click questions (*Why did I miss this?*, *What does it mean?*, *Explain the grammar*) or the learner's own, in any language. Answers appear as they are written. The conversation is kept with the sentence: per attempt on Results, per episode on Listen.
@@ -286,12 +284,22 @@ Only the aligned mistakes go to the AI, never the whole transcript. That keeps i
   - **Episode review** (D18), written by itself when a finished episode's review opens: a line on how it went, the mistakes grouped by the same five reasons with a few of the words and their sentence numbers, *Add these N to My words* for new words, and one thing to do next time.
   - Sent: the sentence (mistakes marked), what was typed, the sentences before and after, the episode title, and the earlier questions of the same conversation. Never the audio. The review is kept per attempt and language, so it is asked once.
   - **Later:** *Practise these sentences* from the review, which needs practising only some sentences of an episode.
-- **One AI client:** our server acts as one more OpenAI-compatible provider, *Eksigo (Premium)*. Choosing it changes only the URL and uses the login token instead of a key; *Sign in with ChatGPT* likewise supplies a token for OpenAI. One code path to test.
-- **Premium is sold only on the web**, through a merchant of record (Paddle or Lemon Squeezy) that handles VAT and sales tax. Not in the iPhone app:
+- **Eksigo AI (decided 2026-12-15; the server part is built and open only to testers).** An optional subscription, monthly or yearly, for learners without ChatGPT Plus or Pro. Everything that is free stays free.
+  - **One allowance, measured by what the AI really costs.** No limits per feature: the server turns the tokens the AI company reports into money and adds them up over the plan's month. The learner sees a percentage and the day it starts again, and is never charged extra. A yearly plan has months too. Months start on the day of purchase; the 29th to 31st become the last day of a shorter month.
+  - **A free trial**, a small amount once per account, without a card. All trials together have a monthly limit; after it, new trials wait for the next month.
+  - **A daily limit for everyone together** protects against bugs and abuse. Trials stop first, so paying learners carry on. The credit at the AI company is prepaid, with no automatic top-up. The owner gets a message in a private Discord channel when trials pause, half a day's limit is used, the day's limit is reached or the credit is low: numbers only.
+  - **How a request is counted:** one transaction checks the limits and sets aside the most the request can cost; the real cost replaces it afterwards. If the app goes away, the server still reads the answer to its end. If no cost is reported, it is estimated from what arrived. At most two requests at once per account.
+  - **The server writes the instructions.** The app sends only the feature and its text. The instructions live once, in `backend/app/prompts.json` (the desktop's copy for ChatGPT moves there with the desktop part), with a rule to help only with English, so the service can't be used for coding or homework. Questions and answers have a maximum length.
+  - **Model:** `deepseek-flash` with low effort, at DeepSeek. Tested on 2026-12-15 with every feature: good enough, and more effort or the larger model was no better. Model, price and company are settings in `config.yaml`. Before selling, a company that runs the same model outside China is tested.
+  - **Privacy:** the text goes through our server to the AI company and is neither stored nor logged; the server keeps the date, the feature, the amount and the cost until the account is deleted. The AI company gets a random ID, never a name or e-mail. Recordings are never sent. Before the first use the app says who gets the text and in which country.
+  - **In the app:** learners can have both; Settings › AI has one choice for every feature. Buying switches to Eksigo AI and keeps ChatGPT connected.
+  - **Payment:** Stripe with Managed Payments, which is the seller and handles VAT and sales tax. Not sold in mainland China, where Stripe doesn't offer it and AI services have their own rules. Cancelling keeps the AI until the paid time ends; a full refund within 14 days of the first payment; deleting the account cancels the plan first.
+  - **Who can use it** is a setting on the server (`access`: off, testers, everyone), without an app release.
+- **Eksigo AI is sold only on the web**, not in the iPhone app:
   - All AI is on the desktop now, and one payment channel means one webhook and one refund flow.
   - A free iPhone app doesn't need the Paid Apps Agreement, which also removes the W-8BEN and bank-detail blocker.
-  - Apple requires in-app purchase for digital features unlocked inside an app, so **nothing in the iPhone app may depend on Premium**. Word meanings on the phone show what was saved on the desktop and never make a new AI call.
-- **Price, proposed:** about **$3 a month or $24 a year**, with a generous allowance, for example 60 episode reviews, 1,000 word explanations, 30 retells and 10 hours of server transcription. A very active learner costs about $0.50–1.50 a month, mostly server transcription. Pay-as-you-go credit is the alternative. The $30 monthly AI budget cap stays.
+  - Apple requires in-app purchase for digital features unlocked inside an app, so **nothing in the iPhone app may depend on Eksigo AI**. Word meanings on the phone show what was saved on the desktop and never make a new AI call.
+- **Dropped (2026-12-15):** allowances per feature, and server transcription with Groq.
 - **Removed:** the iPhone subscription `com.eksigo.app.premium.monthly` and its server verification (v1 design, "Premium and payments") are not carried over from v1. The two TestFlight testers don't need moving (decided 2026-11-10).
 
 ---
@@ -317,11 +325,11 @@ The VPS is small (2 vCPU, 4 GB RAM, 40 GB SSD), so **the server stores only smal
   - **Practice days** are kept per device and added up, so the streak counts the phone's listening too.
   - **The learner's own files** don't sync (the phone can't play them); a saved word's sentence from one still does, as text.
 - **Audio, transcripts and attempts stay on each device.**
-- **Accounts stay optional on both apps.** Listening on the phone and dictating on the desktop need no account. It is asked for only to turn on sync or Premium.
+- **Accounts stay optional on both apps.** Listening on the phone and dictating on the desktop need no account. It is asked for only to turn on sync or Eksigo AI.
 - **What the server does in total:**
   - accounts
   - sync
-  - Premium: passes AI requests on to the provider, plus Groq transcription
+  - Eksigo AI: passes the learner's text on to the AI company and the answer back
   - later, maybe, the shared transcript cache
 - **Not carried over from v1:** the breakdown pipeline, TTS, the lesson manifest and the scheduled ingestion (v1 design, sections 5–9). Their stored clips on the VPS are deleted. Backups of `app.db` must also be copied off the VPS.
 
@@ -329,7 +337,7 @@ The VPS is small (2 vCPU, 4 GB RAM, 40 GB SSD), so **the server stores only smal
 
 ## 8. Accounts (decided 2026-11-10)
 
-Accounts stay **optional** on every app. Listening on the phone and dictating on the desktop need none. An account is asked for only to turn on sync (section 7) or Premium (section 6).
+Accounts stay **optional** on every app. Listening on the phone and dictating on the desktop need none. An account is asked for only to turn on sync (section 7) or Eksigo AI (section 6).
 - **Sign in with Apple or Google**, the same accounts on the phone and the desktop.
   - **iPhone:** the native sheets, as built (v1 design, "Accounts").
   - **Desktop:** the system browser opens the provider's web sign-in and returns to the app (built 2026-11-13). Apple and Google only return to an https address they know, so the browser goes through the server:
@@ -381,7 +389,7 @@ Free, with no AI and no in-app purchase. Built 2026-11-13 from the canvas (P01�
 - **The README says it plainly:**
   - the apps are free
   - with a ChatGPT plan, everything works without an account
-  - Premium is an optional hosted service that pays for the server and AI and funds the project
+  - Eksigo AI is an optional hosted service that pays for the server and AI and funds the project
 - **Before the repo goes public:**
   - This repository starts with a clean history (decided 2026-11-10). v1's history stays private.
   - Choose the licenses, then add `README.md`, the `LICENSE` files, `CONTRIBUTING.md` (DCO sign-off) and the trademark note.
@@ -403,7 +411,7 @@ eksigo/
 ├── docs/
 │   ├── DESIGN.md       # this file
 │   └── API.md
-├── backend/            # FastAPI: accounts, sync, Premium AI
+├── backend/            # FastAPI: accounts, sync, Eksigo AI
 ├── desktop/            # Tauri 2 app for Windows and Mac (TypeScript + React, Rust)
 ├── ios/                # iPhone listening companion (SwiftUI)
 └── web/                # eksigo.com (builds to site/)
@@ -462,11 +470,11 @@ push to main (backend/**)
 - **Support e-mail:** `support@eksigo.com`, forwarded to the owner by Cloudflare Email Routing (free, set up by the owner).
 - **Privacy manifest** (`ios/Eksigo/PrivacyInfo.xcprivacy`, updated 2026-11-13 for v2): no tracking; required-reason APIs `UserDefaults` (CA92.1) and file metadata through `attributesOfItem` (C617.1). Data collected, for app functionality only, linked to the account: name, e-mail, user ID, product interaction (listening and practice time) and other content (saved words and reviews, through sync). No purchases and no audio. **App Store Connect's privacy labels must say the same.** Using another required-reason API means adding it here.
 - **Privacy policy facts** (keep in step with the code; the website's privacy page is rewritten for v2, section 13 step 1):
-  - Accounts are optional; with one, the server keeps the provider's user ID, e-mail and name (with Apple the user may withhold them), the plan and allowance use.
+  - Accounts are optional; with one, the server keeps the provider's user ID, e-mail and name (with Apple the user may withhold them), the plan and what AI requests cost.
   - Synced data (section 7): listening history, saved words, missed sentences as text and timestamps, practice summaries. No audio.
   - Audio, transcripts and attempts stay on the user's devices. Transcription runs on the computer.
   - With ChatGPT, AI requests go straight from the desktop app to OpenAI; our server never sees them or the sign-in.
-  - With Premium, AI requests and (for server transcription) audio pass through our server to the AI providers (DeepSeek or another LLM, Groq for transcription) and are not kept.
+  - With Eksigo AI, the text of a request passes through our server to the AI company (DeepSeek, or another that runs the same model) and is not kept.
   - No ads, no tracking, no data sold. Deleting the account removes everything above from our server.
 
 ### iOS app
@@ -513,10 +521,10 @@ The detailed milestones are in [ROADMAP.md](ROADMAP.md).
    - My words with the offline dictionary
    - the library
    - signed Mac and unsigned Windows builds on GitHub Releases
-4. **AI:** episode review, words in context, sentence explanation; connected with *Sign in with ChatGPT* (once OpenAI approves Eksigo), Premium, or the learner's own key (section 6).
+4. **AI:** episode review, words in context, sentence explanation; connected with *Sign in with ChatGPT* (once OpenAI approves Eksigo), or Eksigo AI (section 6).
 5. **Accounts and sync:** desktop sign-in, sync endpoints, *Today* from the phone's listening history.
 6. **iPhone v2:** new screens on the reused engine (tabs: Listen, Discover, Review, Me); missed-sentence playlist (hash match first), spaced-repetition review, My words and history.
-7. **Premium:** web checkout, *Eksigo (Premium)* as a provider, Groq transcription.
+7. **Eksigo AI:** the server part, then the desktop, payment with Stripe, the privacy policy and terms, a real test purchase, and opening it (section 6).
 8. **Speaking:** Speak, retelling by topic with AI feedback (section 2, designed 2026-12-05); Real Talk, feedback on the learner's own conversations (section 2, designed 2026-12-07); shadowing later.
 9. **Later:**
    - audio fingerprint matching on the phone
@@ -531,7 +539,7 @@ The detailed milestones are in [ROADMAP.md](ROADMAP.md).
 
 - **Accent colour:** Linear's lavender as in the design canvas, or Eksigo's own colour so the app doesn't look like Linear. Fonts: Inter and JetBrains Mono (free to bundle) stand in for Linear's own faces.
 - **Licenses:** MIT plus AGPL as proposed in section 10, or one license for everything?
-- **Premium:** a monthly plan or credit packs, the exact price and allowance. Check current AI prices first.
+- **Eksigo AI:** which company outside China runs the model, tested before selling.
 - **Offline dictionaries** for Japanese, Korean, Spanish and French speakers, with licenses that allow bundling.
 - **Whisper models:** which sizes to offer. Test speed on an older Windows laptop.
 - **Reading the publisher's transcript and aligning it to the audio:** how well it works across the formats feeds use (SRT, VTT, JSON, HTML).

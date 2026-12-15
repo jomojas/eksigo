@@ -1,0 +1,324 @@
+"""Eksigo AI (DESIGN.md section 6, API.md "Eksigo AI"): the app says which feature it is for and sends the learner's
+text; the server writes the instructions, asks the AI company and passes the answer on as it is written.
+
+Nothing of what was asked or answered is stored or logged: only the feature, the amount and the cost. The AI company
+gets a random ID for the learner, never a name or an e-mail address.
+"""
+
+import asyncio
+import json
+import logging
+import time
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+
+import httpx
+from pydantic import BaseModel, Field
+
+from app import ai_usage, auth
+from app.ai_usage import Hold, Tokens
+from app.config import Config, Settings
+from app.db import connect
+from app.errors import APIError
+from app.http import USER_AGENT
+
+log = logging.getLogger("api")
+# It writes every address it calls, and a Discord webhook's address is a secret.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
+# One answer takes at most this long; what it cost until then is counted.
+LONGEST_S = 240
+# While the AI is thinking nothing is written: a comment this often keeps the connection open.
+KEEP_ALIVE_S = 10
+# How often the prepaid credit is looked up.
+CREDIT_EVERY_S = 3600
+
+
+# ---------------------------------------------------------------- what the AI is told
+
+PROMPTS: dict[str, Any] = json.loads((Path(__file__).parent / "prompts.json").read_text(encoding="utf-8"))
+LANGUAGES = {"zh": "Simplified Chinese", "ja": "Japanese", "ko": "Korean", "es": "Spanish", "fr": "French"}
+
+
+@dataclass(frozen=True)
+class Feature:
+    most_text: int  # characters, all turns together
+    most_output: int  # tokens, thinking included
+    conversation: bool = False  # the learner can ask more; the others are one message
+
+
+FEATURES = {
+    "explain": Feature(12_000, 3_000, conversation=True),
+    "sentence": Feature(24_000, 4_000, conversation=True),
+    "why": Feature(8_000, 5_000),
+    "review": Feature(60_000, 6_000),
+    "speak-parts": Feature(200_000, 8_000),
+    "speak-expressions": Feature(60_000, 6_000),
+    "speak-feedback": Feature(80_000, 12_000),
+    "real-talk": Feature(60_000, 12_000),
+    "real-talk-merge": Feature(80_000, 12_000),
+}
+MOST_TURNS = 24
+
+
+class Turn(BaseModel):
+    role: Literal["user", "assistant"]
+    text: str = Field(min_length=1, max_length=200_000)
+
+
+class Ask(BaseModel):
+    # The learner's language; one the server doesn't know gets plain English.
+    lang: str = Field(default="en", max_length=20)
+    turns: list[Turn] = Field(min_length=1, max_length=MOST_TURNS)
+    # A long Real Talk conversation is marked in parts.
+    part: int | None = Field(default=None, ge=1, le=100)
+    parts: int | None = Field(default=None, ge=1, le=100)
+
+
+def instructions(feature: str, ask: Ask) -> str:
+    language = LANGUAGES.get(ask.lang)
+    about = PROMPTS["about_english" if feature.startswith("real-talk") else "about_listening"]
+    learner = PROMPTS["learner" if language else "learner_english"]
+    part = PROMPTS["part"] if ask.part and ask.parts else ""
+    text = PROMPTS["features"][feature]
+    for name, value in (
+        ("learner", learner), ("about", about), ("language", language or "English"),
+        ("follow_up", PROMPTS["follow_up"]), ("reasons", PROMPTS["reasons"]),
+        ("real_talk_form", PROMPTS["real_talk_form"]),
+    ):  # fmt: skip
+        text = text.replace(f"<<{name}>>", value)
+    # "part" is both the sentence about the part and, inside it, its number.
+    text = text.replace("<<part>>", part).replace("<<part>>", str(ask.part)).replace("<<parts>>", str(ask.parts))
+    rule = PROMPTS["only_english"]["question" if FEATURES[feature].conversation else "form"]
+    return f"{text} {rule}"
+
+
+def check(feature: str, ask: Ask) -> Feature:
+    f = FEATURES.get(feature)
+    if f is None:
+        raise APIError(404, "not_found", "No such AI feature")
+    roles = [t.role for t in ask.turns]
+    if roles != [("user", "assistant")[i % 2] for i in range(len(roles))] or roles[-1] != "user":
+        raise APIError(400, "bad_request", "turns: the learner starts, takes turns with the AI, and is last")
+    if not f.conversation and len(roles) > 1:
+        raise APIError(400, "bad_request", "turns: this feature takes one message")
+    if sum(len(t.text) for t in ask.turns) > f.most_text:
+        raise APIError(413, "too_long", "That's too much text for one request")
+    return f
+
+
+# ---------------------------------------------------------------- asking
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _tokens(usage: dict[str, Any]) -> Tokens:
+    total = int(usage.get("prompt_tokens") or 0)
+    cached = usage.get("prompt_cache_hit_tokens")
+    if cached is None:  # other companies running the model report it the way OpenAI does
+        cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
+    return Tokens(total, min(total, int(cached or 0)), int(usage.get("completion_tokens") or 0))
+
+
+class Failed(Exception):
+    """The AI gave no usable answer. `code` is for the app, the reason only for the log."""
+
+    def __init__(self, reason: str, code: str = "ai_failed"):
+        super().__init__(reason)
+        self.code = code
+
+
+MESSAGES = {"ai_failed": "The AI couldn't answer. Try again in a moment", "ai_paused": "Eksigo AI is paused. Try again later"}
+
+Event = tuple[str, Any]  # ("open", None), ("text", str), ("done", status JSON) or ("error", (code, status JSON))
+
+
+class EksigoAI:
+    def __init__(self, cfg: Config, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
+        self.cfg, self.ai, self.settings = cfg, cfg.ai, settings
+        self.transport = transport
+        self.client: httpx.AsyncClient | None = None
+        self.running: set[asyncio.Task] = set()
+        self.credit_at = 0.0
+
+    @property
+    def on(self) -> bool:
+        return self.ai.access != "off" and bool(self.settings.ai_key) and self.settings.ai_limits is not None
+
+    async def start(self) -> None:
+        # The answer itself has LONGEST_S; `read` is the longest silence.
+        self.client = httpx.AsyncClient(transport=self.transport, headers={"User-Agent": USER_AGENT},
+                                        timeout=httpx.Timeout(90, connect=10))  # fmt: skip
+
+    async def stop(self) -> None:
+        """Lets running answers finish for a moment, so their real cost is counted."""
+        if self.running:
+            await asyncio.wait(self.running, timeout=8)
+        for task in list(self.running):
+            task.cancel()
+        await self.client.aclose()
+
+    def _db(self, work: Callable, *args):
+        conn = connect(self.settings.db_path)
+        try:
+            return work(conn, *args)
+        finally:
+            conn.close()
+
+    # ---- the account
+
+    def status(self, conn, user) -> dict[str, Any]:
+        if not self.on or not ai_usage.may_use(conn, self.ai, user["id"]):
+            return {"available": False}
+        return ai_usage.allowance(conn, self.settings.ai_limits, user, now()).json()
+
+    def _status_of(self, conn, user_id: int) -> dict[str, Any]:
+        user = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        return self.status(conn, user) if user else {"available": False}
+
+    def _begin(self, conn, authorization: str | None, feature: str, ask: Ask) -> tuple[Hold, str, int]:
+        user = auth.require_user(conn, self.cfg, authorization)
+        if not self.on or not ai_usage.may_use(conn, self.ai, user["id"]):
+            raise APIError(403, "ai_off", "Eksigo AI isn't available for this account")
+        f = check(feature, ask)
+        system = instructions(feature, ask)
+        sent = ai_usage.guess_tokens(system) + sum(ai_usage.guess_tokens(t.text) for t in ask.turns)
+        at = now()
+        most = ai_usage.cost(self.ai, Tokens(input=sent, output=f.most_output), at)
+        return ai_usage.hold(conn, self.settings.ai_limits, user, feature, most, at), system, sent
+
+    # ---- one request
+
+    async def ask(self, authorization: str | None, feature: str, ask: Ask) -> AsyncIterator[str]:
+        """Starts the request and waits until the AI accepts it; then the answer as server-sent events."""
+        held, system, sent = await asyncio.to_thread(self._db, self._begin, authorization, feature, ask)
+        events: asyncio.Queue[Event] = asyncio.Queue()
+        # Its own task: when the app goes away, the answer is still read to its end, where the cost is reported.
+        task = asyncio.create_task(self._run(held, system, sent, ask, FEATURES[feature].most_output, events))
+        self.running.add(task)
+        task.add_done_callback(self.running.discard)
+        # Read only when the task ended without saying so (a full disk, the server stopping): the app isn't left waiting.
+        task.add_done_callback(lambda _: events.put_nowait(("error", ("ai_failed", None))))
+        kind, value = await events.get()
+        if kind == "error":
+            code, _ = value
+            raise APIError(503 if code == "ai_paused" else 502, code, MESSAGES[code])
+        return self._stream(events)
+
+    async def _stream(self, events: "asyncio.Queue[Event]") -> AsyncIterator[str]:
+        while True:
+            try:
+                kind, value = await asyncio.wait_for(events.get(), KEEP_ALIVE_S)
+            except TimeoutError:
+                yield ": thinking\n\n"
+                continue
+            if kind == "text":
+                data = {"text": value}
+            elif kind == "done":
+                data = {"done": True, "ai": value}
+            else:
+                code, status = value
+                data = {"error": {"code": code, "message": MESSAGES[code]}} | ({"ai": status} if status else {})
+            yield f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
+            if kind != "text":
+                return
+
+    async def _run(self, held: Hold, system: str, sent: int, ask: Ask, most_output: int, events: "asyncio.Queue[Event]") -> None:
+        tokens: Tokens | None = None
+        got = 0  # bytes of the answer and the thinking, to estimate from when the cost isn't reported
+        accepted = reached = False
+        failed: str | None = None
+        body = {
+            "model": self.ai.model,
+            "messages": [{"role": "system", "content": system}] + [{"role": t.role, "content": t.text} for t in ask.turns],
+            "reasoning_effort": self.ai.effort,
+            "max_tokens": most_output,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+            "user_id": held.ref,
+        }
+        try:
+            async with (
+                asyncio.timeout(LONGEST_S),
+                self.client.stream("POST", f"{self.ai.base_url}/chat/completions", json=body,
+                                   headers={"Authorization": f"Bearer {self.settings.ai_key}"}) as r,
+            ):  # fmt: skip
+                if r.status_code != 200:
+                    # Not its message: that can repeat what was sent. 402: the prepaid credit is gone.
+                    raise Failed(f"answered {r.status_code}", "ai_paused" if r.status_code == 402 else "ai_failed")
+                accepted = True
+                events.put_nowait(("open", None))
+                finish, written = None, False
+                async for line in r.aiter_lines():
+                    if not line.startswith("data:") or line[5:].strip() == "[DONE]":
+                        continue
+                    chunk = json.loads(line[5:])
+                    if chunk.get("usage"):
+                        tokens = _tokens(chunk["usage"])
+                    for choice in (chunk.get("choices") or [])[:1]:
+                        finish = choice.get("finish_reason") or finish
+                        delta = choice.get("delta") or {}
+                        text = delta.get("content") or ""
+                        got += len(text.encode()) + len((delta.get("reasoning_content") or "").encode())
+                        if text:
+                            written = written or bool(text.strip())
+                            events.put_nowait(("text", text))
+                if finish != "stop" or not written:
+                    raise Failed(f"ended with {finish}, {'some' if written else 'no'} text")
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as e:
+            failed, reached = "ai_failed", False
+            log.warning("ai %s: %s", held.id, type(e).__name__)
+        except Failed as e:
+            failed, reached = e.code, accepted
+            log.warning("ai %s: %s", held.id, e)
+        except Exception as e:  # noqa: BLE001 (whatever happened, the cost must be counted); no message: it could hold text
+            failed, reached = "ai_failed", True
+            log.warning("ai %s: %s", held.id, type(e).__name__)
+        # Refused or never reached: nothing was used. Broken off: estimated from what came.
+        if tokens is None:
+            tokens = Tokens(input=sent, output=got // 3) if reached or accepted else Tokens()
+        status = await asyncio.to_thread(self._db, self._finish, held, tokens, failed is None)
+        events.put_nowait(("done", status) if failed is None else ("error", (failed, status)))
+        await self._tell_owner(credit_gone=failed == "ai_paused")
+
+    def _finish(self, conn, held: Hold, tokens: Tokens, ok: bool) -> dict[str, Any]:
+        ai_usage.settle(conn, held, tokens, ai_usage.cost(self.ai, tokens, held.at), ok)
+        return self._status_of(conn, held.user_id)
+
+    # ---- the owner's messages
+
+    async def _credit(self) -> float | None:
+        """The prepaid credit left, in dollars, looked up once an hour. Only DeepSeek has this address."""
+        if time.monotonic() - self.credit_at < CREDIT_EVERY_S and self.credit_at:
+            return None
+        self.credit_at = time.monotonic()
+        r = await self.client.get(f"{self.ai.base_url}/user/balance", headers={"Authorization": f"Bearer {self.settings.ai_key}"})
+        if r.status_code != 200:
+            return None
+        return next((float(b["total_balance"]) for b in r.json().get("balance_infos", []) if b.get("currency") == "USD"), None)
+
+    async def _tell_owner(self, credit_gone: bool) -> None:
+        if not self.settings.alert_webhook:
+            return
+        try:
+            at = now()
+            messages = await asyncio.to_thread(self._db, ai_usage.notices, self.settings.ai_limits, at)
+            credit = await self._credit()
+            if credit_gone:
+                messages.append((f"empty:{at:%Y-%m-%d}", "The AI company refuses requests: the prepaid credit is used up. Add credit."))
+            elif credit is not None and credit * 1_000_000 < self.settings.ai_limits.credit:
+                messages.append((f"credit:{at:%Y-%m-%d}", f"The AI credit is low: ${credit:.2f} left."))
+            for key, text in messages:
+                if not await asyncio.to_thread(self._db, ai_usage.first_time, key, at):
+                    continue
+                r = await self.client.post(self.settings.alert_webhook, json={"content": text})
+                if r.status_code >= 300:
+                    await asyncio.to_thread(self._db, ai_usage.forget_notice, key)  # said again after the next request
+                    log.warning("the owner's message wasn't taken: %s", r.status_code)
+        except Exception as e:  # noqa: BLE001 (a message that fails must not break anything)
+            log.warning("telling the owner: %s", type(e).__name__)

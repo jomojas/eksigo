@@ -1,7 +1,7 @@
 """Accounts: Sign in with Apple or Google, sessions, and who is calling (DESIGN.md section 8).
 
 Accounts are optional: listening on the phone and dictating on the desktop need none. An account turns on sync
-and Premium.
+and Eksigo AI.
 """
 
 import hashlib
