@@ -447,7 +447,26 @@ async fn answer(db: &Db, q: &HashMap<String, String>, nonce: &str, verifier: &st
     let mut s = load(db);
     s.client_id = Some(client_id.into());
     save(db, &s).map_err(|e| NotSignedIn::Failed(format!("{e:#}")))?;
-    exchange(db, client_id, code, verifier, redirect, nonce).await.map_err(|e| NotSignedIn::Failed(format!("{e:#}")))
+    exchange(db, client_id, code, verifier, redirect, nonce).await.map_err(|e| {
+        if !plan_refused(&e) {
+            return NotSignedIn::Failed(format!("{e:#}"));
+        }
+        // A registration belongs to the account that made it: forgotten, so another account can be tried next.
+        if saved.is_none() {
+            let mut s = load(db);
+            s.client_id = None;
+            let _ = save(db, &s);
+        }
+        fail(NO_PLAN)
+    })
+}
+
+/// What OpenAI does with a free account (checked 2026-12-15): its page lets the learner allow Eksigo, then the code
+/// is refused as `invalid_grant`. A code can be refused for other reasons too, so the message says what to do then.
+const NO_PLAN: &str = "ChatGPT didn't let Eksigo use this account. Free ChatGPT accounts don't work: you need ChatGPT Plus or Pro. If you have one, try again. Everything except AI works without it.";
+
+fn plan_refused(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<Remote>().is_some_and(|r| r.code == "invalid_grant")
 }
 
 async fn exchange(db: &Db, client_id: &str, code: &str, verifier: &str, redirect: &str, nonce: &str) -> Result<Status> {
@@ -1211,6 +1230,10 @@ mod tests {
     #[test]
     fn error_codes_come_from_either_shape() {
         assert_eq!(error_code(&json!({ "error": "invalid_grant" })), "invalid_grant");
+        // A free account: the code is refused, and the learner is told why. Other refusals keep their own message.
+        let refused = |code: &str| anyhow::Error::from(Remote { status: 400, code: code.into() });
+        assert!(plan_refused(&refused("invalid_grant")));
+        assert!(!plan_refused(&refused("invalid_client")) && !plan_refused(&anyhow::anyhow!("Couldn't reach OpenAI")));
         assert_eq!(error_code(&json!({ "error": { "code": "subscription_sharing_usage_limit_exceeded", "message": "…" } })), "subscription_sharing_usage_limit_exceeded");
         assert_eq!(error_code(&json!({ "detail": { "error": { "code": "model_not_found" } } })), "model_not_found");
         assert_eq!(error_code(&json!({ "error": { "code": "has spaces <script>" } })), "api_error");

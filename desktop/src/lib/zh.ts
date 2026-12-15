@@ -715,7 +715,7 @@ export const zh: Record<string, string> = {
   "AI explains words in their sentence when you ask, answers your questions about a sentence (like why you missed it), and reviews each episode you finish. It uses your ChatGPT plan. Only the sentence and what you typed are sent, never the audio.":
     "AI 会在你提问时结合句子讲解单词，回答你关于句子的问题（比如为什么没听出来），并回顾你完成的每一集。它使用你的 ChatGPT 套餐。只会发送句子和你打的内容，不会发送音频。",
   "The connection to ChatGPT ended. Connect again to keep using your plan.": "与 ChatGPT 的连接已断开。重新连接即可继续使用你的套餐。",
-  "For ChatGPT Plus and Pro. Eksigo uses your plan, so there's nothing extra to pay.": "适用于 ChatGPT Plus 和 Pro。Eksigo 使用你的套餐，无需额外付费。",
+  "For ChatGPT Plus and Pro; free accounts don't work. Eksigo uses your plan, so there's nothing extra to pay.": "适用于 ChatGPT Plus 和 Pro，免费账户不能用。Eksigo 使用你的套餐，无需额外付费。",
   "Connect again": "重新连接",
   "Continue with ChatGPT": "使用 ChatGPT 继续",
   "Finish connecting in your browser": "请在浏览器中完成连接",
@@ -913,6 +913,7 @@ export const zh: Record<string, string> = {
   "The translator stopped": "翻译器停止了",
   "There's no dictionary for this language yet.": "这种语言还没有词典。",
   "This ChatGPT account can't lend its plan to apps. That needs ChatGPT Plus or Pro, and allowing Eksigo to use it.": "这个 ChatGPT 账户无法把套餐提供给 App 使用。需要 ChatGPT Plus 或 Pro，并允许 Eksigo 使用。",
+  "ChatGPT didn't let Eksigo use this account. Free ChatGPT accounts don't work: you need ChatGPT Plus or Pro. If you have one, try again. Everything except AI works without it.": "ChatGPT 没有允许 Eksigo 使用这个账户。免费的 ChatGPT 账户不能用，需要 ChatGPT Plus 或 Pro。如果你已经有，请再试一次。除 AI 外，其他功能都可以照常使用。",
   "This ChatGPT account can't lend its plan to apps. That needs ChatGPT Plus or Pro.": "这个 ChatGPT 账户无法把套餐提供给 App 使用。需要 ChatGPT Plus 或 Pro。",
   "This account has reached the sync limit.": "这个账户已达到同步上限。",
   "This episode isn't in its show's feed any more.": "这一集已不在节目的订阅源中。",
