@@ -1472,6 +1472,7 @@ fn stop_playback(player: State<Player>) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    whisper::IN_APP.store(true, std::sync::atomic::Ordering::Relaxed);
     let builder = tauri::Builder::default();
     // Before the other plugins, as it asks: a second start shows the window of the one already running.
     #[cfg(target_os = "windows")]

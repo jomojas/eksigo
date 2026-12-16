@@ -64,6 +64,7 @@ url = "2"
 # whisper.cpp runs on the GPU through Metal on Mac; Windows uses the CPU build.
 [target.'cfg(target_os = "macos")'.dependencies]
 whisper-rs = { version = "0.16.0", features = ["metal"] }
+libc = "0.2"
 
 # The session token: the macOS Keychain, the Windows Credential Manager.
 [target.'cfg(target_os = "macos")'.dependencies.keyring]
