@@ -74,13 +74,6 @@ enum Store {
     static func record(for episode: PodcastEpisode, in context: ModelContext) -> EpisodeRecord {
         let key = episode.key
         if let r = try? context.fetch(FetchDescriptor<EpisodeRecord>(predicate: #Predicate { $0.key == key })).first { return r }
-        // Kept by a version that left the query out of every key: the record of this very address is this episode's.
-        if let old = episode.audioUrl.absoluteString.split(separator: "?").first.map(String.init), old != key,
-           let r = existingRecord(key: old, in: context),
-           r.episode?.audioUrl == episode.audioUrl {
-            r.key = key
-            return r
-        }
         let r = EpisodeRecord(episode: episode)
         context.insert(r)
         return r

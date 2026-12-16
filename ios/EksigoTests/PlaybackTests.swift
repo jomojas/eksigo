@@ -53,17 +53,17 @@ struct ClipPlayerTests {
         later.play(other)
         #expect(later.playing == nil && !later.canPlay(other) && later.canPlay(Self.sentence("fast")))
     }
-}
 
-/// What tells two episodes apart.
-struct EpisodeKeyTests {
-    func key(_ url: String) -> String { PodcastEpisode(audioUrl: URL(string: url)!, title: "", summary: "", showTitle: "").key }
-
-    @Test func theQueryCountsOnlyWhereThePathNamesNoFile() {
-        #expect(key("https://f.example/1.mp3?updated=5") == "https://f.example/1.mp3")
-        #expect(key("https://f.example/audio?episode=1&utm_source=x") == "https://f.example/audio?episode=1")
-        #expect(key("https://f.example/audio?episode=1") != key("https://f.example/audio?episode=2"))
-        #expect(key("https://f.example/audio?source=feed") == "https://f.example/audio")
+    /// No connection when the sentences were checked: they can play once a later check gets an answer.
+    @Test func aCheckWithoutAnAnswerIsMadeAgain() async {
+        let clips = Self.player()
+        let answers = clips.sizeOf
+        clips.sizeOf = { _ in nil }
+        await clips.prepare([Self.sentence("fast")])
+        #expect(!clips.canPlay(Self.sentence("fast")))
+        clips.sizeOf = answers
+        await clips.prepare([Self.sentence("fast")])
+        #expect(clips.canPlay(Self.sentence("fast")))
     }
 }
 

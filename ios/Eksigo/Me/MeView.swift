@@ -155,6 +155,8 @@ struct AccountView: View {
             }
             if let error { Note(error).foregroundStyle(Theme.error) }
         }
+        // A plan bought on the computer since the app was opened: deleting the account warns about it.
+        .task { await account.refresh() }
         .confirmationDialog("Delete your account?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete account", role: .destructive) {
                 Task {
