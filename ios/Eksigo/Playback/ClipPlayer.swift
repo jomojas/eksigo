@@ -107,7 +107,7 @@ final class ClipPlayer {
             // A few at a time, not every episode at once.
             var addresses = unknown.makeIterator()
             func next() -> Bool {
-                guard let address = addresses.next() else { return false }
+                guard !Task.isCancelled, let address = addresses.next() else { return false }
                 group.addTask { (address, await sizeOf(URL(string: address)!)) }
                 return true
             }
@@ -122,6 +122,8 @@ final class ClipPlayer {
             return out
         }
         for case let (address, size?) in found { sizes[address] = size }
+        // The learner left the page: an answer that didn't come then says nothing about the file.
+        if Task.isCancelled { return }
         for file in wanted {
             if sizes[file.address] == nil { unsure.insert(file) } else { unsure.remove(file) }
         }

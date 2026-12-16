@@ -1069,6 +1069,7 @@ export const es: Record<string, string> = {
   "This episode has no sentences to retell.": "Este episodio no tiene frases que contar.",
   "That part isn't there any more.": "Esa parte ya no está.",
   "That recording isn't there any more.": "Esa grabación ya no está.",
+  "The recording couldn't be deleted. Try again in a moment.": "No se ha podido borrar la grabación. Inténtalo de nuevo en un momento.",
   "A recording with feedback is kept.": "Una grabación con corrección se conserva.",
   "The recording isn't written down yet.": "La grabación aún no se ha pasado a texto.",
   "The recording has almost no words in it. Discard it and record again, a little closer to the microphone.": "La grabación casi no tiene palabras. Descártala y vuelve a grabar, un poco más cerca del micrófono.",

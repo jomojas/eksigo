@@ -6,6 +6,8 @@ use anyhow::{anyhow, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
+use crate::sync::word_key;
+
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
@@ -92,6 +94,33 @@ pub struct SavedWord {
     pub contexts: Vec<Context>,
 }
 
+/// The word saved with this text, in capitals or not. SQLite only knows A–Z from a–z, so a word with other letters
+/// ("Éclair") is compared here.
+pub fn find(conn: &Connection, text: &str) -> Result<Option<i64>> {
+    let text = text.trim();
+    let id = conn.query_row("SELECT id FROM saved_words WHERE text = ?1", [text], |r| r.get(0)).optional()?;
+    if id.is_some() || text.is_ascii() {
+        return Ok(id);
+    }
+    let key = word_key(text);
+    let mut st = conn.prepare("SELECT id, text FROM saved_words ORDER BY id")?;
+    for row in st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
+        let (id, text) = row?;
+        if word_key(&text) == key {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
+
+/// The text a word is saved with: as it is here already, or else as given.
+fn text_here(conn: &Connection, text: &str) -> Result<String> {
+    Ok(match find(conn, text)? {
+        Some(id) => conn.query_row("SELECT text FROM saved_words WHERE id = ?1", [id], |r| r.get(0))?,
+        None => text.trim().to_string(),
+    })
+}
+
 /// Saves a word, or adds this sentence to it when it is already saved (a new note replaces an empty one).
 pub fn add(conn: &Connection, w: &NewWord) -> Result<SavedWord> {
     let times = word_times(conn, w.item_id, w.idx)?;
@@ -110,15 +139,16 @@ pub fn add(conn: &Connection, w: &NewWord) -> Result<SavedWord> {
         sentence = w.ai_sentence.trim().to_string();
     }
     let t = now();
+    let text = text_here(conn, &w.text)?;
     conn.execute(
         "INSERT INTO saved_words (text, headword, ipa, meaning, note, explanation, added_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?7, ?6, ?6)
          ON CONFLICT (text) DO UPDATE SET updated_at = excluded.updated_at,
            note = CASE WHEN saved_words.note = '' THEN excluded.note ELSE saved_words.note END,
            explanation = CASE WHEN saved_words.explanation = '' THEN excluded.explanation ELSE saved_words.explanation END",
-        params![w.text.trim(), w.headword, w.ipa, w.meaning, w.note.trim(), t, w.explanation.trim()],
+        params![text, w.headword, w.ipa, w.meaning, w.note.trim(), t, w.explanation.trim()],
     )?;
-    conn.execute("DELETE FROM deleted_words WHERE text = ?1", [w.text.trim()])?;
-    let id: i64 = conn.query_row("SELECT id FROM saved_words WHERE text = ?1", [w.text.trim()], |r| r.get(0))?;
+    conn.execute("DELETE FROM deleted_words WHERE text = ?1", [word_key(&text)])?;
+    let id: i64 = conn.query_row("SELECT id FROM saved_words WHERE text = ?1", [&text], |r| r.get(0))?;
     conn.execute(
         "INSERT OR IGNORE INTO word_contexts (word_id, item_id, idx, sentence, typed, start_ms, end_ms, sentence_start_ms, sentence_end_ms, added_at, from_ai)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
@@ -151,6 +181,7 @@ pub fn add_said(conn: &Connection, w: &SaidWord) -> Result<SavedWord> {
     if text.is_empty() || sentence.is_empty() {
         return Err(anyhow!("There are no words to add."));
     }
+    let text = text_here(conn, text)?;
     let t = now();
     conn.execute(
         "INSERT INTO saved_words (text, headword, ipa, meaning, note, explanation, added_at, updated_at) VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?6)
@@ -158,8 +189,8 @@ pub fn add_said(conn: &Connection, w: &SaidWord) -> Result<SavedWord> {
            explanation = CASE WHEN saved_words.explanation = '' THEN excluded.explanation ELSE saved_words.explanation END",
         params![text, w.headword, w.ipa, w.meaning, w.explanation.trim(), t],
     )?;
-    conn.execute("DELETE FROM deleted_words WHERE text = ?1", [text])?;
-    let id: i64 = conn.query_row("SELECT id FROM saved_words WHERE text = ?1", [text], |r| r.get(0))?;
+    conn.execute("DELETE FROM deleted_words WHERE text = ?1", [word_key(&text)])?;
+    let id: i64 = conn.query_row("SELECT id FROM saved_words WHERE text = ?1", [&text], |r| r.get(0))?;
     // The unique key doesn't hold for a sentence with no episode, so it is checked here.
     conn.execute(
         "INSERT INTO word_contexts (word_id, item_id, idx, sentence, typed, start_ms, end_ms, added_at, from_ai, source)
@@ -176,7 +207,9 @@ pub fn set_note(conn: &Connection, id: i64, note: &str) -> Result<()> {
 }
 
 pub fn remove(conn: &Connection, id: i64) -> Result<()> {
-    conn.execute("INSERT OR REPLACE INTO deleted_words (text, at) SELECT text, ?2 FROM saved_words WHERE id = ?1", params![id, now()])?;
+    let text: Option<String> = conn.query_row("SELECT text FROM saved_words WHERE id = ?1", [id], |r| r.get(0)).optional()?;
+    let Some(text) = text else { return Ok(()) };
+    conn.execute("INSERT OR REPLACE INTO deleted_words (text, at) VALUES (?1, ?2)", params![word_key(&text), now()])?;
     conn.execute("DELETE FROM saved_words WHERE id = ?1", [id])?;
     Ok(())
 }
@@ -245,7 +278,7 @@ pub fn list(conn: &Connection) -> Result<Vec<SavedWord>> {
 
 /// The saved words among `texts` (to show "Saved" on the card).
 pub fn saved(conn: &Connection, text: &str) -> Result<Option<i64>> {
-    Ok(conn.query_row("SELECT id FROM saved_words WHERE text = ?1", [text.trim()], |r| r.get(0)).optional()?)
+    find(conn, text)
 }
 
 #[cfg(test)]

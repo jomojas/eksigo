@@ -65,6 +65,20 @@ struct ClipPlayerTests {
         await clips.prepare([Self.sentence("fast")])
         #expect(clips.canPlay(Self.sentence("fast")))
     }
+
+    /// The learner leaves the page while the sentences are being checked.
+    @Test func aCheckThatWasStoppedRefusesNothing() async {
+        let clips = Self.player()
+        clips.sizeOf = { _ in
+            try? await Task.sleep(for: .seconds(30))
+            return nil
+        }
+        let check = Task { await clips.prepare([Self.sentence("fast")]) }
+        try? await Task.sleep(for: .milliseconds(100))
+        check.cancel()
+        await check.value
+        #expect(clips.canPlay(Self.sentence("fast")))
+    }
 }
 
 /// An episode played to the end, or marked played, plays again from the beginning.

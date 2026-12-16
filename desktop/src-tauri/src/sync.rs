@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
 
-use crate::{account, db::Db};
+use crate::{account, db::Db, words as saved};
 
 const CURSOR: &str = "sync.cursor";
 const ACCOUNT: &str = "sync.account";
@@ -444,7 +444,9 @@ pub fn apply(conn: &Connection, device: &str, incoming: &[Change], lost: bool) -
                 kept.insert(c.key.clone());
             }
             "word" if c.deleted => {
-                conn.execute("DELETE FROM saved_words WHERE text = ?1 COLLATE NOCASE", [&c.key])?;
+                if let Some(id) = saved::find(conn, &c.key)? {
+                    conn.execute("DELETE FROM saved_words WHERE id = ?1", [id])?;
+                }
                 kept.remove(&c.key);
             }
             "word" => {
@@ -458,8 +460,7 @@ pub fn apply(conn: &Connection, device: &str, incoming: &[Change], lost: bool) -
                     }
                     continue;
                 };
-                let id: Option<i64> = conn.query_row("SELECT id FROM saved_words WHERE text = ?1 COLLATE NOCASE", [word], |r| r.get(0)).optional()?;
-                let Some(id) = id else { continue };
+                let Some(id) = saved::find(conn, word)? else { continue };
                 conn.execute(
                     "INSERT INTO word_reviews (word_id, at, mode, grade, correct, typed, seconds)
                      SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE NOT EXISTS (SELECT 1 FROM word_reviews WHERE word_id = ?1 AND at = ?2 AND mode = ?3)",
@@ -494,10 +495,9 @@ fn delete_review(conn: &Connection, key: &str) -> Result<()> {
     let (Some(mode), Some(at), Some(word)) = (parts.next(), parts.next().and_then(|a| a.parse::<i64>().ok()), parts.next()) else {
         return Ok(());
     };
-    conn.execute(
-        "DELETE FROM word_reviews WHERE at = ?2 AND mode = ?3 AND word_id = (SELECT id FROM saved_words WHERE text = ?1 COLLATE NOCASE)",
-        params![word, at, mode],
-    )?;
+    if let Some(id) = saved::find(conn, word)? {
+        conn.execute("DELETE FROM word_reviews WHERE word_id = ?1 AND at = ?2 AND mode = ?3", params![id, at, mode])?;
+    }
     Ok(())
 }
 
@@ -505,15 +505,19 @@ fn delete_review(conn: &Connection, key: &str) -> Result<()> {
 /// here. Sentences from an episode in the Library point at it, so they play.
 fn apply_word(conn: &Connection, d: &Value, changed_at: i64) -> Result<()> {
     let s = |k: &str| d[k].as_str().unwrap_or("").to_string();
-    let text = s("text");
-    if text.trim().is_empty() {
+    let text = s("text").trim().to_string();
+    if text.is_empty() {
         return Ok(());
+    }
+    let id = saved::find(conn, &text)?;
+    if let Some(id) = id {
+        conn.execute("UPDATE saved_words SET text = ?2 WHERE id = ?1", params![id, text])?;
     }
     let added = d["addedAt"].as_i64().unwrap_or(changed_at / 1000);
     // A text `fit` cut down for the server comes back as the start of the one here: the full one stays.
     let cut = may_be_cut(d);
     let here: Option<(String, String, String)> = conn
-        .query_row("SELECT meaning, note, explanation FROM saved_words WHERE text = ?1 COLLATE NOCASE", [&text], |r| {
+        .query_row("SELECT meaning, note, explanation FROM saved_words WHERE id = ?1", [id], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         })
         .optional()?;
@@ -550,7 +554,7 @@ fn apply_word(conn: &Connection, d: &Value, changed_at: i64) -> Result<()> {
             (changed_at + 999).div_euclid(1000),
         ],
     )?;
-    conn.execute("DELETE FROM deleted_words WHERE text = ?1", [&text])?;
+    conn.execute("DELETE FROM deleted_words WHERE text = ?1", [word_key(&text)])?;
     merge_contexts(conn, d, changed_at)
 }
 
@@ -558,8 +562,7 @@ fn apply_word(conn: &Connection, d: &Value, changed_at: i64) -> Result<()> {
 fn merge_contexts(conn: &Connection, d: &Value, changed_at: i64) -> Result<()> {
     let text = d["text"].as_str().unwrap_or("");
     let added = d["addedAt"].as_i64().unwrap_or(changed_at / 1000);
-    let id: Option<i64> = conn.query_row("SELECT id FROM saved_words WHERE text = ?1 COLLATE NOCASE", [text], |r| r.get(0)).optional()?;
-    let Some(id) = id else { return Ok(()) };
+    let Some(id) = saved::find(conn, text)? else { return Ok(()) };
     for c in d["contexts"].as_array().into_iter().flatten() {
         let sentence = c["sentence"].as_str().unwrap_or("");
         let idx = c["idx"].as_i64().unwrap_or(0);
@@ -1421,6 +1424,43 @@ mod tests {
         let c = db.conn();
         let left = changes(&c, &build(&c, &device).unwrap()).unwrap();
         assert!(left.is_empty(), "once: {left:?}");
+    }
+
+    /// SQLite doesn't know that É and é are one letter.
+    #[test]
+    fn a_word_with_an_accent_is_one_word_in_capitals_or_not() {
+        let db = Db::open_in_memory().unwrap();
+        let c = db.conn();
+        seed(&c);
+        c.execute("UPDATE saved_words SET text = 'Éclair' WHERE id = 1", []).unwrap();
+        let word = |text: &str, at: i64| Change {
+            kind: "word".into(),
+            key: word_key(text),
+            changed_at: at,
+            deleted: false,
+            data: Some(json!({ "text": text, "addedAt": 1, "contexts": [] })),
+        };
+        let texts = || -> Vec<String> {
+            let mut st = c.prepare("SELECT text FROM saved_words ORDER BY id").unwrap();
+            let rows = st.query_map([], |r| r.get(0)).unwrap();
+            rows.collect::<rusqlite::Result<_>>().unwrap()
+        };
+        let far = now_ms() + 3_600_000;
+        apply(&c, "d", &[word("éclair", far)], false).unwrap();
+        assert_eq!(texts(), ["éclair"]);
+        c.execute("UPDATE saved_words SET text = 'Éclair'", []).unwrap();
+
+        let id = crate::words::find(&c, " ÉCLAIR ").unwrap().unwrap();
+        crate::words::remove(&c, id).unwrap();
+        c.execute("UPDATE deleted_words SET at = 700", []).unwrap();
+        let gone = |c: &Connection| changes(c, &[]).unwrap().into_iter().find(|(x, _)| x.kind == "word" && x.key == "éclair");
+        assert_eq!(gone(&c).unwrap().0.changed_at, 700_000, "with the time it was deleted");
+        remember(&c, "word", "éclair", None).unwrap();
+        assert!(gone(&c).is_none(), "sent once");
+
+        apply(&c, "d", &[word("Éclair", far)], false).unwrap();
+        apply(&c, "d", &[Change { deleted: true, data: None, ..word("éclair", far + 5_000) }], false).unwrap();
+        assert!(texts().is_empty());
     }
 
     #[test]

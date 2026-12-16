@@ -1069,6 +1069,7 @@ export const ko: Record<string, string> = {
   "This episode has no sentences to retell.": "이 에피소드에는 다시 이야기할 문장이 없습니다.",
   "That part isn't there any more.": "그 부분은 더 이상 없습니다.",
   "That recording isn't there any more.": "그 녹음은 더 이상 없습니다.",
+  "The recording couldn't be deleted. Try again in a moment.": "녹음을 삭제하지 못했습니다. 잠시 후 다시 시도해 주세요.",
   "A recording with feedback is kept.": "첨삭받은 녹음은 보관됩니다.",
   "The recording isn't written down yet.": "녹음이 아직 받아적히지 않았습니다.",
   "The recording has almost no words in it. Discard it and record again, a little closer to the microphone.": "녹음에 말이 거의 없습니다. 버리고 마이크에 조금 더 가까이에서 다시 녹음하세요.",

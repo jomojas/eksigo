@@ -1069,6 +1069,7 @@ export const ja: Record<string, string> = {
   "This episode has no sentences to retell.": "このエピソードには言い直せる文がありません。",
   "That part isn't there any more.": "そのパートはもうありません。",
   "That recording isn't there any more.": "その録音はもうありません。",
+  "The recording couldn't be deleted. Try again in a moment.": "録音を削除できませんでした。少し待ってからもう一度お試しください。",
   "A recording with feedback is kept.": "添削済みの録音は保存されます。",
   "The recording isn't written down yet.": "録音はまだ文字に起こされていません。",
   "The recording has almost no words in it. Discard it and record again, a little closer to the microphone.": "録音にほとんど言葉が入っていません。破棄して、マイクに少し近づいて録り直してください。",
