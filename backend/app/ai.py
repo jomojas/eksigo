@@ -35,6 +35,8 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 LONGEST_S = 240
 # Stopping waits this long for running answers (after the server itself has waited, see the Dockerfile's CMD).
 STOP_S = 8
+# And this long for counting what the rest cost: the database can keep them waiting for 10 seconds.
+COUNT_S = 12
 # While the AI is thinking nothing is written: a comment this often keeps the connection open.
 KEEP_ALIVE_S = 10
 # How often the prepaid credit is looked up.
@@ -182,7 +184,7 @@ class EksigoAI:
         for task in rest:
             task.cancel()
         if rest:
-            await asyncio.wait(rest, timeout=5)  # counting what came so far
+            await asyncio.wait(rest, timeout=COUNT_S)
         await self.client.aclose()
 
     def _db(self, work: Callable, *args):
