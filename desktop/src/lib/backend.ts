@@ -131,6 +131,8 @@ export type SpeakPart = {
   heardAt: number | null;
   tries: number;
   lastTryAt: number | null;
+  /** The last recording hasn't been submitted. */
+  unsent: boolean;
   expressions: number;
 };
 /** `adsMs`: where each ad marked in dictation starts (left out). Seconds spoken: this episode, and today. */

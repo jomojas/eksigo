@@ -95,6 +95,7 @@ function listened(p: SpeakPart): string {
 }
 
 function triesLabel(p: SpeakPart): ReactNode {
+  if (p.unsent) return t("Not submitted");
   if (p.tries === 0) return <span className="muted">{t("Not tried")}</span>;
   return `${tn(p.tries, "1 try", "{n} tries")} · ${whenDay(p.lastTryAt).toLowerCase()}`;
 }
@@ -357,7 +358,7 @@ function SpeakParts() {
                 </div>
                 <div className="prop">
                   {t("Your tries")}
-                  <b>{cur.tries === 0 ? t("None yet") : tn(cur.tries, "1 try", "{n} tries")}</b>
+                  <b>{cur.unsent ? t("Not submitted") : cur.tries === 0 ? t("None yet") : tn(cur.tries, "1 try", "{n} tries")}</b>
                 </div>
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -680,6 +681,8 @@ function Prepare({
     else return false;
     return true;
   });
+  // After closing the window or quitting while recording, the learner comes back here and looks for the recording.
+  const unsent = tries[0] && tries[0].state !== "done" ? tries[0] : null;
   const fromEpisode = expressions?.filter((e) => e.fromEpisode).length ?? 0;
   const natural = (expressions?.length ?? 0) - fromEpisode;
   const half = Math.ceil((expressions?.length ?? 0) / 2);
@@ -708,6 +711,17 @@ function Prepare({
               {t("Listen to this part again")} <Kbd keys="L" />
             </button>
           </div>
+          {unsent && (
+            <div className="notice" role="status">
+              <span style={{ flexGrow: 1, color: "var(--ink)" }}>{t("You have a recording you haven't submitted.")}</span>
+              <span className="mono" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
+                {whenDay(unsent.recordedAt).toLowerCase()} · {clock(unsent.ms / 1000)}
+              </span>
+              <button type="button" className="btn btn-sm" onClick={() => onOpenTry(unsent.id)}>
+                {t("Open the recording")}
+              </button>
+            </div>
+          )}
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <h2 className="eyebrow">{t("Try to use these when you retell it")}</h2>
             {expressions && (

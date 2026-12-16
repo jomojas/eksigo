@@ -62,6 +62,8 @@ pub struct Part {
     /// Recordings submitted or waiting.
     pub tries: i64,
     pub last_try_at: Option<i64>,
+    /// The last recording hasn't been submitted.
+    pub unsent: bool,
     /// Suggested expressions, once asked for (in any language).
     pub expressions: i64,
 }
@@ -115,7 +117,8 @@ pub fn parts(conn: &Connection, item_id: i64) -> Result<Parts> {
                   WHERE t.item_id = p.item_id AND a.idx BETWEEN p.first AND p.last AND a.kind IN ('typed', 'known')),
                 (SELECT COUNT(*) FROM speak_tries s WHERE s.item_id = p.item_id AND s.part = p.part AND s.state != 'recorded'),
                 (SELECT MAX(recorded_at) FROM speak_tries s WHERE s.item_id = p.item_id AND s.part = p.part AND s.state != 'recorded'),
-                (SELECT json FROM speak_expressions e WHERE e.item_id = p.item_id AND e.part = p.part ORDER BY created DESC LIMIT 1)
+                (SELECT json FROM speak_expressions e WHERE e.item_id = p.item_id AND e.part = p.part ORDER BY created DESC LIMIT 1),
+                COALESCE((SELECT s.state = 'recorded' FROM speak_tries s WHERE s.item_id = p.item_id AND s.part = p.part ORDER BY s.id DESC LIMIT 1), 0)
          FROM speak_parts p WHERE p.item_id = ?1 ORDER BY p.part",
     )?;
     let parts = st
@@ -141,6 +144,7 @@ pub fn parts(conn: &Connection, item_id: i64) -> Result<Parts> {
                 heard_at,
                 tries: r.get(7)?,
                 last_try_at: r.get(8)?,
+                unsent: r.get(10)?,
                 expressions: expressions.and_then(|j| serde_json::from_str::<Vec<Expression>>(&j).ok()).map_or(0, |e| e.len() as i64),
             })
         })?
@@ -981,6 +985,7 @@ mod tests {
         let p = parts(&c, 1).unwrap();
         assert_eq!(p.parts.iter().map(|p| (p.title.as_str(), p.heard, p.tries)).collect::<Vec<_>>(), [("A", Some("dictation"), 1), ("B", Some("listen"), 0), ("C", None, 0)]);
         assert_eq!(p.parts[0].heard_at, Some(2000));
+        assert_eq!(p.parts.iter().map(|p| p.unsent).collect::<Vec<_>>(), [true, false, false]);
         assert_eq!(p.spoken_seconds, 91);
         let list = tries(&c, &dir, 1, 0).unwrap();
         assert_eq!(list.iter().map(|t| (t.n, t.state.as_str())).collect::<Vec<_>>(), [(2, "recorded"), (1, "done")]);

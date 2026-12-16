@@ -1087,6 +1087,8 @@ export const zh: Record<string, string> = {
   "The expressions stay on screen while you speak. You listen to your recording before anything is sent.": "说的时候这些表达会一直显示。发送之前你会先听一遍自己的录音。",
   "Earlier tries": "之前的录音",
   "None yet for this part.": "这部分还没有录过。",
+  "You have a recording you haven't submitted.": "你有一段录音还没提交。",
+  "Open the recording": "打开录音",
   "Not submitted": "未提交",
   "Submit later": "稍后提交",
   "Try {n}": "第 {n} 次",

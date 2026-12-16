@@ -522,6 +522,7 @@ function speakPartsOf(itemId: number): SpeakParts {
             heardAt: part < 3 ? Math.floor(Date.now() / 1000) - 86_400 : null,
             tries: tries.length,
             lastTryAt: tries[0]?.recordedAt ?? null,
+            unsent: speakTries.find((t) => t.itemId === itemId && t.part === part)?.state === "recorded",
             expressions: part === 2 ? 5 : 0,
           };
         })
