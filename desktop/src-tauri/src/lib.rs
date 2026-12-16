@@ -430,13 +430,25 @@ async fn speak_expressions(app: AppHandle, db: State<'_, Db>, lang: String, item
     ai_result(&app, &db, r)
 }
 
+/// What the recording under way is of: closing the window or quitting finishes it without the page.
+#[derive(Default)]
+struct Speaking(std::sync::Mutex<Option<(i64, i64, Option<Vec<speak::Expression>>)>>);
+
 /// Starts recording a part; how it goes arrives as `recording` events.
 #[tauri::command]
-fn speak_record_start(app: AppHandle, recorder: State<recorder::Recorder>, item_id: i64) -> CmdResult<()> {
-    let dir = speak::recordings_dir(&data_dir(&app)?, item_id);
-    let file = dir.join(format!("{}.wav", chrono::Local::now().format("%Y%m%d-%H%M%S-%3f")));
+fn speak_record_start(
+    app: AppHandle,
+    recorder: State<recorder::Recorder>,
+    speaking: State<Speaking>,
+    item_id: i64,
+    part: i64,
+    expressions: Option<Vec<speak::Expression>>,
+) -> CmdResult<()> {
+    let file = speak::new_recording(&data_dir(&app)?, item_id, part);
     let a = app.clone();
-    recorder.start(file, move |s| drop(a.emit("recording", s))).map_err(err)
+    recorder.start(file, move |s| drop(a.emit("recording", s))).map_err(err)?;
+    *speaking.0.lock().unwrap() = Some((item_id, part, expressions));
+    Ok(())
 }
 
 #[tauri::command]
@@ -444,17 +456,22 @@ fn speak_record_pause(recorder: State<recorder::Recorder>, paused: bool) {
     recorder.pause(paused);
 }
 
-/// Finishes the recording and keeps it as a try at the part, not yet submitted. Time recorded counts as speaking.
 #[tauri::command]
-fn speak_record_stop(
-    app: AppHandle,
-    db: State<Db>,
-    recorder: State<recorder::Recorder>,
-    item_id: i64,
-    part: i64,
-    expressions: Option<Vec<speak::Expression>>,
-) -> CmdResult<speak::Try> {
-    let r = recorder.stop().map_err(err)?;
+fn speak_record_stop(app: AppHandle) -> CmdResult<speak::Try> {
+    finish_speaking(&app).unwrap_or_else(|| Err(err("Nothing is being recorded.")))
+}
+
+/// Finishes the recording under way, if any, and keeps it as a try at the part, not yet submitted. Time recorded
+/// counts as speaking. A file that can't be added (a full disk) is tried again on the next start
+/// (`speak::tidy_recordings`).
+fn finish_speaking(app: &AppHandle) -> Option<CmdResult<speak::Try>> {
+    let (item_id, part, expressions) = app.try_state::<Speaking>()?.0.lock().unwrap().take()?;
+    Some(keep_recording(app, item_id, part, expressions))
+}
+
+fn keep_recording(app: &AppHandle, item_id: i64, part: i64, expressions: Option<Vec<speak::Expression>>) -> CmdResult<speak::Try> {
+    let db = app.state::<Db>();
+    let r = app.state::<recorder::Recorder>().stop().map_err(err)?;
     if r.ms < 1_000 {
         let _ = std::fs::remove_file(&r.path);
         return Err(err("That recording was too short. Record again."));
@@ -464,12 +481,29 @@ fn speak_record_stop(
     let id = speak::add_try(&conn, item_id, part, &file, r.ms, expressions.as_deref()).map_err(err)?;
     activity::add(&conn, &activity::today(), "speaking", (r.ms / 1000).min(4 * 3600)).map_err(err)?;
     let _ = app.emit("activity", ());
-    speak::get_try(&conn, &data_dir(&app)?, id).map_err(err)
+    speak::get_try(&conn, &data_dir(app)?, id).map_err(err)
+}
+
+/// A recording finished without the page asking (the window was closed).
+#[derive(Clone, Serialize)]
+struct Finished {
+    kept: Option<speak::Try>,
+    error: Option<String>,
+}
+
+impl From<CmdResult<speak::Try>> for Finished {
+    fn from(r: CmdResult<speak::Try>) -> Self {
+        match r {
+            Ok(t) => Finished { kept: Some(t), error: None },
+            Err(e) => Finished { kept: None, error: Some(e) },
+        }
+    }
 }
 
 /// Stops recording and throws it away.
 #[tauri::command]
-fn speak_record_cancel(recorder: State<recorder::Recorder>) {
+fn speak_record_cancel(recorder: State<recorder::Recorder>, speaking: State<Speaking>) {
+    speaking.0.lock().unwrap().take();
     recorder.cancel();
 }
 
@@ -926,12 +960,16 @@ fn episode_download(app: AppHandle, db: State<Db>, id: i64) -> CmdResult<i64> {
 
 #[tauri::command]
 fn download_cancel(app: AppHandle, db: State<Db>, downloads: State<Downloads>, item_id: i64) -> CmdResult<bool> {
-    let cancelled = downloads.cancel(item_id);
-    if cancelled {
-        library::remove_item(&db.conn(), item_id).map_err(err)?;
-        let _ = app.emit("library", ());
+    {
+        let conn = db.conn();
+        if !downloads.running(item_id) {
+            return Ok(false);
+        }
+        library::remove_item(&conn, item_id).map_err(err)?;
+        downloads.cancel(item_id);
     }
-    Ok(cancelled)
+    let _ = app.emit("library", ());
+    Ok(true)
 }
 
 // ---------- the Library ----------
@@ -1451,9 +1489,9 @@ pub fn run() {
             if let Err(e) = ai::forget_old_key(&db) {
                 eprintln!("removing the old AI key: {e:#}");
             }
-            // Recordings of items no longer in the Library, or never kept (the app closed while recording).
-            if let Err(e) = speak::remove_leftovers(&db.conn(), &dir) {
-                eprintln!("removing old recordings: {e:#}");
+            // Recordings of items no longer in the Library go; one cut short (a crash, a full disk) is kept.
+            if let Err(e) = speak::tidy_recordings(&db.conn(), &dir) {
+                eprintln!("going through the recordings: {e:#}");
             }
             app.manage(db);
             app.manage(Downloads::default());
@@ -1465,6 +1503,7 @@ pub fn run() {
             app.manage(account::SignIn::default());
             app.manage(ai::Connect::default());
             app.manage(recorder::Recorder::default());
+            app.manage(Speaking::default());
             app.manage(speak::Submitting::default());
             app.manage(dictionary::Dictionaries::default());
             app.manage(TranslationDownload::default());
@@ -1506,16 +1545,12 @@ pub fn run() {
         // since the shortcut only works while Eksigo runs.
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                // A Speak recording is finished and kept first; without the tray, closing again then quits.
-                let recording = window.state::<recorder::Recorder>().under_way();
-                if recording {
-                    let _ = window.emit("finish-recording", ());
+                // A Speak recording is finished and kept: nobody would see that the microphone is still on.
+                if let Some(done) = finish_speaking(window.app_handle()) {
+                    let _ = window.emit("recording-finished", Finished::from(done));
                 }
-                let tray = tray::shown(window.app_handle());
-                if recording || tray {
+                if tray::shown(window.app_handle()) {
                     api.prevent_close();
-                }
-                if tray {
                     let _ = window.hide();
                 }
             }
@@ -1647,7 +1682,10 @@ pub fn run() {
         .expect("error while running Eksigo")
         .run(|app, event| match event {
             // What has been heard is saved before quitting.
-            tauri::RunEvent::Exit => listening::quit(app),
+            tauri::RunEvent::Exit => {
+                finish_speaking(app);
+                listening::quit(app);
+            }
             // The Dock icon brings the closed window back.
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen { has_visible_windows: false, .. } => listening::open(app, None),

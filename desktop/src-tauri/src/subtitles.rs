@@ -36,8 +36,11 @@ fn candidates(media: &Path) -> Vec<PathBuf> {
 /// The sentences of the first English subtitles beside `media` that have something in them.
 pub fn load(media: &Path) -> Option<Vec<Sentence>> {
     candidates(media).into_iter().find_map(|file| {
-        let words = parse(&decode(&std::fs::read(file).ok()?));
-        (!words.is_empty() && english(&words)).then(|| sentences::split(&words))
+        let words = parse(&decode(&std::fs::read(&file).ok()?));
+        // A name that says English (`Talk.en.srt`, not `Talk.srt`) is taken at its word when there's too little to tell.
+        let name = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().to_lowercase());
+        let named = name(&file) != name(media);
+        (!words.is_empty() && english(&words, named)).then(|| sentences::split(&words))
     })
 }
 
@@ -62,8 +65,12 @@ const ENGLISH: &[&str] = &[
     "don't", "it's", "i'm", "that's", "can", "just", "there", "about", "how", "think", "get", "would", "could", "from", "she", "but", "if", "here",
 ];
 
-/// English, as far as can be told without a language model: mostly Latin letters, and enough of the commonest words.
-fn english(words: &[Word]) -> bool {
+/// With fewer words than this, the commonest ones can be missing from English too.
+const FEW: usize = 20;
+
+/// English, as far as can be told without a language model: mostly Latin letters, and enough of the commonest words
+/// (not needed in a few words of a file whose name says English).
+fn english(words: &[Word], named: bool) -> bool {
     let (mut latin, mut all) = (0usize, 0usize);
     for c in words.iter().flat_map(|w| w.text.chars()).filter(|c| c.is_alphabetic()) {
         all += 1;
@@ -75,7 +82,7 @@ fn english(words: &[Word]) -> bool {
         .iter()
         .filter(|w| ENGLISH.contains(&w.text.to_lowercase().replace('’', "'").trim_matches(|c: char| !c.is_alphabetic())))
         .count();
-    all > 0 && latin * 10 >= all * 9 && common * 12 >= words.len()
+    all > 0 && latin * 10 >= all * 9 && ((named && words.len() < FEW) || common * 12 >= words.len())
 }
 
 /// `00:01:02,500` (or with a dot) in milliseconds.
@@ -212,6 +219,8 @@ mod tests {
         let spanish = "1\n00:00:01,000 --> 00:00:04,000\nHola, amigo. Todo esta bien, no te preocupes.\n\n2\n00:00:05,000 --> 00:00:08,000\nNos vemos a las tres en la plaza.\n";
         std::fs::write(dir.join("Talk.srt"), spanish).unwrap();
         assert!(load(&video).is_none(), "Latin letters, but not English");
+        std::fs::write(dir.join("Talk.en.srt"), "1\n00:00:01,000 --> 00:00:04,000\nHello, everyone. Good morning. Welcome back.\n").unwrap();
+        assert!(load(&video).is_some(), "short, and named English");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

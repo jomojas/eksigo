@@ -10,6 +10,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    future::Future,
     sync::Mutex,
     time::Duration,
 };
@@ -355,6 +356,14 @@ pub fn changes(conn: &Connection, records: &[Record]) -> Result<Vec<(Change, Opt
         here.insert(id);
     }
     let mut gone: Vec<_> = sent.into_keys().filter(|id| !here.contains(id)).collect();
+    // A word deleted here that the server never got from here: it can have the word from the phone.
+    let mut st = conn.prepare("SELECT text FROM deleted_words")?;
+    for text in st.query_map([], |r| r.get::<_, String>(0))? {
+        let id = ("word".to_string(), word_key(&text?));
+        if !here.contains(&id) && !gone.contains(&id) {
+            gone.push(id);
+        }
+    }
     gone.sort();
     for (kind, key) in gone {
         // A word went when the learner deleted it, perhaps offline and long ago: a later change on the phone wins.
@@ -375,13 +384,13 @@ fn deleted_at(conn: &Connection, word: &str) -> Result<Option<i64>> {
 }
 
 /// The words changed here and not sent yet, with the time of the change. While a sync waits for the server's answer,
-/// the learner can go on editing and practising.
-fn unsent_words(conn: &Connection) -> Result<HashMap<String, i64>> {
+/// the learner can go on editing and practising. `lost`: the server lost data, so what was sent counts for nothing.
+fn unsent_words(conn: &Connection, lost: bool) -> Result<HashMap<String, i64>> {
     let mut out = HashMap::new();
     for r in words(conn)? {
         let sent: Option<String> =
             conn.query_row("SELECT hash FROM sync_sent WHERE kind = 'word' AND key = ?1", [&r.key], |r| r.get(0)).optional()?;
-        if sent.as_deref() != Some(hash(&r.data).as_str()) {
+        if lost || sent.as_deref() != Some(hash(&r.data).as_str()) {
             out.insert(r.key, r.changed_at.unwrap_or(0));
         }
     }
@@ -408,10 +417,11 @@ fn remember(conn: &Connection, kind: &str, key: &str, hash: Option<&str>) -> Res
 // ---------------------------------------------------------------- what other devices sent
 
 /// Applies the other devices' changes: words first, so their reviews find them. Returns the words it left alone,
-/// because they were changed or deleted here later than the copy that came: they are still to be sent.
-pub fn apply(conn: &Connection, device: &str, incoming: &[Change]) -> Result<HashSet<String>> {
+/// because they were changed or deleted here later than the copy that came: they are still to be sent. `lost`: as in
+/// `unsent_words`.
+pub fn apply(conn: &Connection, device: &str, incoming: &[Change], lost: bool) -> Result<HashSet<String>> {
     let mut kept = HashSet::new();
-    let unsent = if incoming.iter().any(|c| c.kind == "word") { unsent_words(conn)? } else { HashMap::new() };
+    let unsent = if incoming.iter().any(|c| c.kind == "word") { unsent_words(conn, lost)? } else { HashMap::new() };
     let mine: HashSet<(String, String)> = {
         let mut st = conn.prepare("SELECT kind, key FROM sync_sent")?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -429,12 +439,18 @@ pub fn apply(conn: &Connection, device: &str, incoming: &[Change]) -> Result<Has
         let d = c.data.as_ref().unwrap_or(&empty);
         match c.kind.as_str() {
             "word" if unsent.get(&c.key).copied().or(deleted_at(conn, &c.key)?).is_some_and(|here| here > c.changed_at) => {
+                // Its sentences are still added to the ones here (a deleted word stays deleted).
+                merge_contexts(conn, d, c.changed_at)?;
                 kept.insert(c.key.clone());
             }
             "word" if c.deleted => {
                 conn.execute("DELETE FROM saved_words WHERE text = ?1 COLLATE NOCASE", [&c.key])?;
+                kept.remove(&c.key);
             }
-            "word" => apply_word(conn, d, c.changed_at)?,
+            "word" => {
+                apply_word(conn, d, c.changed_at)?;
+                kept.remove(&c.key);
+            }
             "review" => {
                 let (Some(word), Some(at), Some(mode)) = (d["word"].as_str(), d["at"].as_i64(), d["mode"].as_str()) else {
                     if c.deleted {
@@ -535,7 +551,15 @@ fn apply_word(conn: &Connection, d: &Value, changed_at: i64) -> Result<()> {
         ],
     )?;
     conn.execute("DELETE FROM deleted_words WHERE text = ?1", [&text])?;
-    let id: i64 = conn.query_row("SELECT id FROM saved_words WHERE text = ?1 COLLATE NOCASE", [&text], |r| r.get(0))?;
+    merge_contexts(conn, d, changed_at)
+}
+
+/// Adds another device's sentences of a word to the ones here, if the word is here.
+fn merge_contexts(conn: &Connection, d: &Value, changed_at: i64) -> Result<()> {
+    let text = d["text"].as_str().unwrap_or("");
+    let added = d["addedAt"].as_i64().unwrap_or(changed_at / 1000);
+    let id: Option<i64> = conn.query_row("SELECT id FROM saved_words WHERE text = ?1 COLLATE NOCASE", [text], |r| r.get(0)).optional()?;
+    let Some(id) = id else { return Ok(()) };
     for c in d["contexts"].as_array().into_iter().flatten() {
         let sentence = c["sentence"].as_str().unwrap_or("");
         let idx = c["idx"].as_i64().unwrap_or(0);
@@ -641,6 +665,8 @@ async fn post(token: &str, since: i64, changes: &[Change]) -> Result<Answer, Pro
 enum Problem {
     Offline,
     SignedOut,
+    /// Another account signed in (or nobody) while the server was answering: the answer isn't for this one.
+    Switched,
     Failed(String),
 }
 
@@ -653,8 +679,21 @@ fn device(db: &Db) -> Result<String> {
     Ok(d)
 }
 
+/// The account that asked is still the one signed in.
+fn still(conn: &Connection, account_id: i64) -> Result<(), Problem> {
+    match account::stored_in(conn) {
+        Some(a) if a.id == account_id => Ok(()),
+        _ => Err(Problem::Switched),
+    }
+}
+
 /// One sync: send what changed, take in what the other devices changed. Returns how many changes came in.
 async fn run(db: &Db, token: &str, account_id: i64) -> Result<usize, Problem> {
+    run_with(db, account_id, |since, send| async move { post(token, since, &send).await }).await
+}
+
+/// `run`, with `post` as the server.
+async fn run_with<F: Future<Output = Result<Answer, Problem>>>(db: &Db, account_id: i64, post: impl Fn(i64, Vec<Change>) -> F) -> Result<usize, Problem> {
     let fail = |e: anyhow::Error| Problem::Failed(format!("{e:#}"));
     let device = device(db).map_err(fail)?;
     {
@@ -680,23 +719,29 @@ async fn run(db: &Db, token: &str, account_id: i64) -> Result<usize, Problem> {
             (changes(&c, &records).map_err(fail)?, since)
         };
         let mut incoming: Vec<Change> = Vec::new();
+        // Copies of words that came before the server took a later one from here: only their sentences count.
+        let mut older: Vec<Change> = Vec::new();
         let mut reset = false;
         let mut chunks = outgoing.chunks(CHUNK).peekable();
         loop {
             let chunk = chunks.next().unwrap_or(&[]);
             let send: Vec<Change> = chunk.iter().map(|(c, _)| c.clone()).collect();
-            let answer = post(token, since, &send).await?;
+            let answer = post(since, send).await?;
             reset |= answer.reset;
             since = answer.cursor;
             let came: HashSet<(String, String)> = answer.changes.iter().map(|c| (c.kind.clone(), c.key.clone())).collect();
             {
                 let c = db.conn();
+                still(&c, account_id)?;
                 // What the server took is remembered as sent; what it refused comes back newer, below.
+                let mut taken = HashSet::new();
                 for (change, h) in chunk {
                     if !came.contains(&(change.kind.clone(), change.key.clone())) {
                         remember(&c, &change.kind, &change.key, h.as_deref()).map_err(fail)?;
+                        taken.insert((change.kind.as_str(), change.key.as_str()));
                     }
                 }
+                older.extend(incoming.extract_if(.., |c| taken.contains(&(c.kind.as_str(), c.key.as_str()))));
             }
             incoming.extend(answer.changes);
             if chunks.peek().is_none() && !answer.more {
@@ -706,7 +751,11 @@ async fn run(db: &Db, token: &str, account_id: i64) -> Result<usize, Problem> {
         {
             let mut c = db.conn();
             let tx = c.transaction().map_err(|e| fail(e.into()))?;
-            let kept = apply(&tx, &device, &incoming).map_err(fail)?;
+            still(&tx, account_id)?;
+            for w in older.iter().filter(|w| w.kind == "word" && !w.deleted) {
+                merge_contexts(&tx, w.data.as_ref().unwrap_or(&Value::Null), w.changed_at).map_err(fail)?;
+            }
+            let kept = apply(&tx, &device, &incoming, reset).map_err(fail)?;
             // Words and reviews are now here as they came, so they aren't sent back. The rest is kept apart, not sent.
             for ch in &incoming {
                 if ch.kind == "word" && kept.contains(&ch.key) {
@@ -755,12 +804,14 @@ pub struct Status {
 
 pub struct Syncer {
     nudge: Notify,
+    /// One sync at a time: the button can be pressed while one runs by itself.
+    one: tokio::sync::Mutex<()>,
     status: Mutex<(&'static str, Option<String>)>,
 }
 
 impl Default for Syncer {
     fn default() -> Self {
-        Syncer { nudge: Notify::new(), status: Mutex::new(("synced", None)) }
+        Syncer { nudge: Notify::new(), one: Default::default(), status: Mutex::new(("synced", None)) }
     }
 }
 
@@ -793,6 +844,7 @@ impl Syncer {
 
     /// Syncs now, if signed in. `on_status` is told each change of state.
     pub async fn now(&self, db: &Db, on_status: &(dyn Fn(Status) + Send + Sync)) -> Option<usize> {
+        let _one = self.one.lock().await;
         let (Some(acc), Some(token)) = (account::stored(db), account::token()) else {
             on_status(self.status(db));
             return None;
@@ -809,6 +861,11 @@ impl Syncer {
                 // The session ended elsewhere: the account check signs this computer out.
                 let _ = account::refresh(db).await;
                 self.set("synced", None);
+                None
+            }
+            Err(Problem::Switched) => {
+                self.set("synced", None);
+                self.soon();
                 None
             }
             Err(Problem::Offline) => {
@@ -1027,7 +1084,7 @@ mod tests {
         seed(&c);
         sent_all(&c, &build(&c, "d").unwrap());
         let gone = Change { kind: "missed".into(), key: "https://f/1.mp3|1".into(), changed_at: 9_999, deleted: true, data: None };
-        apply(&c, "d", &[gone]).unwrap();
+        apply(&c, "d", &[gone], false).unwrap();
         let again = changes(&c, &build(&c, "d").unwrap()).unwrap();
         assert_eq!(again.iter().map(|(ch, _)| (ch.kind.as_str(), ch.deleted)).collect::<Vec<_>>(), [("missed", false)]);
     }
@@ -1050,7 +1107,7 @@ mod tests {
             Change { kind: "review".into(), key: "gist|600|type".into(), changed_at: 600_000, deleted: false, data: Some(review.clone()) },
             Change { kind: "word".into(), key: "gist".into(), changed_at: 600_000, deleted: false, data: Some(word.clone()) },
         ];
-        apply(&c, "d", &incoming).unwrap();
+        apply(&c, "d", &incoming, false).unwrap();
         for ch in &incoming {
             remember(&c, &ch.kind, &ch.key, Some(&hash(ch.data.as_ref().unwrap()))).unwrap();
         }
@@ -1061,7 +1118,7 @@ mod tests {
         // Built again, it's the same as what came: nothing to send back.
         assert!(changes(&c, &build(&c, "d").unwrap()).unwrap().is_empty());
         // And applying it twice changes nothing.
-        apply(&c, "d", &incoming).unwrap();
+        apply(&c, "d", &incoming, false).unwrap();
         assert_eq!(c.query_row("SELECT COUNT(*) FROM word_contexts", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
     }
 
@@ -1105,7 +1162,7 @@ mod tests {
         word["contexts"] = json!([]);
         word["note"] = json!("from the phone");
         let came = Change { kind: "word".into(), key: "follow through".into(), changed_at: 900_123, deleted: false, data: Some(word.clone()) };
-        apply(&c, "d", std::slice::from_ref(&came)).unwrap();
+        apply(&c, "d", std::slice::from_ref(&came), false).unwrap();
         remember(&c, "word", "follow through", Some(&hash(&word))).unwrap();
         let back = changes(&c, &build(&c, "d").unwrap()).unwrap();
         let w = back.iter().find(|(ch, _)| ch.kind == "word").expect("the merged word goes back");
@@ -1155,7 +1212,7 @@ mod tests {
         let sent = build(&c, "d").unwrap().remove(0).data;
         assert!(sent["note"].as_str().unwrap().len() < note.len());
         let came = Change { kind: "word".into(), key: "follow through".into(), changed_at: 900_000, deleted: false, data: Some(sent) };
-        apply(&c, "d", &[came]).unwrap();
+        apply(&c, "d", &[came], false).unwrap();
         let (n, e): (String, String) = c.query_row("SELECT note, explanation FROM saved_words", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!((n.len(), e.len()), (note.len(), explanation.len()));
         // A short note changed on the phone still replaces the one here.
@@ -1163,7 +1220,7 @@ mod tests {
         c.execute("UPDATE saved_words SET note = 'long note here', explanation = ''", []).unwrap();
         w["note"] = json!("long");
         w["explanation"] = json!("");
-        apply(&c, "d", &[Change { kind: "word".into(), key: "follow through".into(), changed_at: 950_000, deleted: false, data: Some(w) }]).unwrap();
+        apply(&c, "d", &[Change { kind: "word".into(), key: "follow through".into(), changed_at: 950_000, deleted: false, data: Some(w) }], false).unwrap();
         assert_eq!(c.query_row("SELECT note FROM saved_words", [], |r| r.get::<_, String>(0)).unwrap(), "long");
     }
 
@@ -1179,7 +1236,7 @@ mod tests {
         c.execute("DROP TRIGGER word_contexts_keep_item", []).unwrap();
         crate::library::remove_item(&c, 1).unwrap();
         assert!(build(&c, "d").unwrap().remove(0).data["contexts"][0]["audioUrl"].is_null());
-        apply(&c, "d", &[Change { kind: "word".into(), key: "follow through".into(), changed_at: 900_000, deleted: false, data: Some(full.clone()) }]).unwrap();
+        apply(&c, "d", &[Change { kind: "word".into(), key: "follow through".into(), changed_at: 900_000, deleted: false, data: Some(full.clone()) }], false).unwrap();
         assert_eq!(build(&c, "d").unwrap().remove(0).data["contexts"], full["contexts"]);
     }
 
@@ -1210,10 +1267,10 @@ mod tests {
         let note = || c.query_row("SELECT note FROM saved_words", [], |r| r.get::<_, String>(0)).optional().unwrap();
 
         c.execute("UPDATE saved_words SET note = 'mine', updated_at = 500", []).unwrap();
-        assert_eq!(apply(&c, "d", &[phone(400_000)]).unwrap().len(), 1);
+        assert_eq!(apply(&c, "d", &[phone(400_000)], false).unwrap().len(), 1);
         assert_eq!(note().as_deref(), Some("mine"));
         assert!(changes(&c, &build(&c, "d").unwrap()).unwrap().iter().any(|(ch, _)| ch.kind == "word" && ch.changed_at == 500_000));
-        assert!(apply(&c, "d", &[phone(600_000)]).unwrap().is_empty(), "the phone's is the later one");
+        assert!(apply(&c, "d", &[phone(600_000)], false).unwrap().is_empty(), "the phone's is the later one");
         assert_eq!(note().as_deref(), Some("from the phone"));
 
         // Deleted here: the deletion goes with the time it was made, and an older copy doesn't bring the word back.
@@ -1221,12 +1278,149 @@ mod tests {
         c.execute("UPDATE deleted_words SET at = 700", []).unwrap();
         let gone = changes(&c, &build(&c, "d").unwrap()).unwrap();
         assert!(gone.iter().filter(|(ch, _)| ch.kind == "word" || ch.kind == "review").all(|(ch, _)| ch.deleted && ch.changed_at == 700_000));
-        assert_eq!(apply(&c, "d", &[phone(650_000)]).unwrap().len(), 1);
+        assert_eq!(apply(&c, "d", &[phone(650_000)], false).unwrap().len(), 1);
         assert_eq!(note(), None);
         // Changed on the phone after that: it comes back, and nothing is left to delete.
-        assert!(apply(&c, "d", &[phone(800_000)]).unwrap().is_empty());
+        assert!(apply(&c, "d", &[phone(800_000)], false).unwrap().is_empty());
         assert_eq!(note().as_deref(), Some("from the phone"));
         assert_eq!(deleted_at(&c, "follow through").unwrap(), None);
+    }
+
+    fn signed_in(db: &Db, id: i64) {
+        let account = json!({ "id": id, "name": "A", "email": null, "provider": "google", "plan": "free" });
+        db.set_setting("account", &account.to_string()).unwrap();
+        assert_eq!(account::stored(db).expect("a whole account").id, id);
+    }
+
+    fn answer(cursor: i64, changes: Vec<Change>) -> Answer {
+        Answer { cursor, changes, more: false, reset: false }
+    }
+
+    fn note_of(db: &Db, text: &str) -> Option<String> {
+        db.conn().query_row("SELECT note FROM saved_words WHERE text = ?1", [text], |r| r.get(0)).optional().unwrap()
+    }
+
+    /// The phone's copy of 'follow through', with a sentence only the phone has.
+    fn phones(db: &Db, at: i64) -> Change {
+        let mut data = build(&db.conn(), "d").unwrap().into_iter().find(|r| r.key == "follow through").unwrap().data;
+        data["note"] = json!("from the phone");
+        data["contexts"][0]["sentence"] = json!("Only on the phone.");
+        data["contexts"][0]["idx"] = json!(0);
+        Change { kind: "word".into(), key: "follow through".into(), changed_at: at, deleted: false, data: Some(data) }
+    }
+
+    fn sentences_of(db: &Db) -> i64 {
+        db.conn().query_row("SELECT COUNT(*) FROM word_contexts WHERE word_id = 1", [], |r| r.get(0)).unwrap()
+    }
+
+    /// The first sync goes in several requests. An older copy that comes with one of them doesn't replace the word
+    /// that goes with a later one; its sentences are added.
+    #[tokio::test]
+    async fn an_older_copy_that_came_before_the_word_was_sent_doesnt_replace_it() {
+        let db = Db::open_in_memory().unwrap();
+        signed_in(&db, 1);
+        {
+            let c = db.conn();
+            seed(&c);
+            c.execute("UPDATE saved_words SET note = 'mine', updated_at = 500", []).unwrap();
+            for i in 0..CHUNK {
+                // Before the word in the table, so it goes in the second request.
+                c.execute("INSERT INTO saved_words (id, text, added_at, updated_at) VALUES (?1, ?2, 0, 0)", params![-1 - i as i64, format!("w{i}")]).unwrap();
+            }
+        }
+        let old = phones(&db, 400_000);
+        let requests = std::cell::Cell::new(0);
+        run_with(&db, 1, |_, send| {
+            requests.set(requests.get() + 1);
+            let first = requests.get() == 1;
+            assert_eq!(send.iter().any(|c| c.key == "follow through"), !first);
+            let a = answer(requests.get(), if first { vec![old.clone()] } else { vec![] });
+            async move { Ok(a) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(requests.get(), 2);
+        assert_eq!(note_of(&db, "follow through").as_deref(), Some("mine"));
+        assert_eq!(sentences_of(&db), 2);
+        let c = db.conn();
+        let next = changes(&c, &build(&c, "d").unwrap()).unwrap();
+        assert_eq!(next.iter().filter(|(ch, _)| ch.kind == "word").map(|(ch, _)| ch.key.as_str()).collect::<Vec<_>>(), ["follow through"], "goes back with both sentences");
+    }
+
+    /// The server came back from a backup, with an older copy of a word: the one here stays and is sent again.
+    #[tokio::test]
+    async fn a_server_back_from_a_backup_doesnt_undo_newer_words() {
+        let db = Db::open_in_memory().unwrap();
+        signed_in(&db, 1);
+        {
+            let c = db.conn();
+            seed(&c);
+            c.execute("UPDATE saved_words SET note = 'mine', updated_at = 500", []).unwrap();
+        }
+        run_with(&db, 1, |_, _| async { Ok(answer(9, vec![])) }).await.unwrap();
+        let old = phones(&db, 400_000);
+        let sent = std::cell::RefCell::new(Vec::new());
+        run_with(&db, 1, |_, send| {
+            let first = sent.borrow().is_empty();
+            sent.borrow_mut().push(send);
+            let a = Answer { reset: first, ..answer(1, if first { vec![old.clone()] } else { vec![] }) };
+            async move { Ok(a) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(note_of(&db, "follow through").as_deref(), Some("mine"));
+        let sent = sent.borrow();
+        assert!(sent[0].is_empty());
+        let word = sent[1].iter().find(|c| c.kind == "word").expect("sent again");
+        assert_eq!((word.changed_at, word.data.as_ref().unwrap()["note"].as_str()), (500_000, Some("mine")));
+    }
+
+    /// Another account signs in while the answer for the last one is on its way: nothing of it is kept.
+    #[tokio::test]
+    async fn an_answer_for_another_account_is_dropped() {
+        let db = Db::open_in_memory().unwrap();
+        signed_in(&db, 1);
+        seed(&db.conn());
+        let old = phones(&db, 900_000);
+        let r = run_with(&db, 1, |_, _| {
+            signed_in(&db, 2);
+            let a = answer(7, vec![old.clone()]);
+            async move { Ok(a) }
+        })
+        .await;
+        assert_eq!(r, Err(Problem::Switched));
+        assert_eq!(note_of(&db, "follow through").as_deref(), Some(""));
+        assert_eq!(db.get_setting(CURSOR).unwrap(), None);
+        assert_eq!(db.conn().query_row("SELECT COUNT(*) FROM sync_sent", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+
+    /// Deleted here while the server's newer copy of a word it never took from here is on its way: the deletion goes.
+    #[tokio::test]
+    async fn a_deletion_of_a_word_the_server_has_from_elsewhere_is_sent() {
+        let db = Db::open_in_memory().unwrap();
+        signed_in(&db, 1);
+        seed(&db.conn());
+        let came = phones(&db, 900_000);
+        run_with(&db, 1, |_, _| {
+            crate::words::remove(&db.conn(), 1).unwrap(); // now, much later than the phone's
+            let a = answer(1, vec![came.clone()]);
+            async move { Ok(a) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(note_of(&db, "follow through"), None);
+        let sent = std::cell::RefCell::new(Vec::new());
+        run_with(&db, 1, |_, send| {
+            sent.borrow_mut().extend(send);
+            async { Ok(answer(2, vec![])) }
+        })
+        .await
+        .unwrap();
+        assert!(sent.borrow().iter().any(|c| c.kind == "word" && c.deleted && c.key == "follow through"));
+        let device = device(&db).unwrap();
+        let c = db.conn();
+        let left = changes(&c, &build(&c, &device).unwrap()).unwrap();
+        assert!(left.is_empty(), "once: {left:?}");
     }
 
     #[test]
@@ -1234,7 +1428,7 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         let c = db.conn();
         seed(&c);
-        apply(&c, "d", &[Change { kind: "word".into(), key: "follow through".into(), changed_at: 400_000, deleted: true, data: None }]).unwrap();
+        apply(&c, "d", &[Change { kind: "word".into(), key: "follow through".into(), changed_at: 400_000, deleted: true, data: None }], false).unwrap();
         assert_eq!(c.query_row("SELECT COUNT(*) FROM saved_words", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
     }
 
@@ -1255,6 +1449,7 @@ mod tests {
                 // Its own day, back from a server that lost its data: not counted twice.
                 Change { kind: "day".into(), key: "2026-11-12|listening|d".into(), changed_at: 1, deleted: false, data: Some(day("d")) },
             ],
+            false,
         )
         .unwrap();
         let h = heard(&c, 0).unwrap();
@@ -1295,7 +1490,7 @@ mod tests {
         match got {
             Ok(n) => println!("SYNC ok, received {n}"),
             Err(Problem::Offline) => println!("SYNC offline"),
-            Err(Problem::SignedOut) => println!("SYNC signed out"),
+            Err(Problem::SignedOut | Problem::Switched) => println!("SYNC signed out"),
             Err(Problem::Failed(e)) => println!("SYNC failed: {e}"),
         }
         let c = db.conn();

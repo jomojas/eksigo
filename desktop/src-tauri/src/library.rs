@@ -560,15 +560,16 @@ pub fn remove_item(conn: &Connection, id: i64) -> Result<Option<PathBuf>> {
 pub struct Downloads(Mutex<HashMap<i64, Arc<AtomicBool>>>);
 
 impl Downloads {
-    /// Stops a download; whoever cancels also takes the item out of the Library. The download itself never touches
-    /// the item again: by the time it notices, a new item can have the same number.
-    pub fn cancel(&self, item_id: i64) -> bool {
-        match self.0.lock().unwrap().get(&item_id) {
-            Some(flag) => {
-                flag.store(true, Ordering::Relaxed);
-                true
-            }
-            None => false,
+    pub fn running(&self, item_id: i64) -> bool {
+        self.0.lock().unwrap().contains_key(&item_id)
+    }
+
+    /// Stops a download. Whoever cancels first takes the item out of the Library, and holds the database until this is
+    /// done. The download itself never touches the item again: by the time it notices, a new item can have the same
+    /// number.
+    pub fn cancel(&self, item_id: i64) {
+        if let Some(flag) = self.0.lock().unwrap().get(&item_id) {
+            flag.store(true, Ordering::Relaxed);
         }
     }
 }
@@ -660,9 +661,10 @@ async fn fetch_to_file(app: &AppHandle, item_id: i64, url: &str, cancel: &Atomic
     let total = res.content_length();
     let content_type = res.headers().get("content-type").and_then(|v| v.to_str().ok()).map(str::to_string);
     let dir = media_dir(app)?;
-    // One name per download: a cancelled one may not have noticed yet when the next begins.
+    // One name per download, the finished file's too: a cancelled one may not have noticed yet when the next begins,
+    // and then deletes its own.
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let unique = format!("{item_id}-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    let unique = format!("{item_id}-{}-{}", chrono::Utc::now().timestamp_millis(), NEXT.fetch_add(1, Ordering::Relaxed));
     let part = dir.join(format!("{unique}.part"));
     let mut file = tokio::fs::File::create(&part).await?;
     let mut stream = res.bytes_stream();
@@ -684,7 +686,7 @@ async fn fetch_to_file(app: &AppHandle, item_id: i64, url: &str, cancel: &Atomic
         };
         file.write_all(&chunk).await?;
         received += chunk.len() as u64;
-        if last.elapsed() >= Duration::from_millis(200) {
+        if !cancel.load(Ordering::Relaxed) && last.elapsed() >= Duration::from_millis(200) {
             last = Instant::now();
             let _ = app.emit("download", DownloadProgress { item_id, received, total });
         }
@@ -700,7 +702,7 @@ async fn fetch_to_file(app: &AppHandle, item_id: i64, url: &str, cancel: &Atomic
         return Err(anyhow!("cancelled"));
     }
     let _ = app.emit("download", DownloadProgress { item_id, received, total: Some(received) });
-    let dest = dir.join(format!("{item_id}.{}", extension(url, content_type.as_deref())));
+    let dest = dir.join(format!("{unique}.{}", extension(url, content_type.as_deref())));
     tokio::fs::rename(&part, &dest).await?;
     Ok((dest, received))
 }

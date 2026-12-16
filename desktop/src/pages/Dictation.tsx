@@ -39,7 +39,10 @@ export function DictationScreen() {
 const DRAFTS = "dictation.drafts";
 /** Attempts whose drafts are kept; the oldest go first. */
 const MOST_DRAFTS = 20;
-type Drafts = [attemptId: number, sentences: [number, string][]][];
+type Drafts = [attempt: string, sentences: [number, string][]][];
+
+/** An attempt's number can come back for another episode once it's deleted, so its start goes with it. */
+const draftKey = (a: Session["attempt"]) => `${a.id}-${a.startedAt}`;
 
 function allDrafts(): Drafts {
   try {
@@ -51,11 +54,11 @@ function allDrafts(): Drafts {
 }
 
 /** What was typed but not finished in an attempt, by sentence. */
-const draftsOf = (attemptId: number) => new Map(allDrafts().find(([id]) => id === attemptId)?.[1] ?? []);
+const draftsOf = (attempt: string) => new Map(allDrafts().find(([a]) => a === attempt)?.[1] ?? []);
 
-function keepDrafts(attemptId: number, drafts: Map<number, string>) {
-  const others = allDrafts().filter(([id]) => id !== attemptId);
-  const all: Drafts = drafts.size ? [...others.slice(1 - MOST_DRAFTS), [attemptId, [...drafts]]] : others;
+function keepDrafts(attempt: string, drafts: Map<number, string>) {
+  const others = allDrafts().filter(([a]) => a !== attempt);
+  const all: Drafts = drafts.size ? [...others.slice(1 - MOST_DRAFTS), [attempt, [...drafts]]] : others;
   try {
     localStorage.setItem(DRAFTS, JSON.stringify(all));
   } catch {
@@ -282,14 +285,15 @@ function Dictation({
   const [answers, setAnswers] = useState(() => new Map(session.answers.map((a) => [a.idx, a])));
   const [pos, setPos] = useState(session.attempt.position);
   const drafts = useRef<Map<number, string>>(null!);
-  drafts.current ??= draftsOf(attemptId);
+  const key = draftKey(session.attempt);
+  drafts.current ??= draftsOf(key);
   const [text, setText] = useState(() => drafts.current.get(session.attempt.position) ?? answers.get(session.attempt.position)?.typed ?? "");
   // Kept as it's typed, so quitting doesn't lose it either.
   useEffect(() => {
     if (text.trim() && text !== answers.get(pos)?.typed) drafts.current.set(pos, text);
     else drafts.current.delete(pos);
-    keepDrafts(attemptId, drafts.current);
-  }, [text, pos, answers, attemptId]);
+    keepDrafts(key, drafts.current);
+  }, [text, pos, answers, key]);
   // Each sentence keeps its plays when moving back and forth; answered ones start from their saved answer.
   const [playsBy, setPlaysBy] = useState(() => new Map(session.answers.map((a) => [a.idx, a.plays])));
   const plays = playsBy.get(pos) ?? 0;

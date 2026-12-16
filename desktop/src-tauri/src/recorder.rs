@@ -71,11 +71,14 @@ impl Output for OneFile {
     }
 
     fn finish(self: Box<Self>) -> Result<i64> {
-        let done = self.writer.finish();
-        if done.is_err() {
-            let _ = std::fs::remove_file(&self.path);
-        }
-        done
+        // When the last of it can't be saved, what was saved before it is kept.
+        self.writer.finish().or_else(|e| match repair(&self.path) {
+            Ok(ms) if ms > 0 => Ok(ms),
+            _ => {
+                let _ = std::fs::remove_file(&self.path);
+                Err(e)
+            }
+        })
     }
 
     fn discard(self: Box<Self>) {
@@ -148,11 +151,6 @@ impl Drop for StartingGuard<'_> {
 pub struct Recorder(Mutex<Option<State>>);
 
 impl Recorder {
-    /// Whether something is being recorded (or about to be).
-    pub fn under_way(&self) -> bool {
-        self.0.lock().unwrap().is_some()
-    }
-
     /// Starts recording into `path` (a new WAV file). `on_status` is told how it goes, about ten times a second.
     /// Fails at once when a recording is already under way, or when there is no microphone or it can't be opened.
     pub fn start(&self, path: PathBuf, on_status: impl Fn(Status) + Send + 'static) -> Result<()> {

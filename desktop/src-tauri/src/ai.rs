@@ -108,6 +108,14 @@ impl fmt::Display for AiError {
 impl AiError {
     /// The connection broke while the answer was coming: the AI may have answered, and been paid, already.
     pub const BROKE: &str = "The connection to the AI broke. Try again.";
+    const CHATGPT_BROKE: &str = "The connection to ChatGPT broke. Try again.";
+    const CHATGPT_STOPPED: &str = "ChatGPT stopped before finishing. Try again.";
+    const CHATGPT_CUT_OFF: &str = "ChatGPT's answer was cut off. Try again.";
+
+    /// The answer stopped partway: it may have been counted or paid for.
+    pub fn partly(&self) -> bool {
+        matches!(self, AiError::Failed(m) if [Self::BROKE, Self::CHATGPT_BROKE, Self::CHATGPT_STOPPED, Self::CHATGPT_CUT_OFF].contains(&m.as_str()))
+    }
 
     /// Nothing else can be asked until the learner does something or time passes.
     pub fn stops(&self) -> bool {
@@ -779,9 +787,13 @@ impl Events {
             match e["type"].as_str().unwrap_or("") {
                 "response.output_text.delta" => self.text.push_str(e["delta"].as_str().unwrap_or("")),
                 "response.completed" => self.done = true,
-                "response.failed" => return Err(problem(200, &error_code(&e["response"]))),
-                "error" => return Err(problem(200, &error_code(&e))),
-                "response.incomplete" => return Err(AiError::Failed("ChatGPT stopped before finishing. Try again.".into())),
+                kind @ ("response.failed" | "error") => {
+                    return Err(match problem(200, &error_code(if kind == "error" { &e } else { &e["response"] })) {
+                        AiError::Failed(_) if !self.text.is_empty() => AiError::Failed(AiError::CHATGPT_CUT_OFF.into()),
+                        e => e,
+                    })
+                }
+                "response.incomplete" => return Err(AiError::Failed(AiError::CHATGPT_STOPPED.into())),
                 _ => {}
             }
             if self.text.len() > 256 * 1024 {
@@ -859,7 +871,7 @@ async fn chatgpt_ask(db: &Db, instructions: &str, turns: &[Turn], on_text: OnTex
         // Whole lines only: a chunk can end in the middle of a character (Chinese, Japanese …).
         let mut raw: Vec<u8> = Vec::new();
         while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|_| AiError::Failed("The connection to ChatGPT broke. Try again.".into()))?;
+            let chunk = chunk.map_err(|_| AiError::Failed(AiError::CHATGPT_BROKE.into()))?;
             raw.extend_from_slice(&chunk);
             let Some(end) = raw.iter().rposition(|b| *b == b'\n') else { continue };
             let lines: Vec<u8> = raw.drain(..=end).collect();
@@ -883,7 +895,7 @@ async fn chatgpt_ask(db: &Db, instructions: &str, turns: &[Turn], on_text: OnTex
             on_text(&events.text[before..]);
         }
         if !events.done {
-            return Err(AiError::Failed("ChatGPT's answer was cut off. Try again.".into()));
+            return Err(AiError::Failed(AiError::CHATGPT_CUT_OFF.into()));
         }
         if load(db).chatgpt.is_some_and(|c| c.limited_at.is_some()) {
             set_limit_and_model(db, None, false)?;
@@ -1123,10 +1135,10 @@ pub async fn ask_sentence(
     if question.is_empty() && !why {
         return Err(AiError::Failed("Type a question first.".into()));
     }
-    let last = thread(&db.conn(), item_id, attempt_id, idx)?.iter().map(|m| m.id).max().unwrap_or(0);
     let _one = if why { Some(EXPLAINING.lock().await) } else { None };
-    if why && let Some(m) = thread(&db.conn(), item_id, attempt_id, idx)?.into_iter().find(|m| m.id > last && m.why.is_some()) {
-        return Ok(m); // the answer the page was left waiting for
+    // Explained already (the page was opened again before the answer came): not asked twice.
+    if why && let Some(m) = thread(&db.conn(), item_id, attempt_id, idx)?.into_iter().find(|m| m.why.is_some()) {
+        return Ok(m);
     }
     let (context, earlier) = {
         let conn = db.conn();

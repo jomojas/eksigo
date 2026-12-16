@@ -117,6 +117,7 @@ pub fn add(conn: &Connection, w: &NewWord) -> Result<SavedWord> {
            explanation = CASE WHEN saved_words.explanation = '' THEN excluded.explanation ELSE saved_words.explanation END",
         params![w.text.trim(), w.headword, w.ipa, w.meaning, w.note.trim(), t, w.explanation.trim()],
     )?;
+    conn.execute("DELETE FROM deleted_words WHERE text = ?1", [w.text.trim()])?;
     let id: i64 = conn.query_row("SELECT id FROM saved_words WHERE text = ?1", [w.text.trim()], |r| r.get(0))?;
     conn.execute(
         "INSERT OR IGNORE INTO word_contexts (word_id, item_id, idx, sentence, typed, start_ms, end_ms, sentence_start_ms, sentence_end_ms, added_at, from_ai)
@@ -157,6 +158,7 @@ pub fn add_said(conn: &Connection, w: &SaidWord) -> Result<SavedWord> {
            explanation = CASE WHEN saved_words.explanation = '' THEN excluded.explanation ELSE saved_words.explanation END",
         params![text, w.headword, w.ipa, w.meaning, w.explanation.trim(), t],
     )?;
+    conn.execute("DELETE FROM deleted_words WHERE text = ?1", [text])?;
     let id: i64 = conn.query_row("SELECT id FROM saved_words WHERE text = ?1", [text], |r| r.get(0))?;
     // The unique key doesn't hold for a sentence with no episode, so it is checked here.
     conn.execute(

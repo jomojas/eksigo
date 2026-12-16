@@ -460,16 +460,13 @@ function SpeakPart() {
   const startingRef = useRef(false);
   const recordingRef = useRef(false);
   recordingRef.current = recording;
-  // What leaving the page needs to keep the recording.
-  const keep = useRef(() => {});
-  keep.current = () => void backend.recordStop(itemId, partNo, expressions).catch(() => {}); // too short: nothing to keep
   const start = useCallback(async () => {
     if (loadingExpressions || startingRef.current || recordingRef.current) return;
     startingRef.current = true;
     setStarting(true);
     setRecError(null);
     try {
-      await backend.recordStart(itemId);
+      await backend.recordStart(itemId, partNo, expressions);
       if (!mountedRef.current) {
         backend.recordCancel();
         return;
@@ -482,7 +479,7 @@ function SpeakPart() {
       startingRef.current = false;
       if (mountedRef.current) setStarting(false);
     }
-  }, [itemId, loadingExpressions]);
+  }, [itemId, partNo, expressions, loadingExpressions]);
   const startedOnOpen = useRef(false);
   useEffect(() => {
     if (recordNow && !loadingExpressions && !startedOnOpen.current && tryId === null) {
@@ -496,7 +493,7 @@ function SpeakPart() {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (recordingRef.current) keep.current();
+      if (recordingRef.current) backend.recordStop().catch(() => {}); // too short: nothing to keep
     };
   }, []);
   const finished = (tr: SpeakTry) => {
@@ -511,6 +508,10 @@ function SpeakPart() {
     setRecording(false);
     setRecError(message);
   };
+  // The window was closed while recording: the page is there again when the window is opened.
+  const closed = useRef((_: { kept: SpeakTry | null; error: string | null }) => {});
+  closed.current = ({ kept, error }) => (kept ? finished(kept) : recordFailed(error ?? ""));
+  useEffect(() => on("recording-finished", (r) => closed.current(r)), []);
 
   const title = part?.title ?? "…";
   const partCrumb = t("Part {n}", { n: partNo + 1 });
@@ -529,7 +530,7 @@ function SpeakPart() {
   }
 
   if (view === "recording")
-    return <Recording crumbs={crumbs} partNo={partNo} total={total} title={title} itemId={itemId} expressions={expressions} onFinished={finished} onFailed={recordFailed} />;
+    return <Recording crumbs={crumbs} partNo={partNo} total={total} title={title} expressions={expressions} onFinished={finished} onFailed={recordFailed} />;
 
   if (tryId !== null) {
     if (tryError)
@@ -865,7 +866,6 @@ function Recording({
   partNo,
   total,
   title,
-  itemId,
   expressions,
   onFinished,
   onFailed,
@@ -874,7 +874,6 @@ function Recording({
   partNo: number;
   total: number;
   title: string;
-  itemId: number;
   expressions: SpeakExpression[] | null;
   onFinished: (tr: SpeakTry) => void;
   onFailed: (message: string) => void;
@@ -898,15 +897,11 @@ function Recording({
     if (stopping) return;
     setStopping(true);
     try {
-      onFinished(await backend.recordStop(itemId, partNo, expressions));
+      onFinished(await backend.recordStop());
     } catch (e) {
       onFailed(String(e));
     }
   };
-  // The window is being closed.
-  const finishRef = useRef(finish);
-  finishRef.current = finish;
-  useEffect(() => on("finish-recording", () => void finishRef.current()), []);
   usePageKeys((e) => {
     if (e.key === " ") !status.failed && pause(!status.paused);
     else if (e.key === "Enter") finish();

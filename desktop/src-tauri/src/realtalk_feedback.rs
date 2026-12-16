@@ -394,7 +394,7 @@ where
         Ok(None) => Ok(()),
         Err(e) => {
             // Each of these may have been paid for, so they aren't asked for endlessly.
-            let unreadable = matches!(&e, AiError::Failed(m) if m.starts_with("The AI's answer") || m == AiError::BROKE);
+            let unreadable = matches!(&e, AiError::Failed(m) if m.starts_with("The AI's answer")) || e.partly();
             db.conn()
                 .execute(
                     "UPDATE conversations SET state = 'waiting', error = ?2, bad_answers = bad_answers + ?3 WHERE id = ?1 AND state IN ('asking', 'waiting')",
