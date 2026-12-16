@@ -155,6 +155,8 @@ struct AccountView: View {
             }
             if let error { Note(error).foregroundStyle(Theme.error) }
         }
+        // A plan bought on the computer since the app was opened: deleting the account warns about it.
+        .task { await account.refresh() }
         .confirmationDialog("Delete your account?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete account", role: .destructive) {
                 Task {
@@ -162,7 +164,10 @@ struct AccountView: View {
                 }
             }
         } message: {
-            Text("Your words, practice and listening are removed from the server and from sync on every device. What's on this phone stays here.")
+            // The plan is bought on the computer.
+            Text([L("Your words, practice and listening are removed from the server and from sync on every device. What's on this phone stays here."),
+                  account.user?.plan == "premium" ? L("Your Eksigo AI plan ends at once, also the part you've already paid for.") : nil]
+                .compactMap { $0 }.joined(separator: " "))
         }
     }
 

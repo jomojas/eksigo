@@ -39,6 +39,32 @@ struct ClipPlayerTests {
         #expect(clips.playing == "https://example.com/fast.mp3|1")
         clips.stop()
     }
+
+    /// Two words from one address, saved from two different files (other ads): only the one whose file it still is.
+    @Test func eachSentenceNeedsItsOwnFile() async throws {
+        let clips = Self.player()
+        var other = Self.sentence("fast")
+        other.bytes = 2000
+        await clips.prepare([Self.sentence("fast"), other])
+        #expect(clips.canPlay(Self.sentence("fast")) && !clips.canPlay(other))
+
+        let later = Self.player()
+        await later.prepare([Self.sentence("fast")])
+        later.play(other)
+        #expect(later.playing == nil && !later.canPlay(other) && later.canPlay(Self.sentence("fast")))
+    }
+
+    /// No connection when the sentences were checked: they can play once a later check gets an answer.
+    @Test func aCheckWithoutAnAnswerIsMadeAgain() async {
+        let clips = Self.player()
+        let answers = clips.sizeOf
+        clips.sizeOf = { _ in nil }
+        await clips.prepare([Self.sentence("fast")])
+        #expect(!clips.canPlay(Self.sentence("fast")))
+        clips.sizeOf = answers
+        await clips.prepare([Self.sentence("fast")])
+        #expect(clips.canPlay(Self.sentence("fast")))
+    }
 }
 
 /// An episode played to the end, or marked played, plays again from the beginning.

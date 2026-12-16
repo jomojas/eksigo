@@ -30,30 +30,53 @@ final class ClipPlayer {
         playing = id
     }
 
-    /// Episodes (by address) whose file here isn't the computer's: an ad-inserting podcast serves another file, where
-    /// the sentence is somewhere else, so it isn't played at all.
-    private(set) var otherFile: Set<String> = []
-    /// Addresses checked: true when they serve the computer's file.
-    @ObservationIgnored private var checked: [String: Bool] = [:]
+    /// An episode's file as the computer had it. Two words from one address can come from two different files, each
+    /// with other ads in it.
+    private struct File: Hashable {
+        let address: String
+        let bytes: Int64
+
+        init?(_ context: WordContext) {
+            guard let address = context.audioUrl, let bytes = context.bytes, bytes > 0 else { return nil }
+            (self.address, self.bytes) = (address, bytes)
+        }
+    }
+
+    /// The size of the file each address serves, once checked. An ad-inserting podcast serves another file than the
+    /// computer's, where the sentence is somewhere else, so it isn't played at all.
+    private var sizes: [String: Int64] = [:]
+    /// Files the last check got no answer about: not played until a later check does.
+    private var unsure: Set<File> = []
 
     /// The sentence can play here, as far as is known yet.
-    func canPlay(_ context: WordContext) -> Bool { context.playable && !otherFile.contains(context.audioUrl ?? "") }
+    func canPlay(_ context: WordContext) -> Bool {
+        guard context.playable else { return false }
+        guard let file = File(context) else { return true }
+        let refused = sizes[file.address].map { $0 != file.bytes } ?? unsure.contains(file)
+        return !refused || downloaded(file) != nil
+    }
+
+    /// The phone's download of it, when that is the same file.
+    private func downloaded(_ file: File) -> URL? {
+        guard let url = URL(string: file.address), let d = center?.download(of: episode(url)), d.bytes == file.bytes else { return nil }
+        return d.url
+    }
 
     /// Plays a word's sentence from the same file the computer had: the download when its size matches, else the
-    /// stream once its size is checked. A different file isn't played; `otherFile` tells the screen.
+    /// stream once its size is checked. A different file isn't played; `canPlay` tells the screen.
     func play(_ context: WordContext, rate: Float = 1) {
         guard canPlay(context), let address = context.audioUrl, let url = URL(string: address) else { return }
         let id = "\(address)|\(context.idx)"
         let (start, end) = (context.sentenceStartMs, context.sentenceEndMs)
-        guard let want = context.bytes, want > 0 else {
+        guard let file = File(context) else {
             // A computer that doesn't send sizes yet: as before.
             return play(center?.download(of: episode(url))?.url ?? url, from: start, to: end, rate: rate, id: id)
         }
-        if let d = center?.download(of: episode(url)), d.bytes == want {
-            return play(d.url, from: start, to: end, rate: rate, id: id)
+        if let download = downloaded(file) {
+            return play(download, from: start, to: end, rate: rate, id: id)
         }
-        if let same = checked[address] {
-            return same ? play(url, from: start, to: end, rate: rate, id: id) : refuse(address)
+        if let size = sizes[address] {
+            return size == file.bytes ? play(url, from: start, to: end, rate: rate, id: id) : stop()
         }
         // What played before stops now; this one starts once its file is checked, unless something else came first.
         stop()
@@ -62,28 +85,27 @@ final class ClipPlayer {
         pending = Task {
             let size = await sizeOf(url)
             // Unknown (no connection, a server that won't say): try it rather than refuse.
-            let same = size.map { $0 == want } ?? true
-            if size != nil { checked[address] = same }
+            let same = size.map { $0 == file.bytes } ?? true
+            if let size { sizes[address] = size }
             guard !Task.isCancelled, mine == request else { return }
             pending = nil
-            same ? play(url, from: start, to: end, rate: rate, id: id) : refuse(address)
+            same ? play(url, from: start, to: end, rate: rate, id: id) : stop()
         }
     }
 
     /// Checks, all at once, which of these sentences' episodes serve the computer's file here, so a review knows
     /// before it starts which sentences it can play. No answer counts as can't: the card then doesn't need the sound.
     func prepare(_ contexts: [WordContext]) async {
-        var wanted: [String: Int64] = [:]
-        for c in contexts where canPlay(c) {
-            guard let address = c.audioUrl, let url = URL(string: address), let want = c.bytes, want > 0, checked[address] == nil else { continue }
-            if let d = center?.download(of: episode(url)), d.bytes == want { continue }
-            wanted[address] = want
+        var wanted: Set<File> = []
+        for c in contexts where c.playable {
+            guard let file = File(c), URL(string: file.address) != nil, downloaded(file) == nil else { continue }
+            wanted.insert(file)
         }
-        guard !wanted.isEmpty else { return }
+        let unknown = Set(wanted.map(\.address)).subtracting(sizes.keys)
         let sizeOf = sizeOf
-        let sizes = await withTaskGroup(of: (String, Int64?).self) { group in
+        let found = await withTaskGroup(of: (String, Int64?).self) { group in
             // A few at a time, not every episode at once.
-            var addresses = wanted.keys.makeIterator()
+            var addresses = unknown.makeIterator()
             func next() -> Bool {
                 guard let address = addresses.next() else { return false }
                 group.addTask { (address, await sizeOf(URL(string: address)!)) }
@@ -99,15 +121,10 @@ final class ClipPlayer {
             }
             return out
         }
-        for (address, size) in sizes {
-            if let size { checked[address] = size == wanted[address] }
-            if size != wanted[address] { otherFile.insert(address) }
+        for case let (address, size?) in found { sizes[address] = size }
+        for file in wanted {
+            if sizes[file.address] == nil { unsure.insert(file) } else { unsure.remove(file) }
         }
-    }
-
-    private func refuse(_ address: String) {
-        stop()
-        otherFile.insert(address)
     }
 
     private func episode(_ url: URL) -> PodcastEpisode { PodcastEpisode(audioUrl: url, title: "", summary: "", showTitle: "") }
