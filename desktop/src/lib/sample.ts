@@ -503,7 +503,7 @@ const speakTitles = ["Why we all think we sleep badly", "What happens in the fir
 let speakSplit = false;
 const speakTries: SpeakTry[] = [];
 let recordTimer: number | null = null;
-let recording = { ms: 0, paused: false };
+let recording = { ms: 0, paused: false, itemId: 0, part: 0, expressions: null as SpeakExpression[] | null };
 
 function speakPartsOf(itemId: number): SpeakParts {
   const quarter = 15 * 60_000;
@@ -555,18 +555,19 @@ export const speakSample = {
     await new Promise((r) => setTimeout(r, 1200));
     return sampleExpressions;
   },
-  recordStart() {
-    recording = { ms: 0, paused: false };
+  recordStart(itemId: number, part: number, expressions: SpeakExpression[] | null) {
+    recording = { ms: 0, paused: false, itemId, part, expressions };
     if (recordTimer) window.clearInterval(recordTimer);
     recordTimer = window.setInterval(() => {
       if (!recording.paused) recording.ms += 100;
-      emit("recording", { ms: recording.ms, level: recording.paused ? 0 : Math.random() * 0.8, paused: recording.paused, silent: false });
+      emit("recording", { ms: recording.ms, level: recording.paused ? 0 : Math.random() * 0.8, paused: recording.paused, silent: false, failed: false });
     }, 100);
   },
   recordPause(paused: boolean) {
     recording.paused = paused;
   },
-  recordStop(itemId: number, part: number, expressions: SpeakExpression[] | null): SpeakTry {
+  recordStop(): SpeakTry {
+    const { itemId, part, expressions } = recording;
     if (recordTimer) window.clearInterval(recordTimer);
     recordTimer = null;
     const n = speakTries.filter((t) => t.itemId === itemId && t.part === part).length + 1;

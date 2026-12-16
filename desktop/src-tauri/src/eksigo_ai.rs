@@ -195,7 +195,10 @@ impl Answer {
         if v["done"] == true {
             self.end = Some(Ok(()));
         } else if let Some(code) = v["error"]["code"].as_str() {
-            self.end = Some(Err(problem(code)));
+            // Part of an answer counts in the allowance, like a connection that broke.
+            let e = problem(code);
+            let partly = matches!(e, AiError::Failed(_)) && !self.text.is_empty();
+            self.end = Some(Err(if partly { AiError::Failed(AiError::BROKE.into()) } else { e }));
         }
         let piece = v["text"].as_str()?;
         self.text.push_str(piece);
@@ -257,7 +260,7 @@ async fn ask_as(db: &Db, token: &str, account: i64, a: &Ask<'_>, on_text: OnText
     match answer.end {
         Some(Ok(())) => Ok(answer.text),
         Some(Err(e)) => Err(e),
-        None => Err(AiError::Failed("The connection to the AI broke. Try again.".into())),
+        None => Err(AiError::Failed(AiError::BROKE.into())),
     }
 }
 

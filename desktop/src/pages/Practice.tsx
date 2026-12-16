@@ -114,8 +114,10 @@ export function Practice() {
   const allowed: Grade[] = !answer ? [] : answer.correct === false ? [1] : answer.correct === true ? [2, 3, 4] : [1, 2, 3, 4];
   const usual: Grade = answer?.correct === false ? 1 : 3;
 
+  const grading = useRef(false);
   const grade = async (g: Grade) => {
-    if (!item || !answer || !allowed.includes(g) || !queue || !how) return;
+    if (!item || !answer || !allowed.includes(g) || !queue || !how || grading.current) return;
+    grading.current = true; // Enter twice would count the word twice
     try {
       await backend.practiceGrade({
         wordId: item.word.id,
@@ -130,6 +132,8 @@ export function Practice() {
     } catch (e) {
       setError(String(e));
       return;
+    } finally {
+      grading.current = false;
     }
     player.stop();
     window.speechSynthesis?.cancel();

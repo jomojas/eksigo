@@ -331,6 +331,12 @@ const MIGRATIONS: &[&str] = &[
         WHERE model <> 'subtitles'
           AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.item_id = transcripts.item_id
                           AND (a.position > 0 OR EXISTS (SELECT 1 FROM answers n WHERE n.attempt_id = a.id)));",
+    // 24: when a saved word was deleted (unix seconds), kept until the server has heard. A deletion made offline must
+    // not look newer than a change made on the phone after it.
+    "CREATE TABLE deleted_words (
+        text TEXT PRIMARY KEY COLLATE NOCASE,
+        at   INTEGER NOT NULL
+    );",
 ];
 
 pub struct Db(pub Mutex<Connection>);

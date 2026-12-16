@@ -106,6 +106,17 @@ impl fmt::Display for AiError {
 }
 
 impl AiError {
+    /// The connection broke while the answer was coming: the AI may have answered, and been paid, already.
+    pub const BROKE: &str = "The connection to the AI broke. Try again.";
+    const CHATGPT_BROKE: &str = "The connection to ChatGPT broke. Try again.";
+    const CHATGPT_STOPPED: &str = "ChatGPT stopped before finishing. Try again.";
+    const CHATGPT_CUT_OFF: &str = "ChatGPT's answer was cut off. Try again.";
+
+    /// The answer stopped partway: it may have been counted or paid for.
+    pub fn partly(&self) -> bool {
+        matches!(self, AiError::Failed(m) if [Self::BROKE, Self::CHATGPT_BROKE, Self::CHATGPT_STOPPED, Self::CHATGPT_CUT_OFF].contains(&m.as_str()))
+    }
+
     /// Nothing else can be asked until the learner does something or time passes.
     pub fn stops(&self) -> bool {
         !matches!(self, AiError::Failed(_))
@@ -587,9 +598,11 @@ async fn exchange(db: &Db, client_id: &str, code: &str, verifier: &str, redirect
     let same = s.chatgpt.as_ref().filter(|c| c.subject == id.subject);
     let (model, chosen) = (same.and_then(|c| c.model.clone()), same.and_then(|c| c.chosen.clone()));
     s.chatgpt = Some(ChatGpt { subject: id.subject, email: id.email, plan: id.plan, model, chosen, limited_at: None });
+    // What was just set up is what gets used, also when Eksigo AI starts again.
+    s.choice = Some(Provider::Chatgpt);
+    s.chatgpt_takes_over = false;
     save(db, &s)?;
-    // What was just set up is what gets used.
-    choose(db, Provider::Chatgpt)
+    Ok(status(db))
 }
 
 /// Ends the connection here and at OpenAI (best effort: it can also be removed in ChatGPT's settings).
@@ -774,9 +787,13 @@ impl Events {
             match e["type"].as_str().unwrap_or("") {
                 "response.output_text.delta" => self.text.push_str(e["delta"].as_str().unwrap_or("")),
                 "response.completed" => self.done = true,
-                "response.failed" => return Err(problem(200, &error_code(&e["response"]))),
-                "error" => return Err(problem(200, &error_code(&e))),
-                "response.incomplete" => return Err(AiError::Failed("ChatGPT stopped before finishing. Try again.".into())),
+                kind @ ("response.failed" | "error") => {
+                    return Err(match problem(200, &error_code(if kind == "error" { &e } else { &e["response"] })) {
+                        AiError::Failed(_) if !self.text.is_empty() => AiError::Failed(AiError::CHATGPT_CUT_OFF.into()),
+                        e => e,
+                    })
+                }
+                "response.incomplete" => return Err(AiError::Failed(AiError::CHATGPT_STOPPED.into())),
                 _ => {}
             }
             if self.text.len() > 256 * 1024 {
@@ -854,7 +871,7 @@ async fn chatgpt_ask(db: &Db, instructions: &str, turns: &[Turn], on_text: OnTex
         // Whole lines only: a chunk can end in the middle of a character (Chinese, Japanese …).
         let mut raw: Vec<u8> = Vec::new();
         while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|_| AiError::Failed("The connection to ChatGPT broke. Try again.".into()))?;
+            let chunk = chunk.map_err(|_| AiError::Failed(AiError::CHATGPT_BROKE.into()))?;
             raw.extend_from_slice(&chunk);
             let Some(end) = raw.iter().rposition(|b| *b == b'\n') else { continue };
             let lines: Vec<u8> = raw.drain(..=end).collect();
@@ -878,7 +895,7 @@ async fn chatgpt_ask(db: &Db, instructions: &str, turns: &[Turn], on_text: OnTex
             on_text(&events.text[before..]);
         }
         if !events.done {
-            return Err(AiError::Failed("ChatGPT's answer was cut off. Try again.".into()));
+            return Err(AiError::Failed(AiError::CHATGPT_CUT_OFF.into()));
         }
         if load(db).chatgpt.is_some_and(|c| c.limited_at.is_some()) {
             set_limit_and_model(db, None, false)?;
@@ -1118,6 +1135,11 @@ pub async fn ask_sentence(
     if question.is_empty() && !why {
         return Err(AiError::Failed("Type a question first.".into()));
     }
+    let _one = if why { Some(EXPLAINING.lock().await) } else { None };
+    // Explained already (the page was opened again before the answer came): not asked twice.
+    if why && let Some(m) = thread(&db.conn(), item_id, attempt_id, idx)?.into_iter().find(|m| m.why.is_some()) {
+        return Ok(m);
+    }
     let (context, earlier) = {
         let conn = db.conn();
         (sentence_context(&conn, item_id, attempt_id, idx)?, thread(&conn, item_id, attempt_id, idx)?)
@@ -1205,12 +1227,18 @@ fn keep<T: Serialize>(conn: &Connection, attempt_id: i64, idx: i64, lang: &str, 
     Ok(())
 }
 
+/// One at a time: opening a page again while its answer is still coming waits for that answer, instead of asking (and
+/// paying) for another.
+static EXPLAINING: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
+static REVIEWING: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
+
 /// At most this many sentences go into a review: enough to see the patterns.
 const REVIEW_SENTENCES: usize = 60;
 
 /// The review of a finished attempt: its mistakes grouped by reason. None when there were no mistakes. Worked out
 /// once and kept.
 pub async fn review(db: &Db, lang: &str, attempt_id: i64) -> Result<Option<Review>, AiError> {
+    let _one = REVIEWING.lock().await;
     let input = {
         let conn = db.conn();
         if let Some(r) = cached::<Review>(&conn, attempt_id, -1, lang).filter(|r| r.patterns.iter().all(|p| !p.reason.is_empty())) {

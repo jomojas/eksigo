@@ -1,23 +1,30 @@
 // Download progress for the whole app: the Library, the Show and Episode pages and the status bar all read it.
 
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { on, type DownloadProgress } from "./backend";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { backend, on, type DownloadProgress } from "./backend";
 
 const Ctx = createContext<Map<number, DownloadProgress>>(new Map());
 
 export function DownloadsProvider({ children }: { children: ReactNode }) {
   const [progress, setProgress] = useState(new Map<number, DownloadProgress>());
+  const shown = useRef(progress);
+  shown.current = progress;
 
   useEffect(() => {
     const offProgress = on("download", (p) => setProgress((m) => new Map(m).set(p.itemId, p)));
-    // When the Library changes, finished or cancelled downloads drop out of the list; the pages reload.
-    const offLibrary = on("library", () =>
+    // When the Library changes, finished, failed and cancelled downloads drop out of the list; the pages reload.
+    const drop = (id: number) =>
       setProgress((m) => {
         const next = new Map(m);
-        for (const [id, p] of next) if (p.total !== null && p.received >= p.total) next.delete(id);
+        next.delete(id);
         return next;
-      }),
-    );
+      });
+    const offLibrary = on("library", () => {
+      for (const [id, p] of shown.current) {
+        if (p.total !== null && p.received >= p.total) drop(id);
+        else backend.item(id).then((i) => i.state !== "downloading" && drop(id), () => drop(id));
+      }
+    });
     return () => {
       offProgress();
       offLibrary();

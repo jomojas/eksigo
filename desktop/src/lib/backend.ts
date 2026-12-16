@@ -168,7 +168,8 @@ export type SpeakTry = {
   expressions: SpeakExpression[] | null;
 };
 /** The recording under way, about ten times a second. `silent`: nothing at all comes from the microphone. */
-export type RecordingStatus = { ms: number; level: number; paused: boolean; silent: boolean };
+/** `failed`: what is said can't be saved any more (a full disk), and the microphone is off. */
+export type RecordingStatus = { ms: number; level: number; paused: boolean; silent: boolean; failed: boolean };
 
 /** A show in search results, charts or recommendations. */
 export type Listing = {
@@ -634,10 +635,10 @@ export const backend = {
   speakSplit: (itemId: number) => call<SpeakParts>("speak_split", { itemId }, () => sample.speakSplit(itemId)),
   speakExpressions: (lang: string, itemId: number, part: number) =>
     call<SpeakExpression[]>("speak_expressions", { lang, itemId, part }, () => sample.speakExpressions(part)),
-  recordStart: (itemId: number) => call<void>("speak_record_start", { itemId }, () => sample.recordStart()),
+  recordStart: (itemId: number, part: number, expressions: SpeakExpression[] | null) =>
+    call<void>("speak_record_start", { itemId, part, expressions }, () => sample.recordStart(itemId, part, expressions)),
   recordPause: (paused: boolean) => call<void>("speak_record_pause", { paused }, () => sample.recordPause(paused)),
-  recordStop: (itemId: number, part: number, expressions: SpeakExpression[] | null) =>
-    call<SpeakTry>("speak_record_stop", { itemId, part, expressions }, () => sample.recordStop(itemId, part, expressions)),
+  recordStop: () => call<SpeakTry>("speak_record_stop", {}, () => sample.recordStop()),
   recordCancel: () => call<void>("speak_record_cancel", {}, () => sample.recordCancel()),
   speakTries: (itemId: number, part: number) => call<SpeakTry[]>("speak_tries", { itemId, part }, () => sample.speakTries(itemId, part)),
   speakTry: (id: number) => call<SpeakTry>("speak_try", { id }, () => sample.speakTry(id)),
@@ -784,6 +785,8 @@ type Events = {
   activity: null;
   heard: null;
   recording: RecordingStatus;
+  /** The window was closed while Speak recorded: the recording was finished then. */
+  "recording-finished": { kept: SpeakTry | null; error: string | null };
   /** Real Talk: the one being listened to, or null when it stops. */
   realtalk: RealTalkNow | null;
   conversations: null;

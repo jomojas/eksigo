@@ -31,10 +31,22 @@ function start() {
   if (started) return;
   started = true;
   on("ai", (status) => set({ status }));
+  const signedIn = (id: number | null) => {
+    if (id === accountId) return;
+    if (accountId !== undefined) cancelBuying(); // the last account's payment page
+    accountId = id;
+    // Eksigo was closed, or the account signed out, while the payment page was open.
+    const b = buyingFor();
+    if (id !== null && b?.account === id) askUntilPaid(++purchase, b.since + WAIT_MS);
+  };
   on("account", (account) => {
-    if (!account) bought = false;
+    signedIn(account?.id ?? null);
     refresh();
   });
+  backend.account().then((a) => {
+    signedIn(a?.id ?? null);
+    refresh();
+  }, () => {});
   backend.aiStatus().then(
     (status) => {
       set({ status });
@@ -56,11 +68,16 @@ async function refresh() {
     (status) => set({ status }),
     () => {},
   );
-  if (bought && current.status?.eksigo?.plan?.paid) {
+  if (accountId && buyingFor()?.account === accountId && current.status?.eksigo?.plan?.paid) {
     cancelBuying();
-    bought = false;
-    await chooseAi("eksigo").catch(() => {});
-    backend.refreshAccount().catch(() => {});
+    // Not chosen this time: the next look at the account tries again.
+    await chooseAi("eksigo").then(
+      () => {
+        forgetBuying();
+        backend.refreshAccount().catch(() => {});
+      },
+      () => {},
+    );
   }
 }
 
@@ -82,10 +99,26 @@ export async function startEksigo(provider?: Provider) {
 
 /** Counts payment pages: opening it again or cancelling ends the earlier wait. */
 let purchase = 0;
-/** A payment page was opened in this run: Eksigo AI is the one in use as soon as it's paid, however late that is heard. */
-let bought = false;
+/** The account signed in; undefined until read. */
+let accountId: number | null | undefined;
+/** The account a payment page was opened for, and when: Eksigo AI is the one in use as soon as it's paid, however late
+ * that is heard, also after Eksigo was closed. */
+const BUYING = "ai.buying";
+function buyingFor(): { account: number; since: number } | null {
+  const [account, since] = (localStorage.getItem(BUYING) ?? "").split("@").map(Number);
+  return account && since ? { account, since } : null;
+}
+const forgetBuying = () => localStorage.removeItem(BUYING);
 const ASK_EVERY_MS = 3000;
 const WAIT_MS = 30 * 60_000;
+
+/** Asks the server again and again whether it's paid; `refresh` ends it then. */
+async function askUntilPaid(mine: number, until: number) {
+  while (mine === purchase && Date.now() < until) {
+    await new Promise((r) => setTimeout(r, ASK_EVERY_MS));
+    if (mine === purchase) await refresh();
+  }
+}
 
 /** Opens the payment page and keeps asking whether it's paid (`refresh` then starts Eksigo AI). */
 export async function buyPlan(interval: "month" | "year") {
@@ -93,11 +126,8 @@ export async function buyPlan(interval: "month" | "year") {
   set({ buying: interval, buyError: null });
   try {
     await backend.aiBuy(interval);
-    bought = true;
-    for (const until = Date.now() + WAIT_MS; mine === purchase && Date.now() < until; ) {
-      await new Promise((r) => setTimeout(r, ASK_EVERY_MS));
-      if (mine === purchase) await refresh();
-    }
+    if (mine === purchase && accountId) localStorage.setItem(BUYING, `${accountId}@${Date.now()}`);
+    await askUntilPaid(mine, Date.now() + WAIT_MS);
     if (mine === purchase) set({ buying: null });
   } catch (e) {
     if (mine === purchase) set({ buying: null, buyError: String(e) });

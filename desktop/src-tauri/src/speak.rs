@@ -476,6 +476,16 @@ pub struct Try {
 }
 
 /// Where recordings of an item are kept.
+/// A new file for a recording of a part. Its name says which part it's of, for a recording found after a crash.
+pub fn new_recording(data_dir: &Path, item_id: i64, part: i64) -> PathBuf {
+    recordings_dir(data_dir, item_id).join(format!("{}-p{part}.wav", chrono::Local::now().format("%Y%m%d-%H%M%S-%3f")))
+}
+
+/// The part in a recording's name.
+fn part_of(file: &Path) -> Option<i64> {
+    file.file_stem()?.to_str()?.rsplit_once("-p")?.1.parse().ok()
+}
+
 pub fn recordings_dir(data_dir: &Path, item_id: i64) -> PathBuf {
     data_dir.join("speaking").join(item_id.to_string())
 }
@@ -569,38 +579,65 @@ pub fn save_written(conn: &Connection, id: i64, words: &[Word]) -> Result<bool> 
 /// Removes the recordings of an item (its audio was cleaned up or it left the Library). The tries' rows go with
 /// the item, or stay without their files.
 pub fn remove_recordings(conn: &Connection, data_dir: &Path, item_id: i64) -> Result<()> {
-    conn.execute("UPDATE speak_tries SET file = NULL WHERE item_id = ?1", [item_id])?;
     let dir = recordings_dir(data_dir, item_id);
     if dir.exists() {
         std::fs::remove_dir_all(&dir)?;
     }
+    conn.execute("UPDATE speak_tries SET file = NULL WHERE item_id = ?1", [item_id])?;
     Ok(())
 }
 
-/// Recordings left behind by items no longer in the Library, and recordings never kept as a try (the app closed
-/// while recording), are removed on start.
-pub fn remove_leftovers(conn: &Connection, data_dir: &Path) -> Result<usize> {
+/// On start: recordings left behind by items no longer in the Library are removed. A recording that isn't a try yet
+/// (Eksigo crashed while recording, or the disk was too full to add it) becomes one now. Returns how many files or
+/// folders were removed.
+pub fn tidy_recordings(conn: &Connection, data_dir: &Path) -> Result<usize> {
     let root = data_dir.join("speaking");
     let Ok(dirs) = std::fs::read_dir(&root) else { return Ok(0) };
     let mut removed = 0;
     for d in dirs.flatten() {
         let Some(item_id) = d.file_name().to_str().and_then(|n| n.parse::<i64>().ok()) else { continue };
         let exists: bool = conn.query_row("SELECT EXISTS (SELECT 1 FROM items WHERE id = ?1)", [item_id], |r| r.get(0))?;
+        // One file that can't be removed must not keep the recordings after it from being found.
         if !exists {
-            std::fs::remove_dir_all(d.path())?;
-            removed += 1;
+            match std::fs::remove_dir_all(d.path()) {
+                Ok(()) => removed += 1,
+                Err(e) => eprintln!("removing {}: {e}", d.path().display()),
+            }
             continue;
         }
         let mut st = conn.prepare("SELECT file FROM speak_tries WHERE item_id = ?1 AND file IS NOT NULL")?;
         let kept: HashSet<String> = st.query_map([item_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         for f in std::fs::read_dir(d.path())?.flatten() {
-            if !kept.contains(f.file_name().to_string_lossy().as_ref()) {
-                std::fs::remove_file(f.path())?;
-                removed += 1;
+            let name = f.file_name().to_string_lossy().to_string();
+            if kept.contains(&name) {
+                continue;
+            }
+            match recover(conn, item_id, &f.path(), &name) {
+                Ok(true) => {}
+                Ok(false) => match std::fs::remove_file(f.path()) {
+                    Ok(()) => removed += 1,
+                    Err(e) => eprintln!("removing the recording {name}: {e}"),
+                },
+                // Still no room: it waits for the next start.
+                Err(e) => eprintln!("keeping the recording {name}: {e:#}"),
             }
         }
     }
     Ok(removed)
+}
+
+/// Makes a try of a recording that isn't one yet; false when there's nothing in it.
+fn recover(conn: &Connection, item_id: i64, path: &Path, name: &str) -> Result<bool> {
+    let Some(part) = part_of(path) else { return Ok(false) };
+    let at: chrono::DateTime<chrono::Local> = std::fs::metadata(path)?.modified()?.into();
+    let ms = crate::recorder::repair(path)?;
+    if ms < 1_000 {
+        return Ok(false);
+    }
+    let id = add_try(conn, item_id, part, name, ms, None)?;
+    conn.execute("UPDATE speak_tries SET recorded_at = ?2 WHERE id = ?1", params![id, at.timestamp()])?;
+    crate::activity::add(conn, &at.format("%Y-%m-%d").to_string(), "speaking", (ms / 1000).min(4 * 3600))?;
+    Ok(true)
 }
 
 // ---------------------------------------------------------------- feedback
@@ -1176,8 +1213,22 @@ mod tests {
         std::fs::write(gone.join("a.wav"), b"x").unwrap();
         let id = add_try(&c, 1, 0, "kept.wav", 1_000, None).unwrap();
 
-        assert_eq!(remove_leftovers(&c, &data).unwrap(), 2);
+        // Cut short by a crash: the header still says it's empty. And one too short to be anything.
+        let cut = new_recording(&data, 1, 2);
+        let mut w = crate::recorder::WavWriter::create(&cut).unwrap();
+        w.write(&vec![0.25; 32_000]).unwrap();
+        w.flush().unwrap();
+        drop(w);
+        std::fs::write(mine.join("20261216-100000-000-p1.wav"), b"x").unwrap();
+
+        assert_eq!(tidy_recordings(&c, &data).unwrap(), 3);
         assert!(mine.join("kept.wav").exists() && !mine.join("stray.wav").exists() && !gone.exists());
+        let found = tries(&c, &data, 1, 2).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].ms, found[0].state.as_str()), (2_000, "recorded"));
+        assert_eq!(found[0].path.as_deref(), cut.to_str());
+        assert_eq!(tidy_recordings(&c, &data).unwrap(), 0, "once");
+        assert_eq!(tries(&c, &data, 1, 2).unwrap().len(), 1);
 
         remove_recordings(&c, &data, 1).unwrap();
         assert!(!mine.exists());

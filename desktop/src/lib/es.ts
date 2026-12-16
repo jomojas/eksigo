@@ -1000,6 +1000,7 @@ export const es: Record<string, string> = {
   "Paused": "En pausa",
   "Recording": "Grabando",
   "Carry on": "Seguir",
+  "Recording stopped because it couldn't be saved. The disk may be full. Finish to keep what was saved so far.": "La grabación se detuvo porque no se podía guardar. Puede que el disco esté lleno. Pulsa Terminar para conservar lo que ya se guardó.",
   "Eksigo can't hear the microphone. Check that it's allowed in System Settings › Privacy & Security › Microphone and not muted, then record again.": "Eksigo no oye el micrófono. Comprueba que está permitido en Ajustes del Sistema › Privacidad y seguridad › Micrófono y que no está silenciado, y vuelve a grabar.",
   "3 minutes so far: a good length. Carry on as long as you like.": "Ya van 3 minutos: una buena duración. Sigue todo lo que quieras.",
   "Try to use": "Intenta usar",
