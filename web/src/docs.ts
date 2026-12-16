@@ -95,9 +95,9 @@ const privacyEn: Doc = {
       ],
     },
     {
-      h: "11. Your rights",
+      h: "11. Who is responsible, and your rights",
       p: [
-        "We use your data only to provide what you asked for (your account, sync and Eksigo AI) and to keep the server safe. You can ask us for a copy of it, or to correct or delete it: support@eksigo.com. Depending on where you live, you can also complain to your data protection authority; in the UK, that's the [ICO](https://ico.org.uk/make-a-complaint/).",
+        "Eksigo is made and run by Jiawei Wu, an independent developer, who is responsible for your data. We use it only to provide what you asked for (your account, sync and Eksigo AI) and to keep the server safe. You can ask us for a copy of it, or to correct or delete it: support@eksigo.com. Depending on where you live, you can also complain to your data protection authority; in the UK, that's the [ICO](https://ico.org.uk/make-a-complaint/).",
       ],
     },
     {
@@ -181,9 +181,9 @@ const privacyZh: Doc = {
       ],
     },
     {
-      h: "11. 你的权利",
+      h: "11. 谁负责，以及你的权利",
       p: [
-        "我们只把你的数据用于提供你需要的服务（账户、同步和 Eksigo AI），以及保护服务器的安全。你可以向我们索取数据副本，或要求更正、删除：support@eksigo.com。根据你所在的地区，你也可以向当地的数据保护机构投诉；在英国是 [ICO](https://ico.org.uk/make-a-complaint/)。",
+        "Eksigo 由独立开发者 Jiawei Wu 开发和运营，并对你的数据负责。我们只把你的数据用于提供你需要的服务（账户、同步和 Eksigo AI），以及保护服务器的安全。你可以向我们索取数据副本，或要求更正、删除：support@eksigo.com。根据你所在的地区，你也可以向当地的数据保护机构投诉；在英国是 [ICO](https://ico.org.uk/make-a-complaint/)。",
       ],
     },
     {
@@ -226,7 +226,7 @@ const termsEn: Doc = {
           "What you get: an amount of AI each month. The app shows how much you've used and when it starts again. What you don't use isn't carried over, and you're never charged extra.",
           "Renewal: a plan renews by itself, every month or every year, until you cancel. If a payment doesn't go through, the plan stops until it's paid.",
           "Cancelling: at any time, in Settings › AI › Manage plan. The AI works until the end of the time you've paid for.",
-          "Refunds: you get all your money back if you ask within 14 days of your first payment. Write to support@eksigo.com, or ask [Onelink](https://support.onelink.com/topics/sold-through-link). A full refund ends the plan.",
+          "Refunds: you get all your money back if you ask within 14 days of your first payment, or within 14 days of a yearly plan renewing. Write to support@eksigo.com, or ask [Onelink](https://support.onelink.com/topics/sold-through-link). A full refund ends the plan.",
           "Deleting your account ends the plan at once.",
         ],
         "Plans are sold through Onelink, which belongs to Stripe. It takes the payment, handles the tax and sends your receipts, and [its terms](https://onelink.com/terms) apply to the payment. You must be old enough to make a contract where you live; if you aren't, ask a parent or guardian to buy it.",
@@ -273,7 +273,7 @@ const termsZh: Doc = {
           "内容：每个月有一定的 AI 用量。App 会显示已用多少，以及哪天重新开始。没用完的不会累积到下个月，也绝不会额外收费。",
           "续费：套餐每月或每年自动续费，直到你取消。如果付款没有成功，套餐会暂停，直到付清为止。",
           "取消：可以随时在「设置 › AI › 管理套餐」中取消。AI 可以用到已付费的时间结束。",
-          "退款：首次付款后 14 天内提出，即可全额退款。请发邮件至 support@eksigo.com，或联系 [Onelink](https://support.onelink.com/topics/sold-through-link)。全额退款后，套餐随即终止。",
+          "退款：首次付款后 14 天内，或年付套餐续费后 14 天内提出，即可全额退款。请发邮件至 support@eksigo.com，或联系 [Onelink](https://support.onelink.com/topics/sold-through-link)。全额退款后，套餐随即终止。",
           "删除账户后，套餐会立即终止。",
         ],
         "套餐通过 Stripe 旗下的 Onelink 销售，由它收款、处理税费并发送收据，付款适用[它的条款](https://onelink.com/terms)。你需要达到所在地可以签订合同的年龄；如果还没有，请让父母或监护人购买。",
@@ -314,7 +314,7 @@ const supportEn: Doc = {
       h: "How do I cancel Eksigo AI or get a refund?",
       p: [
         "In the desktop app, go to Settings › AI › Manage plan. You can cancel there, change your card and see your invoices.",
-        "For a refund within 14 days of your first payment, write to support@eksigo.com. Please say which e-mail address you paid with, but never send card details.",
+        "For a refund within 14 days of your first payment, or of a yearly plan renewing, write to support@eksigo.com. Please say which e-mail address you paid with, but never send card details.",
       ],
     },
   ],
@@ -338,7 +338,7 @@ const supportZh: Doc = {
       h: "怎么取消 Eksigo AI 或申请退款？",
       p: [
         "在桌面 App 中，前往「设置 › AI › 管理套餐」，可以在那里取消、更换银行卡和查看账单。",
-        "首次付款后 14 天内想退款，请发邮件至 support@eksigo.com，并说明付款时使用的电子邮箱。请不要发送银行卡信息。",
+        "首次付款后 14 天内，或年付套餐续费后 14 天内想退款，请发邮件至 support@eksigo.com，并说明付款时使用的电子邮箱。请不要发送银行卡信息。",
       ],
     },
   ],
