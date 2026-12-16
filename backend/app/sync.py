@@ -27,7 +27,7 @@ def apply(conn: sqlite3.Connection, user_id: int, since: int, changes: list[dict
     """Store the device's changes, then return the changes after `since` that the device doesn't have."""
     if len(changes) > MAX_CHANGES:
         raise APIError(400, "bad_request", f"At most {MAX_CHANGES} changes per request")
-    mine: set[tuple[str, str]] = set()  # stored from this request: the device already has them
+    mine: dict[tuple[str, str], int] = {}  # stored from this request, with their number: the device already has them
     refused: list[tuple[str, str]] = []  # older than what's stored: the stored version goes back, whatever the cursor
     with conn:
         conn.execute("INSERT OR IGNORE INTO sync_accounts (user_id) VALUES (?)", (user_id,))
@@ -57,7 +57,7 @@ def apply(conn: sqlite3.Connection, user_id: int, since: int, changes: list[dict
                          "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (user_id, kind, key) DO UPDATE SET "
                          "data = excluded.data, deleted = excluded.deleted, changed_at = excluded.changed_at, "
                          "seq = excluded.seq", (user_id, kind, key, data, int(deleted), at, seq))  # fmt: skip
-            mine.add((kind, key))
+            mine[(kind, key)] = seq
         conn.execute("UPDATE sync_accounts SET seq = ?, bytes = ? WHERE user_id = ?", (seq, total, user_id))
 
     rows = conn.execute("SELECT kind, key, data, deleted, changed_at, seq FROM sync_records "
@@ -67,7 +67,7 @@ def apply(conn: sqlite3.Connection, user_id: int, since: int, changes: list[dict
     cursor = rows[-1]["seq"] if more else seq
     out = []
     for r in rows:
-        if (r["kind"], r["key"]) in mine:
+        if mine.get((r["kind"], r["key"])) == r["seq"]:  # another device may have changed it again since
             continue
         item: dict[str, Any] = {"kind": r["kind"], "key": r["key"], "changedAt": r["changed_at"]}
         if r["deleted"]:

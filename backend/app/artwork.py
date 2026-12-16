@@ -3,6 +3,7 @@ api.eksigo.com can. Each image is fetched once, scaled down to at most 600 px wi
 hash of its URL and served from there. No account needed: listening needs none."""
 
 import hashlib
+import http.client
 import ipaddress
 import socket
 import subprocess
@@ -21,13 +22,48 @@ class ArtworkError(Exception):
     pass
 
 
-def _public(host: str) -> bool:
-    """Every address the host resolves to is a public one (no fetching from the server's own network)."""
+def _public(host: str, port: int | None = None) -> list[str]:
+    """The host's addresses, if every one of them is public (no fetching from the server's own network)."""
     try:
-        infos = socket.getaddrinfo(host, None)
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except OSError:
-        return False
-    return bool(infos) and all(ipaddress.ip_address(i[4][0].split("%")[0]).is_global for i in infos)
+        return []
+    found = [i[4][0] for i in infos]
+    return found if all(ipaddress.ip_address(a.split("%")[0]).is_global for a in found) else []
+
+
+def _connect(address: tuple[str, int], timeout=None, source_address=None) -> socket.socket:
+    """Connects to an address that was just checked. Looking the name up again could give another one."""
+    host, port = address
+    last: OSError = OSError("not a public address")
+    for found in _public(host, port):
+        try:
+            return socket.create_connection((found, port), timeout, source_address)
+        except OSError as e:
+            last = e
+    raise last
+
+
+class _HTTP(http.client.HTTPConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _connect
+
+
+class _HTTPS(http.client.HTTPSConnection):  # the certificate is still checked against the name
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _connect
+
+
+class _OpenHTTP(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_HTTP, req)
+
+
+class _OpenHTTPS(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_HTTPS, req)
 
 
 def check_url(url: str) -> None:
@@ -42,7 +78,7 @@ class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-_opener = urllib.request.build_opener(_CheckedRedirects)
+_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _CheckedRedirects, _OpenHTTP, _OpenHTTPS)
 
 
 def _fetch(url: str) -> bytes:

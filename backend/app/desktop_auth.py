@@ -155,11 +155,10 @@ def apple_user(conn: sqlite3.Connection, cfg: Config, settings: Settings, keys: 
 
 def redeem(conn: sqlite3.Connection, code: str, verifier: str) -> int:
     """The user ID for a one-time code, if the verifier matches the challenge the app started with. One try."""
-    row = conn.execute("SELECT * FROM desktop_sign_ins WHERE code_hash = ?", (_hash(code),)).fetchone()
+    with conn:  # read and deleted in one step: of two requests at once, only one gets it
+        row = conn.execute("DELETE FROM desktop_sign_ins WHERE code_hash = ? RETURNING *", (_hash(code),)).fetchone()
     if row is None:
         raise APIError(401, "invalid_token", "This sign-in has already finished or was never started")
-    with conn:
-        conn.execute("DELETE FROM desktop_sign_ins WHERE id = ?", (row["id"],))
     if row["created"] < time.time() - CODE_SECONDS or row["user_id"] is None:
         raise APIError(401, "invalid_token", "This sign-in took too long; try again")
     if not secrets.compare_digest(_s256(verifier), row["challenge"]):
