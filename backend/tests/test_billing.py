@@ -246,6 +246,37 @@ def test_a_first_payment_that_isnt_through_changes_nothing(client, on, learner, 
     assert ai(client, learner)["source"] == "plan"
 
 
+def test_money_still_on_its_way_isnt_asked_for_twice(client, on, cfg, learner, stripe):
+    buy(client, learner)
+    sub = stripe.pay(status="incomplete")
+    page = list(stripe.pages.values())[0]
+    tell(client, "checkout.session.completed", page)
+    assert "Almost there" in client.get("/v1/billing/done", params={"session_id": page["id"]}).text
+    again = buy(client, learner)
+    assert (again.status_code, again.json()["error"]["code"], len(stripe.pages)) == (409, "payment_pending", 1)
+    b = billing.Billing(cfg, on, httpx.MockTransport(stripe))
+    b.catch_up()
+    assert rows(on, "SELECT checkout, subscription FROM subscriptions") == [(page["id"], None)]
+    stripe.subs[sub]["status"] = "active"
+    b.catch_up()
+    assert ai(client, learner)["source"] == "plan"
+    assert rows(on, "SELECT checkout, subscription FROM subscriptions") == [(None, sub)]
+
+
+def test_a_first_payment_that_never_comes_can_be_tried_again(client, learner, stripe):
+    buy(client, learner)
+    sub = stripe.pay(status="incomplete")
+    stripe.subs[sub]["status"] = "incomplete_expired"
+    assert buy(client, learner).status_code == 200
+
+
+def test_deleting_the_account_while_the_money_is_on_its_way(client, learner, stripe):
+    buy(client, learner)
+    sub = stripe.pay(status="incomplete")
+    assert client.delete("/v1/me", headers=learner).status_code == 204
+    assert stripe.subs[sub]["status"] == "canceled" and len(stripe.told) == 1
+
+
 # ---------------------------------------------------------------- the plan's life
 
 
