@@ -522,10 +522,7 @@ fn speak_try(app: AppHandle, db: State<Db>, id: i64) -> CmdResult<speak::Try> {
 #[tauri::command]
 fn speak_discard(app: AppHandle, db: State<Db>, submitting: State<speak::Submitting>, id: i64) -> CmdResult<()> {
     let _claim = submitting.claim(id).map_err(err)?;
-    if let Some(f) = speak::discard(&db.conn(), &data_dir(&app)?, id).map_err(err)? {
-        let _ = std::fs::remove_file(f);
-    }
-    Ok(())
+    speak::discard(&db.conn(), &data_dir(&app)?, id).map_err(err)
 }
 
 /// Submit, first step: writes the recording down word for word with Whisper, on this computer.
@@ -945,15 +942,16 @@ fn episode_get(db: State<Db>, id: i64) -> CmdResult<EpisodePage> {
 
 /// Starts downloading an episode into the Library and returns its Library item.
 #[tauri::command]
-fn episode_download(app: AppHandle, db: State<Db>, id: i64) -> CmdResult<i64> {
-    let (item_id, url, started) = {
+fn episode_download(app: AppHandle, db: State<Db>, downloads: State<Downloads>, id: i64) -> CmdResult<i64> {
+    let (item_id, url, cancel) = {
         let conn = db.conn();
+        let url = library::episode(&conn, id).map_err(err)?.audio_url;
         let (item_id, started) = library::begin_download(&conn, id).map_err(err)?;
-        (item_id, library::episode(&conn, id).map_err(err)?.audio_url, started)
+        (item_id, url, started.then(|| downloads.begin(item_id)))
     };
-    if started {
+    if let Some(cancel) = cancel {
         let _ = app.emit("library", ());
-        tauri::async_runtime::spawn(library::download(app.clone(), item_id, url));
+        tauri::async_runtime::spawn(library::download(app.clone(), item_id, url, cancel));
     }
     Ok(item_id)
 }
@@ -1125,12 +1123,16 @@ async fn library_relink(app: AppHandle, id: i64, path: String) -> CmdResult<Item
 /// Takes an item out of the Library; a downloaded episode's file is deleted, the learner's own files never are.
 #[tauri::command]
 fn library_remove(app: AppHandle, db: State<Db>, downloads: State<Downloads>, transcriber: State<Transcriber>, id: i64) -> CmdResult<()> {
-    downloads.cancel(id);
+    let dir = data_dir(&app)?;
     transcriber.cancel(id);
-    if let Ok(dir) = app.path().app_data_dir() {
-        let _ = speak::remove_recordings(&db.conn(), &dir, id);
-    }
-    let file = library::remove_item(&db.conn(), id).map_err(err)?;
+    let file = {
+        let conn = db.conn();
+        // First, and only then the item: a new one can have the same number, and would get what is left behind.
+        speak::remove_recordings(&conn, &dir, id).map_err(err)?;
+        let file = library::remove_item(&conn, id).map_err(err)?;
+        downloads.cancel(id);
+        file
+    };
     if let Some(f) = file {
         let _ = std::fs::remove_file(f);
     }

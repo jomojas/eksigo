@@ -536,14 +536,30 @@ pub fn tries(conn: &Connection, data_dir: &Path, item_id: i64, part: i64) -> Res
     Ok(rows)
 }
 
-/// Discards a try that wasn't submitted; returns its file to delete.
-pub fn discard(conn: &Connection, data_dir: &Path, id: i64) -> Result<Option<PathBuf>> {
+const NOT_DELETED: &str = "The recording couldn't be deleted. Try again in a moment.";
+
+fn deleted(r: std::io::Result<()>) -> Result<()> {
+    match r {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            eprintln!("deleting a recording: {e}");
+            Err(anyhow!(NOT_DELETED))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Discards a try that wasn't submitted. Its file goes first: one left behind (Windows keeps a file that is open)
+/// would be found on the next start and become a try again.
+pub fn discard(conn: &Connection, data_dir: &Path, id: i64) -> Result<()> {
     let t = get_try(conn, data_dir, id)?;
     if t.state == "done" {
         return Err(anyhow!("A recording with feedback is kept."));
     }
+    if let Some(path) = t.path {
+        deleted(std::fs::remove_file(path))?;
+    }
     conn.execute("DELETE FROM speak_tries WHERE id = ?1", [id])?;
-    Ok(t.path.map(PathBuf::from))
+    Ok(())
 }
 
 fn set_written(conn: &Connection, id: i64, words: &[Word]) -> Result<bool> {
@@ -579,10 +595,7 @@ pub fn save_written(conn: &Connection, id: i64, words: &[Word]) -> Result<bool> 
 /// Removes the recordings of an item (its audio was cleaned up or it left the Library). The tries' rows go with
 /// the item, or stay without their files.
 pub fn remove_recordings(conn: &Connection, data_dir: &Path, item_id: i64) -> Result<()> {
-    let dir = recordings_dir(data_dir, item_id);
-    if dir.exists() {
-        std::fs::remove_dir_all(&dir)?;
-    }
+    deleted(std::fs::remove_dir_all(recordings_dir(data_dir, item_id)))?;
     conn.execute("UPDATE speak_tries SET file = NULL WHERE item_id = ?1", [item_id])?;
     Ok(())
 }
@@ -607,7 +620,7 @@ pub fn tidy_recordings(conn: &Connection, data_dir: &Path) -> Result<usize> {
         }
         let mut st = conn.prepare("SELECT file FROM speak_tries WHERE item_id = ?1 AND file IS NOT NULL")?;
         let kept: HashSet<String> = st.query_map([item_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-        for f in std::fs::read_dir(d.path())?.flatten() {
+        for f in std::fs::read_dir(d.path()).into_iter().flatten().flatten() {
             let name = f.file_name().to_string_lossy().to_string();
             if kept.contains(&name) {
                 continue;
@@ -1059,9 +1072,20 @@ mod tests {
         assert_eq!((t.state.as_str(), t.text.as_deref(), t.n), ("written", Some("he go to the shop"), 1));
         assert!(t.submitted_at.is_some());
         assert_eq!(words_of(&c, id).unwrap()[1], Word { start_ms: 500, end_ms: 900, text: "go".into() });
-        // Not submitted yet (or waiting for feedback): can be discarded, and its file is named to delete.
-        assert!(discard(&c, &dir, id).unwrap().unwrap().ends_with("x.wav"));
+        // Not submitted yet (or waiting for feedback): can be discarded, also when its file is gone already.
+        discard(&c, &dir, id).unwrap();
         assert!(get_try(&c, &dir, id).is_err());
+        // A file that can't be deleted (here: a folder in its place) keeps its try.
+        let data = audio::tests::temp_dir("speak-discard");
+        let stuck = add_try(&c, 1, 2, "z.wav", 4_000, None).unwrap();
+        let file = recordings_dir(&data, 1).join("z.wav");
+        std::fs::create_dir_all(&file).unwrap();
+        assert!(discard(&c, &data, stuck).is_err() && get_try(&c, &data, stuck).is_ok());
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(&file, b"x").unwrap();
+        discard(&c, &data, stuck).unwrap();
+        assert!(!file.exists() && get_try(&c, &data, stuck).is_err());
+        std::fs::remove_dir_all(data).ok();
         let done = add_try(&c, 1, 2, "y.wav", 4_000, None).unwrap();
         c.execute("UPDATE speak_tries SET state = 'done' WHERE id = ?1", [done]).unwrap();
         assert!(discard(&c, &dir, done).is_err(), "a try with feedback is kept");

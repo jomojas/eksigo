@@ -564,13 +564,29 @@ impl Downloads {
         self.0.lock().unwrap().contains_key(&item_id)
     }
 
-    /// Stops a download. Whoever cancels first takes the item out of the Library, and holds the database until this is
+    /// Notes a download, while the database is still held from adding its item: from then on it can be cancelled.
+    pub fn begin(&self, item_id: i64) -> Arc<AtomicBool> {
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.0.lock().unwrap().insert(item_id, cancel.clone());
+        cancel
+    }
+
+    /// Stops a download. Whoever cancels takes the item out of the Library, and holds the database until this is
     /// done. The download itself never touches the item again: by the time it notices, a new item can have the same
     /// number.
     pub fn cancel(&self, item_id: i64) {
-        if let Some(flag) = self.0.lock().unwrap().get(&item_id) {
+        if let Some(flag) = self.0.lock().unwrap().remove(&item_id) {
             flag.store(true, Ordering::Relaxed);
         }
+    }
+
+    /// A download has ended; false when it was cancelled.
+    fn end(&self, item_id: i64, cancel: &Arc<AtomicBool>) -> bool {
+        let mut running = self.0.lock().unwrap();
+        if running.get(&item_id).is_some_and(|c| Arc::ptr_eq(c, cancel)) {
+            running.remove(&item_id);
+        }
+        !cancel.load(Ordering::Relaxed)
     }
 }
 
@@ -605,9 +621,7 @@ fn extension(url: &str, content_type: Option<&str>) -> &'static str {
 
 /// Downloads an episode into the Library, reporting progress as `download` events. Runs until done,
 /// failed or cancelled; the Library hears `library` when its state changes.
-pub async fn download(app: AppHandle, item_id: i64, url: String) {
-    let cancel = Arc::new(AtomicBool::new(false));
-    app.state::<Downloads>().0.lock().unwrap().insert(item_id, cancel.clone());
+pub async fn download(app: AppHandle, item_id: i64, url: String, cancel: Arc<AtomicBool>) {
     let result = fetch_to_file(&app, item_id, &url, &cancel).await;
     let duration = match &result {
         Ok((path, _)) => {
@@ -619,18 +633,11 @@ pub async fn download(app: AppHandle, item_id: i64, url: String) {
 
     let db = app.state::<Db>();
     let conn = db.conn();
-    {
-        let downloads = app.state::<Downloads>();
-        let mut running = downloads.0.lock().unwrap();
-        if running.get(&item_id).is_some_and(|c| Arc::ptr_eq(c, &cancel)) {
-            running.remove(&item_id);
+    if !app.state::<Downloads>().end(item_id, &cancel) {
+        if let Ok((path, _)) = result {
+            let _ = std::fs::remove_file(path);
         }
-        if cancel.load(Ordering::Relaxed) {
-            if let Ok((path, _)) = result {
-                let _ = std::fs::remove_file(path);
-            }
-            return;
-        }
+        return;
     }
     match result {
         Ok((path, bytes)) => {
@@ -911,6 +918,23 @@ mod tests {
         relink(&conn, id, &moved, 2.5).unwrap();
         assert_eq!(item(&conn, id).unwrap().path.as_deref(), Some(moved.to_string_lossy().as_ref()));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A new item can get the number of one whose download was cancelled and hasn't noticed yet.
+    #[test]
+    fn a_cancelled_download_leaves_the_next_one_alone() {
+        let d = Downloads::default();
+        let first = d.begin(5);
+        assert!(d.running(5));
+        d.cancel(5);
+        assert!(!d.running(5), "cancelling twice finds nothing");
+        let second = d.begin(5);
+        assert!(!d.end(5, &first));
+        assert!(d.running(5));
+        d.cancel(5);
+        assert!(!d.end(5, &second));
+        let third = d.begin(5);
+        assert!(d.end(5, &third) && !d.running(5));
     }
 
     #[test]

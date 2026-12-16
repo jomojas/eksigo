@@ -1162,6 +1162,7 @@ export const zh: Record<string, string> = {
   "This episode has no sentences to retell.": "这一集没有可以复述的句子。",
   "That part isn't there any more.": "这部分已经不在了。",
   "That recording isn't there any more.": "这段录音已经不在了。",
+  "The recording couldn't be deleted. Try again in a moment.": "录音无法删除，请稍后再试。",
   "A recording with feedback is kept.": "有批改的录音会一直保留。",
   "The recording isn't written down yet.": "这段录音还没有转成文字。",
   "The recording has almost no words in it. Discard it and record again, a little closer to the microphone.": "录音里几乎没有内容。放弃并重新录一次，离麦克风近一点。",
