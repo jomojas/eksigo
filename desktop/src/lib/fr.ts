@@ -693,7 +693,7 @@ export const fr: Record<string, string> = {
   "Finish paying in your browser": "Terminez le paiement dans votre navigateur",
   "Stripe's payment page opened in your browser. Eksigo AI switches on here by itself once you've paid.": "La page de paiement de Stripe s’est ouverte dans votre navigateur. Eksigo AI s’active ici toute seule une fois le paiement effectué.",
   "Continue to payment": "Continuer vers le paiement",
-  "Payment opens in your browser and is handled by Stripe. Tax may be added. Cancel any time: the AI works until the end of what you paid for.": "Le paiement s’ouvre dans votre navigateur et est géré par Stripe. Des taxes peuvent s’ajouter. Résiliez quand vous voulez : l’IA fonctionne jusqu’à la fin de la période payée.",
+  "Payment opens in your browser and is handled by Stripe. Tax is included. Cancel any time: the AI works until the end of what you paid for.": "Le paiement s’ouvre dans votre navigateur et est géré par Stripe. Les taxes sont comprises. Résiliez quand vous voulez : l’IA fonctionne jusqu’à la fin de la période payée.",
   "Yearly plan. Renews on {day}.": "Abonnement annuel. Renouvellement le {day}.",
   "Yearly plan. Ends on {day}.": "Abonnement annuel. Se termine le {day}.",
   "Monthly plan. Renews on {day}.": "Abonnement mensuel. Renouvellement le {day}.",

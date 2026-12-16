@@ -102,7 +102,7 @@ export function Plans({ eksigo, prices, onBack }: { eksigo: Eksigo; prices: NonN
         </div>
       )}
       <p className="muted" style={{ fontSize: 12, lineHeight: 1.6, marginTop: 22, paddingTop: 14, borderTop: "1px solid var(--hairline)" }}>
-        {t("Payment opens in your browser and is handled by Stripe. Tax may be added. Cancel any time: the AI works until the end of what you paid for.")}
+        {t("Payment opens in your browser and is handled by Stripe. Tax is included. Cancel any time: the AI works until the end of what you paid for.")}
         {!eksigo.agreed && (
           <>
             <br />

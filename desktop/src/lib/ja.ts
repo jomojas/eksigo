@@ -693,7 +693,7 @@ export const ja: Record<string, string> = {
   "Finish paying in your browser": "ブラウザでお支払いを完了してください",
   "Stripe's payment page opened in your browser. Eksigo AI switches on here by itself once you've paid.": "Stripe のお支払いページをブラウザで開きました。お支払いが済むと、ここで Eksigo AI が自動的にオンになります。",
   "Continue to payment": "お支払いへ進む",
-  "Payment opens in your browser and is handled by Stripe. Tax may be added. Cancel any time: the AI works until the end of what you paid for.": "お支払いはブラウザで行い、Stripe が処理します。税金が加算される場合があります。いつでも解約でき、お支払い済みの期間が終わるまで AI を使えます。",
+  "Payment opens in your browser and is handled by Stripe. Tax is included. Cancel any time: the AI works until the end of what you paid for.": "お支払いはブラウザで行い、Stripe が処理します。価格は税込みです。いつでも解約でき、お支払い済みの期間が終わるまで AI を使えます。",
   "Yearly plan. Renews on {day}.": "年額プラン。{day}に更新されます。",
   "Yearly plan. Ends on {day}.": "年額プラン。{day}に終了します。",
   "Monthly plan. Renews on {day}.": "月額プラン。{day}に更新されます。",

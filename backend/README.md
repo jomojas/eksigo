@@ -56,7 +56,7 @@ Who can use it is `access` in `config.yaml`; with `testers`, an account is switc
 3. `docker compose exec api python -m app.admin billing-setup --month 4 --year 30`
    - It makes the product, the prices, the portal and the webhook at Stripe, and keeps their IDs in `/data/stripe.json`. Safe to run again.
    - To change a price, run it with the new one. Who already has a plan keeps the old price.
-   - `--tax inclusive` makes tax part of the price. `exclusive`, the default, adds it on the payment page.
+   - Tax is part of these prices: everyone pays the same, and Stripe takes the tax of the buyer's country out of it.
 
 A refund in full, in Stripe's dashboard, also ends the plan.
 

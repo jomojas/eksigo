@@ -470,7 +470,7 @@ class Billing:
 
     # ---- making it at Stripe (python -m app.admin billing-setup)
 
-    def make(self, month: int, year: int, currency: str, tax: str, say: Callable[[str], None]) -> None:
+    def make(self, month: int, year: int, currency: str, say: Callable[[str], None]) -> None:
         """Makes what is missing at Stripe, and changes the prices when they are different. Safe to run again. Who already
         has a plan keeps the price they bought."""
         call, old = self.stripe.call, self.setup() or {}
@@ -489,9 +489,9 @@ class Billing:
             key = f"eksigo_ai_{interval}"
             found = call("GET", "prices", {"lookup_keys": [key], "active": True})["data"]
             price = found[0] if found else None
-            if not price or (price["unit_amount"], price["currency"], price["tax_behavior"]) != (amount, currency, tax):
+            if not price or (price["unit_amount"], price["currency"], price["tax_behavior"]) != (amount, currency, "inclusive"):
                 price = call("POST", "prices", {
-                    "product": PRODUCT, "unit_amount": amount, "currency": currency, "tax_behavior": tax,
+                    "product": PRODUCT, "unit_amount": amount, "currency": currency, "tax_behavior": "inclusive",  # the app says so
                     "recurring": {"interval": interval}, "lookup_key": key, "transfer_lookup_key": True})  # fmt: skip
                 say(f"made the price: {amount / 100:.2f} {currency} a {interval}")
             prices[interval] = {"id": price["id"], "amount": amount, "currency": currency}
