@@ -49,6 +49,17 @@ Optional: `EKSIGO_ALERT_WEBHOOK`, a webhook of a private Discord channel for mes
 
 Who can use it is `access` in `config.yaml`; with `testers`, an account is switched on with `ai-tester` below. The instructions to the AI are in `app/prompts.json`.
 
+## Selling Eksigo AI (once for test mode, once for real)
+
+1. **Owner:** turn on Managed Payments in Stripe (*Settings → Managed Payments*).
+2. **Owner:** put Stripe's secret key in `/opt/eab/.env` as `EKSIGO_STRIPE_KEY=`, then `docker compose up -d`. A test key (`sk_test_…`) takes only pretend money, and only from testers. For the real one, a restricted key is enough: write for Checkout Sessions, Customer portal, Products, Prices, Subscriptions and Webhook Endpoints; read for Charges, Customers, Events, Invoices and Payment Intents.
+3. `docker compose exec api python -m app.admin billing-setup --month 4 --year 30`
+   - It makes the product, the prices, the portal and the webhook at Stripe, and keeps their IDs in `/data/stripe.json`. Safe to run again.
+   - To change a price, run it with the new one. Who already has a plan keeps the old price.
+   - `--tax inclusive` makes tax part of the price. `exclusive`, the default, adds it on the payment page.
+
+A refund in full, in Stripe's dashboard, also ends the plan.
+
 ## Operator commands (on the VPS, in `/opt/eab`)
 
 ```bash
@@ -56,6 +67,7 @@ docker compose exec api python -m app.admin users
 docker compose exec api python -m app.admin plan <user_id> premium
 docker compose exec api python -m app.admin ai-tester <user_id> on
 docker compose exec api python -m app.admin ai
+docker compose exec api python -m app.admin billing-setup --month 4 --year 30
 docker compose exec api python -m app.admin backup
 ```
 

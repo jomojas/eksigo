@@ -16,6 +16,7 @@ import { deleteAccount, displayName, providerName, signIn, signOut, useAccount }
 import { syncedAgo, syncNow, useSync } from "../lib/sync";
 import { t, useUiLanguage, UI_LANGUAGES, type UiLanguage } from "../lib/i18n";
 import { SHORTCUT } from "../lib/realtalk";
+import { useAi } from "../lib/ai";
 import { AiSection } from "./AiSettings";
 
 // Settings (design D12): every section, with AI (D16). The open
@@ -238,6 +239,7 @@ function SyncRow() {
 }
 
 function SignedIn({ account }: { account: Account }) {
+  const plan = useAi().status?.eksigo?.plan;
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -266,7 +268,7 @@ function SignedIn({ account }: { account: Account }) {
             {[account.email, t("signed in with {provider}", { provider: providerName(account.provider) })].filter(Boolean).join(" · ")}
           </div>
         </div>
-        {account.plan === "premium" && <span className="badge">{t("Premium")}</span>}
+        {account.plan === "premium" && <span className="badge">Eksigo AI</span>}
       </div>
       <SyncRow />
       <div className="account-row">
@@ -285,6 +287,7 @@ function SignedIn({ account }: { account: Account }) {
           </div>
           <div id="delete-text" style={{ fontSize: 13, lineHeight: 1.5, color: "var(--ink-muted)" }}>
             {t("Your account and everything synced to it are removed from Eksigo's server, and your iPhone signs out. This can't be undone. Everything stays on this computer.")}
+            {(account.plan === "premium" || plan?.paid) && ` ${t("Your Eksigo AI plan ends at once, also the part you've already paid for.")}`}
           </div>
           <div style={{ display: "flex", gap: 8 }}>
             <button type="button" className="btn btn-danger" disabled={busy} onClick={() => run(deleteAccount)}>

@@ -22,12 +22,16 @@ Every error has the same shape:
 | 401 | `invalid_token` | An Apple or Google identity token failed its checks |
 | 402 | `trial_used_up`, `month_used_up` | Eksigo AI: the free trial, or this month's allowance, is used up |
 | 403 | `ai_off` | Eksigo AI isn't available for this account |
+| 403 | `billing_off` | This account can't buy Eksigo AI |
+| 404 | `no_plan` | There is no plan to manage |
+| 409 | `already_subscribed` | This account already has a plan |
 | 404 | `not_found` | Unknown path or item; also Google sign-in when it isn't set up |
 | 413 | `sync_full` | The account has reached the sync limit |
 | 413 | `too_long` | Eksigo AI: more text than the feature takes |
 | 429 | `busy` | Eksigo AI: two requests of this account are already running |
 | 500 | `internal` | A bug on our side |
 | 502 | `ai_failed` | The AI company couldn't answer; trying again may work |
+| 502 | `billing_failed` | Stripe couldn't be reached; trying again may work. Also when deleting an account whose plan couldn't be cancelled: the account stays |
 | 503 | `ai_paused` | Eksigo AI is paused (a limit for everyone together was reached) |
 
 ## Accounts (DESIGN.md section 8)
@@ -123,7 +127,9 @@ A device keeps records of kinds it doesn't know and doesn't send them back.
 ### `GET /v1/ai`
 What this account can still use:
 ```json
-{"available": true, "source": "plan", "state": "ready", "usedPercent": 37, "resetsAt": "2027-01-15T09:20:00Z"}
+{"available": true, "source": "plan", "state": "ready", "usedPercent": 37, "resetsAt": "2027-01-15T09:20:00Z",
+ "plan": {"interval": "year", "until": "2027-12-15T09:20:00Z", "renews": true, "paid": true},
+ "prices": {"currency": "usd", "month": 400, "year": 3000}}
 ```
 - **`available`:** `false`, alone, when Eksigo AI isn't open to this account. The app then doesn't show it.
 - **Signed out** (no `Authorization`): `state` is `sign_in` once Eksigo AI is open to everyone, before that `available` is `false`.
@@ -131,6 +137,8 @@ What this account can still use:
 - **`state`:** `ready`, `used_up`, `paused`, or `sign_in` when signed out.
 - **`usedPercent`:** 100 only when it is used up.
 - **`resetsAt`:** when the plan's next month starts; `null` for a trial, which is once per account.
+- **`plan`:** what was bought, or `null`. `renews` is `false` once it's cancelled: it ends at `until`. `paid` is `false` when the last payment didn't go through: `source` is then `trial` until it does.
+- **`prices`:** in the currency's smallest unit, before tax; `null` when this account can't buy.
 
 ### `POST /v1/ai/{feature}`
 Signed in. The app sends the learner's text; the server writes the instructions.
@@ -151,6 +159,20 @@ data: {"done": true, "ai": {"available": true, "source": "plan", "state": "ready
 - The last event has `done`, or `error` (`{"code", "message"}`) when the answer broke off: what came before it isn't complete. `ai` is the new `GET /v1/ai`.
 - Lines starting with `:` only keep the connection open while the AI thinks.
 - When the app goes away, the server still finishes and counts the request.
+
+## Paying (DESIGN.md section 6)
+
+### `POST /v1/billing/checkout`
+Signed in: `{"interval": "month"}` or `"year"`. Returns `{"url": "https://checkout.stripe.com/…"}`, the payment page to open in the browser. Only the newest one works; asking again closes the one before. The app then asks `GET /v1/ai` until `plan.paid` is `true`.
+
+### `POST /v1/billing/portal`
+Signed in. Returns `{"url": "…"}`, Stripe's page to cancel, change the card, switch between monthly and yearly, and see invoices.
+
+### `GET /v1/billing/done`
+Where Stripe's pages send the browser: a page that says to go back to Eksigo.
+
+### `POST /v1/billing/webhook`
+For Stripe only; anything without its signature is refused (`400 bad_signature`).
 
 ## Free resources (no account needed)
 

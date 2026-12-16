@@ -4,6 +4,7 @@
     docker compose exec api python -m app.admin plan <user_id> free|premium
     docker compose exec api python -m app.admin ai
     docker compose exec api python -m app.admin ai-tester <user_id> on|off
+    docker compose exec api python -m app.admin billing-setup --month 4 --year 30 [--currency usd] [--tax exclusive|inclusive]
     docker compose exec api python -m app.admin backup [--keep 14]
 """
 
@@ -12,8 +13,8 @@ import sqlite3
 import sys
 from datetime import UTC, datetime
 
-from app import ai_usage
-from app.config import Settings, get_settings
+from app import ai_usage, billing
+from app.config import Settings, get_config, get_settings
 from app.db import now_iso, open_db
 
 
@@ -27,8 +28,12 @@ def cmd_users(args, conn: sqlite3.Connection, settings: Settings) -> int:
 
 
 def cmd_plan(args, conn: sqlite3.Connection, settings: Settings) -> int:
-    """Set an account's plan by hand (before web checkout exists, DESIGN.md section 6). A plan's months count from the
-    day it's turned on."""
+    """Give an account the plan by hand, without paying. Its months count from the day it's turned on. Not for an account
+    that pays: its plan follows Stripe."""
+    if conn.execute("SELECT 1 FROM subscriptions WHERE user_id = ? AND status NOT IN ('canceled', 'incomplete_expired')",
+                    (args.user_id,)).fetchone():  # fmt: skip
+        print(f"#{args.user_id} pays through Stripe: change the plan there", file=sys.stderr)
+        return 1
     with conn:
         changed = conn.execute("UPDATE users SET plan = ? WHERE id = ?", (args.plan, args.user_id)).rowcount
         if changed:
@@ -69,6 +74,20 @@ def cmd_ai(args, conn: sqlite3.Connection, settings: Settings) -> int:
     return 0
 
 
+def cmd_billing_setup(args, conn: sqlite3.Connection, settings: Settings) -> int:
+    """Make the product, the prices, the portal and the webhook at Stripe, for the key in EKSIGO_STRIPE_KEY. Run it again
+    after changing the key (test to live) or the prices."""
+    if not settings.stripe_key:
+        print("EKSIGO_STRIPE_KEY isn't set", file=sys.stderr)
+        return 1
+    try:
+        billing.Billing(get_config(), settings).make(round(args.month * 100), round(args.year * 100), args.currency, args.tax, print)
+    except billing.StripeError as e:
+        print(f"Stripe refused: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def cmd_backup(args, conn: sqlite3.Connection, settings: Settings) -> int:
     """Consistent copy of the database (safe while the API is running). Run nightly from cron on the VPS."""
     backups = settings.data_dir / "backups"
@@ -95,6 +114,12 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
     p.add_argument("user_id", type=int)
     p.add_argument("on", choices=["on", "off"])
     p.set_defaults(func=cmd_ai_tester)
+    p = sub.add_parser("billing-setup", help="make the prices, the portal and the webhook at Stripe")
+    p.add_argument("--month", type=float, required=True, help="the monthly price, such as 4")
+    p.add_argument("--year", type=float, required=True)
+    p.add_argument("--currency", choices=["usd", "eur", "gbp"], default="usd")
+    p.add_argument("--tax", choices=["exclusive", "inclusive"], default="exclusive", help="is tax added to the price, or part of it")
+    p.set_defaults(func=cmd_billing_setup)
     p = sub.add_parser("backup", help="back up the database to <data>/backups")
     p.add_argument("--keep", type=int, default=14)
     p.set_defaults(func=cmd_backup)

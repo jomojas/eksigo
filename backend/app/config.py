@@ -98,6 +98,12 @@ class Settings:
     ai_limits: AILimits | None = None
     # A Discord webhook of a private channel: the owner's messages about AI spending. Numbers only.
     alert_webhook: str = field(default="", repr=False)
+    # Stripe's secret key, for selling Eksigo AI. A test key (sk_test_…) takes only pretend money, from testers.
+    stripe_key: str = field(default="", repr=False)
+
+    @property
+    def ai_ready(self) -> bool:
+        return bool(self.ai_key) and self.ai_limits is not None
 
     @property
     def db_path(self) -> Path:
@@ -122,6 +128,7 @@ def load_settings() -> Settings:
         ai_key=os.environ.get("EKSIGO_AI_KEY", "").strip(),
         ai_limits=_ai_limits(),
         alert_webhook=os.environ.get("EKSIGO_ALERT_WEBHOOK", "").strip(),
+        stripe_key=os.environ.get("EKSIGO_STRIPE_KEY", "").strip(),
     )
 
 

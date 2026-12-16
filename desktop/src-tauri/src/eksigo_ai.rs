@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{anyhow, bail, Context, Result};
 use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,32 @@ pub struct Allowance {
     pub used_percent: i64,
     /// When the plan's next month starts; a trial doesn't come back.
     pub resets_at: Option<String>,
+    /// What was bought, also while its last payment is missing.
+    #[serde(default)]
+    pub plan: Option<Plan>,
+    /// None: it can't be bought.
+    #[serde(default)]
+    pub prices: Option<Prices>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Plan {
+    /// "month" or "year".
+    pub interval: String,
+    /// Paid until then.
+    pub until: String,
+    /// False: cancelled, it ends on that day.
+    pub renews: bool,
+    /// False: the last payment didn't go through, so there is no AI from it for now.
+    pub paid: bool,
+}
+
+/// In cents (or the currency's own smallest unit).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Prices {
+    pub currency: String,
+    pub month: i64,
+    pub year: i64,
 }
 
 impl Allowance {
@@ -88,6 +114,45 @@ pub async fn refresh(db: &Db) -> Result<()> {
         // Signed out elsewhere: the account check at start-up signs this computer out.
         401 => keep(db, account, &Value::Null),
         _ => Ok(()),
+    }
+}
+
+/// A page of Stripe's, to open in the browser: paying ("month" or "year"), or managing the plan. `None`: there is a plan
+/// already, bought somewhere else meanwhile.
+pub async fn payment_page(db: &Db, interval: Option<&str>) -> Result<Option<String>> {
+    let token = account::token().context("Sign in to use Eksigo AI.")?;
+    let request = match interval {
+        Some(interval) => crate::podcasts::HTTP.post(format!("{}/v1/billing/checkout", *API)).json(&json!({ "interval": interval })),
+        None => crate::podcasts::HTTP.post(format!("{}/v1/billing/portal", *API)),
+    };
+    let r = request
+        .bearer_auth(token)
+        .timeout(Duration::from_secs(40))
+        .send()
+        .await
+        .map_err(|_| anyhow!("Couldn't reach the Eksigo server. Check the connection and try again."))?;
+    let status = r.status();
+    let body: Value = r.json().await.unwrap_or(Value::Null);
+    if status.is_success() {
+        return page_url(&body).map(Some);
+    }
+    match body["error"]["code"].as_str().unwrap_or("") {
+        "already_subscribed" => {
+            refresh(db).await?;
+            Ok(None)
+        }
+        "sign_in_required" => bail!("Sign in again to use Eksigo AI."),
+        _ => bail!("The payment page couldn't be opened. Try again in a moment."),
+    }
+}
+
+/// Only a web address is handed to the computer to open.
+fn page_url(body: &Value) -> Result<String> {
+    let url = body["url"].as_str().unwrap_or("");
+    if url::Url::parse(url).is_ok_and(|u| u.scheme() == "https") {
+        Ok(url.to_string())
+    } else {
+        bail!("The payment page couldn't be opened. Try again in a moment.")
     }
 }
 
@@ -206,6 +271,15 @@ mod tests {
     }
 
     #[test]
+    fn only_a_web_address_is_opened() {
+        assert_eq!(page_url(&json!({ "url": "https://checkout.stripe.com/c/pay/cs_1" })).unwrap(), "https://checkout.stripe.com/c/pay/cs_1");
+        for bad in ["file:///Applications", "http://checkout.stripe.com", "", "javascript:1"] {
+            assert!(page_url(&json!({ "url": bad })).is_err(), "{bad}");
+        }
+        assert!(page_url(&Value::Null).is_err());
+    }
+
+    #[test]
     fn the_allowance_belongs_to_one_account_and_starts_again() {
         let db = Db::open_in_memory().unwrap();
         let used_up = json!({ "available": true, "source": "plan", "state": "used_up", "usedPercent": 100, "resetsAt": "2027-01-15T10:00:00Z" });
@@ -216,6 +290,12 @@ mod tests {
         assert_eq!((a.state.as_str(), a.used_percent, a.resets_at), ("ready", 0, None));
         assert_eq!(known(&db, Some(3), at("2027-01-01T00:00:00Z")), None);
         assert_eq!(known(&db, None, at("2027-01-01T00:00:00Z")), None);
+
+        let bought = json!({ "available": true, "source": "plan", "state": "ready", "usedPercent": 0, "resetsAt": null,
+            "plan": { "interval": "year", "until": "2027-12-15T10:00:00Z", "renews": true, "paid": true }, "prices": { "currency": "usd", "month": 400, "year": 3000 } });
+        keep(&db, Some(2), &bought).unwrap();
+        let a = known(&db, Some(2), at("2027-01-01T00:00:00Z")).unwrap();
+        assert_eq!((a.plan.unwrap().interval.as_str(), a.prices.unwrap().year), ("year", 3000));
 
         keep(&db, Some(2), &json!({ "available": false })).unwrap();
         assert_eq!(known(&db, Some(2), at("2027-01-01T00:00:00Z")), None);

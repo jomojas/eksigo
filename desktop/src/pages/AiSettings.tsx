@@ -2,24 +2,40 @@
 // is used when both are set up. Accounts Eksigo AI isn't offered to only see ChatGPT.
 
 import { useEffect, useId, useState, type ReactNode } from "react";
+import { useSearchParams } from "react-router";
 import { backend, inApp, type AiModel, type AiStatus } from "../lib/backend";
-import { cancelConnect, chooseAi, connectChatGpt, disconnectChatGpt, setModel, startEksigo, useAi } from "../lib/ai";
+import { cancelBuying, cancelConnect, canUpgrade, chooseAi, connectChatGpt, disconnectChatGpt, managePlan, setModel, startEksigo, useAi } from "../lib/ai";
 import { useAccount } from "../lib/account";
-import { dayMonth } from "../lib/format";
+import { dayMonth, fullDay } from "../lib/format";
 import { t } from "../lib/i18n";
 import { MEANING_LANGUAGES, useMeaningLanguage } from "../lib/words";
 import { Icon } from "../components/Icon";
 import { SignInButtons, SignInWait } from "../components/SignIn";
+import { Plans } from "./Plans";
 
 type Eksigo = NonNullable<AiStatus["eksigo"]>;
 type ChatGpt = NonNullable<AiStatus["chatgpt"]>;
 
 export function AiSection() {
   const { status } = useAi();
+  const [params, setParams] = useSearchParams();
   const [lang] = useMeaningLanguage();
   const language = MEANING_LANGUAGES.find(([c]) => c === lang)?.[1] ?? "English";
   if (status === undefined) return null;
   const { eksigo, chatgpt } = status;
+  // Once it's paid, the plans give way to the card that says so.
+  if (params.has("plans") && eksigo?.prices && canUpgrade(status))
+    return (
+      <Plans
+        eksigo={eksigo}
+        prices={eksigo.prices}
+        onBack={() => {
+          cancelBuying();
+          setParams({ s: "ai" }, { replace: true });
+        }}
+      />
+    );
+  const onPlans = canUpgrade(status) ? () => setParams({ s: "ai", plans: "1" }, { replace: true }) : undefined;
   const both = !!eksigo?.agreed && !!chatgpt && !chatgpt.reconnect;
   return (
     <section aria-labelledby="ai" style={{ maxWidth: 680, display: "flex", flexDirection: "column" }}>
@@ -34,7 +50,7 @@ export function AiSection() {
             : t("AI explains words in their sentence when you ask, answers your questions about a sentence (like why you missed it), and reviews each episode you finish. It uses your ChatGPT plan. Only the sentence and what you typed are sent, never the audio.")}
       </p>
       <div role={both ? "radiogroup" : undefined} aria-labelledby={both ? "ai" : undefined} style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 22 }}>
-        {eksigo && <EksigoCard eksigo={eksigo} both={both} using={status.using} />}
+        {eksigo && <EksigoCard eksigo={eksigo} both={both} using={status.using} onPlans={onPlans} />}
         <ChatGptCard chatgpt={chatgpt} both={both} offered={!!eksigo} using={status.using} />
       </div>
       <p className="muted" style={{ fontSize: 12, lineHeight: 1.6, marginTop: 22, paddingTop: 14, borderTop: "1px solid var(--hairline)" }}>
@@ -96,31 +112,41 @@ function Head({ icon, title, badge, bad, text, pick, children }: {
 
 // ---------------------------------------------------------------- Eksigo AI
 
-function EksigoCard({ eksigo, both, using }: { eksigo: Eksigo; both: boolean; using: AiStatus["using"] }) {
+/** `onPlans`: a plan can be bought, at any time during the trial. */
+function EksigoCard({ eksigo, both, using, onPlans }: { eksigo: Eksigo; both: boolean; using: AiStatus["using"]; onPlans?: () => void }) {
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { agreed, source, state } = eksigo;
+  const { agreed, source, state, plan } = eksigo;
   const usedUp = state === "used_up";
   const day = eksigo.resetsAt && dayMonth(eksigo.resetsAt);
 
   // What the learner sees first: what it is, then who gets the text, then it's on.
-  const text = usedUp
-    ? source === "trial"
-      ? t("You've used up the free trial.")
-      : using === "chatgpt" && both
-        ? t("You've used this month's AI. ChatGPT is used until it starts again.")
-        : t("You've used this month's AI.")
-    : state === "paused"
-      ? t("Paused for now: it's a very busy day. Try again later.")
-      : !agreed
-        ? t(source === "plan" ? "Your plan works on this computer too." : "Nothing to set up, and no card needed.")
-        : source === "trial"
-          ? t("You're trying it free. Nothing is charged by itself.")
-          : t("It's part of your plan.");
-  const badge = !agreed ? undefined : usedUp ? t("Used up") : state === "paused" ? t("Paused") : both ? (using === "eksigo" ? t("In use") : undefined) : t(source === "trial" ? "Free trial" : "In use");
+  const unpaid = !!plan && !plan.paid;
+  const text = unpaid
+    ? t("Your last payment didn't go through. Update your card to keep using your plan.")
+    : usedUp
+      ? source === "trial"
+        ? t("You've used up the free trial.")
+        : using === "chatgpt" && both
+          ? t("You've used this month's AI. ChatGPT is used until it starts again.")
+          : t("You've used this month's AI.")
+      : state === "paused"
+        ? t("Paused for now: it's a very busy day. Try again later.")
+        : !agreed
+          ? t(source === "plan" ? "Your plan works on this computer too." : "Nothing to set up, and no card needed.")
+          : source === "trial"
+            ? t("You're trying it free. Nothing is charged by itself.")
+            : plan
+              ? t(plan.interval === "year" ? (plan.renews ? "Yearly plan. Renews on {day}." : "Yearly plan. Ends on {day}.") : plan.renews ? "Monthly plan. Renews on {day}." : "Monthly plan. Ends on {day}.", { day: fullDay(plan.until) })
+              : t("It's part of your plan.");
+  const badge = unpaid ? t("Paused") : !agreed ? undefined : usedUp ? t("Used up") : state === "paused" ? t("Paused") : both ? (using === "eksigo" ? t("In use") : undefined) : t(source === "trial" ? "Free trial" : "In use");
   const choose = () => {
     setError(null);
     chooseAi("eksigo").catch((e) => setError(String(e)));
+  };
+  const manage = () => {
+    setError(null);
+    managePlan().catch((e) => setError(String(e)));
   };
   return (
     <div className="panel ai-card" data-on={(both && using === "eksigo") || undefined}>
@@ -128,21 +154,47 @@ function EksigoCard({ eksigo, both, using }: { eksigo: Eksigo; both: boolean; us
         icon="eksigo"
         title="Eksigo AI"
         badge={badge}
-        bad={usedUp || state === "paused"}
+        bad={unpaid || usedUp || state === "paused"}
         text={text}
         pick={both ? { on: using === "eksigo", disabled: using !== "eksigo" && state !== "ready", onPick: choose } : undefined}
       >
-        {!agreed && !opening && (state === "ready" || state === "sign_in") && (
-          <button type="button" className="btn btn-primary" style={{ height: 36, padding: "0 14px" }} onClick={() => setOpening(true)}>
-            {t(source === "plan" ? "Use Eksigo AI" : "Try it free")}
-          </button>
+        {!agreed && !opening && !unpaid && (
+          <>
+            {onPlans && (
+              <button type="button" className="btn btn-ghost" style={{ height: 36 }} onClick={onPlans}>
+                {t("See plans")}
+              </button>
+            )}
+            {(state === "ready" || state === "sign_in") && (
+              <button type="button" className="btn btn-primary" style={{ height: 36, padding: "0 14px" }} onClick={() => setOpening(true)}>
+                {t(source === "plan" ? "Use Eksigo AI" : "Try it free")}
+              </button>
+            )}
+          </>
         )}
       </Head>
-      {!agreed && opening && <FirstUse signedOut={state === "sign_in"} onCancel={() => setOpening(false)} />}
-      {agreed && <Used eksigo={eksigo} day={day} />}
+      {!agreed && opening && !unpaid && <FirstUse signedOut={state === "sign_in"} onCancel={() => setOpening(false)} />}
+      {agreed && !unpaid && <Used eksigo={eksigo} day={day} />}
+      {(plan || (agreed && onPlans)) && (
+        <div className="ai-foot">
+          {plan ? (
+            <button type="button" className={plan.paid ? "btn btn-sm" : "btn btn-sm btn-primary"} onClick={manage}>
+              {t("Manage plan")}
+              <Icon name="external" size={12} />
+            </button>
+          ) : (
+            <>
+              <span className="account-row-h">{t("Want more? Upgrade any time, for new AI every month.")}</span>
+              <button type="button" className="btn btn-sm btn-primary" onClick={onPlans}>
+                {t("Upgrade")}
+              </button>
+            </>
+          )}
+        </div>
+      )}
       {error && (
         <div className="notice notice-error" role="alert" style={{ fontSize: 13 }}>
-          {error}
+          {t(error)}
         </div>
       )}
     </div>
@@ -233,7 +285,7 @@ function ChatGptCard({ chatgpt, both, offered, using }: { chatgpt: ChatGpt | nul
         text={
           chatgpt?.reconnect
             ? t("The connection to ChatGPT ended. Connect again to keep using your plan.")
-            : both
+            : both || (offered && connected)
               ? t("Uses your own plan, up to the weekly limit you set in ChatGPT.")
               : offered
                 ? t("Already pay for ChatGPT Plus or Pro? Use your plan, with nothing extra to pay. Free accounts don't work.")

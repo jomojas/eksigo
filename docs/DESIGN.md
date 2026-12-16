@@ -284,7 +284,7 @@ Only the aligned mistakes go to the AI, never the whole transcript. That keeps i
   - **Episode review** (D18), written by itself when a finished episode's review opens: a line on how it went, the mistakes grouped by the same five reasons with a few of the words and their sentence numbers, *Add these N to My words* for new words, and one thing to do next time.
   - Sent: the sentence (mistakes marked), what was typed, the sentences before and after, the episode title, and the earlier questions of the same conversation. Never the audio. The review is kept per attempt and language, so it is asked once.
   - **Later:** *Practise these sentences* from the review, which needs practising only some sentences of an episode.
-- **Eksigo AI (decided 2026-12-15; the server and the desktop part are built, open only to testers).** An optional subscription, monthly or yearly, for learners without ChatGPT Plus or Pro. Everything that is free stays free.
+- **Eksigo AI (decided 2026-12-15; the server, the desktop and the payment part are built, open only to testers).** An optional subscription, monthly or yearly, for learners without ChatGPT Plus or Pro. Everything that is free stays free.
   - **One allowance, measured by what the AI really costs.** No limits per feature: the server turns the tokens the AI company reports into money and adds them up over the plan's month. The learner sees a percentage and the day it starts again, and is never charged extra. A yearly plan has months too. Months start on the day of purchase; the 29th to 31st become the last day of a shorter month.
   - **A free trial**, a small amount once per account, without a card. All trials together have a monthly limit; after it, new trials wait for the next month.
   - **A daily limit for everyone together** protects against bugs and abuse. Trials stop first, so paying learners carry on. The credit at the AI company is prepaid, with no automatic top-up. The owner gets a message in a private Discord channel when trials pause, half a day's limit is used, the day's limit is reached or the credit is low: numbers only.
@@ -296,8 +296,16 @@ Only the aligned mistakes go to the AI, never the whole transcript. That keeps i
     - **Before the first use** a sentence says who gets the text (our server and DeepSeek, an AI company in China). *Continue* agrees to it, or the Apple and Google buttons when signed out. Remembered per account and computer; nothing is sent before.
     - **Used up or paused:** the app never switches by itself the first time. *Use ChatGPT instead* lets ChatGPT fill in until Eksigo AI starts again; the app then goes back by itself, and fills in without asking the next time.
     - **Not offered, not mentioned:** when the server doesn't offer Eksigo AI to this account, Settings › AI shows only ChatGPT. Signed-out learners see Eksigo AI once `access` is `everyone`.
-    - Texts about a feature say "the AI"; ChatGPT is named only where it is really meant. The plans and *Manage plan* come with the payment step.
+    - Texts about a feature say "the AI"; ChatGPT is named only where it is really meant. *Manage plan* opens Stripe's page.
   - **Payment:** Stripe with Managed Payments, which is the seller and handles VAT and sales tax. Not sold in mainland China, where Stripe doesn't offer it and AI services have their own rules. Cancelling keeps the AI until the paid time ends; a full refund within 14 days of the first payment; deleting the account cancels the plan first.
+    - **It can be bought at any time (decided 2026-12-15),** also in the middle of the free trial: *Upgrade* in Settings › AI, then the plans page, then Stripe's page in the browser. The app switches to Eksigo AI by itself once it's paid.
+    - **Stripe is the truth.** A webhook, the page after paying, or a paid period that is over only says that something may have changed: the server then reads the subscription from Stripe and stores it as it is. So events may come twice, late or in the wrong order. Every hour it asks Stripe for the events that never arrived. When Stripe can't be reached at all, a cancelled plan still ends on its day, and one that renews a week after it.
+    - **Nobody pays twice:** one payment page is open per account, and opening another closes it. A second plan that turns up anyway is cancelled, and the owner gets a message.
+    - **A renewal that isn't paid** stops the AI until it is; Stripe tries the card again, and the app offers *Manage plan* to change it.
+    - **Money given back** for the current period (a refund in full, a lost dispute) ends the plan at once.
+    - **Deleting the account** cancels at Stripe first. If Stripe can't be reached, the account stays and the learner is told.
+    - **What Stripe gets from us:** the account's number, nothing else. What we keep: Stripe's IDs, the plan and until when it's paid. Never a card, an address or an e-mail.
+    - **Test mode:** with a test key only testers can buy, so a pretend card never gives a real learner a plan. With the real key, plans bought with pretend money are forgotten.
   - **Who can use it** is a setting on the server (`access`: off, testers, everyone), without an app release.
 - **Eksigo AI is sold only on the web**, not in the iPhone app:
   - All AI is on the desktop now, and one payment channel means one webhook and one refund flow.

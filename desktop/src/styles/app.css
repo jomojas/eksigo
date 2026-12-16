@@ -1904,6 +1904,25 @@ body.watch-full .statusbar {
   outline: none;
   box-shadow: var(--focus-ring);
 }
+.ai-plan {
+  cursor: pointer;
+}
+.ai-plan .ai-radio {
+  margin-top: 4px;
+}
+.ai-price {
+  font: 600 16px/1.4 var(--font-display);
+  letter-spacing: -0.2px;
+  color: var(--ink);
+}
+.ai-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
 .ai-used {
   appearance: none;
   display: block;

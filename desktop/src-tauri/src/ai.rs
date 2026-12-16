@@ -1345,7 +1345,7 @@ mod tests {
     fn one_ai_is_in_use_at_a_time() {
         let eksigo = |state: &str, agreed| EksigoStatus {
             agreed,
-            allowance: Allowance { source: "trial".into(), state: state.into(), used_percent: 0, resets_at: None },
+            allowance: Allowance { source: "trial".into(), state: state.into(), used_percent: 0, resets_at: None, plan: None, prices: None },
         };
         let (ready, gone, new) = (eksigo("ready", true), eksigo("used_up", true), eksigo("ready", false));
         let mut s = Stored::default();

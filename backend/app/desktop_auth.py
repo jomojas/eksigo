@@ -11,7 +11,6 @@ Apple and Google sign in on the web only to an https address they know, so the b
 
 import base64
 import hashlib
-import html
 import json
 import logging
 import secrets
@@ -24,6 +23,7 @@ import jwt
 from app import auth, http
 from app.config import Config, Settings
 from app.errors import APIError
+from app.pages import page
 
 log = logging.getLogger("api")
 
@@ -216,41 +216,9 @@ def revoke_apple(cfg: Config, settings: Settings, user: sqlite3.Row) -> None:
 
 
 def done_page(ok: bool, provider: str | None) -> str:
-    """Matches the app's look (design D15). Light or dark follows the computer."""
     name = NAMES.get(provider or "")
     if ok:
-        title, text = "You're signed in", "Go back to Eksigo; it's already carrying on. You can close this tab."
-        mark = '<path d="M4 12l5 5L20 6"/>'
-    else:
-        title = "Signing in didn't work"
-        who = f"{name} didn't confirm the sign-in" if name else "The sign-in didn't finish"
-        text = f"{who}, or it took too long. Go back to Eksigo and try again."
-        mark = '<path d="M6 6l12 12M18 6L6 18"/>'
-    foot = f'<p class="foot">Signed in with {name}</p>' if ok and name else ""
-    return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{html.escape(title, quote=False)} · Eksigo</title>
-<style>
-:root{{--canvas:#fcfcfd;--surface-2:#efeff2;--hairline-strong:#d2d2d9;--ink:#121316;--ink-muted:#3a3d44;--ink-tertiary:#9a9da5;
---ok:#1f8a3a;--bad:#d33f45;color-scheme:light dark}}
-@media (prefers-color-scheme:dark){{:root{{--canvas:#010102;--surface-2:#141516;--hairline-strong:#34343a;--ink:#f7f8f8;
---ink-muted:#d0d6e0;--ink-tertiary:#62666d;--ok:#27a644;--bad:#eb5757}}}}
-body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--canvas);
-color:var(--ink-muted);font-family:Inter,-apple-system,system-ui,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}}
-main{{max-width:440px;padding:24px 16px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:14px}}
-.ws{{font:600 18px/1 inherit;letter-spacing:-0.3px;color:var(--ink);padding-bottom:18px}}
-.mark{{width:52px;height:52px;border-radius:9999px;display:flex;align-items:center;justify-content:center;
-background:var(--surface-2);border:1px solid var(--hairline-strong);color:var(--{"ok" if ok else "bad"})}}
-h1{{margin:0;font-size:28px;line-height:1.2;font-weight:600;letter-spacing:-0.7px;color:var(--ink)}}
-p{{margin:0;font-size:15px;line-height:1.55}}
-.foot{{font-size:12px;color:var(--ink-tertiary);margin-top:18px}}
-</style></head>
-<body><main>
-<div class="ws">Eksigo</div>
-<div class="mark"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{mark}</svg></div>
-<h1>{html.escape(title, quote=False)}</h1>
-<p>{html.escape(text, quote=False)}</p>
-{foot}
-</main></body></html>"""
-
+        return page(True, "You're signed in", "Go back to Eksigo; it's already carrying on. You can close this tab.",
+                    f"Signed in with {name}" if name else "")  # fmt: skip
+    who = f"{name} didn't confirm the sign-in" if name else "The sign-in didn't finish"
+    return page(False, "Signing in didn't work", f"{who}, or it took too long. Go back to Eksigo and try again.")

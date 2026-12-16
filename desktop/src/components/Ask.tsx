@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router";
-import { chatGptCanFillIn, chooseAi, problemText, saveWordFrom, SETTINGS_AI, useAi } from "../lib/ai";
+import { chatGptCanFillIn, chooseAi, canUpgrade, problemText, saveWordFrom, SETTINGS_AI, SETTINGS_PLANS, useAi } from "../lib/ai";
 import { aiProblem, backend, type AiMessage, type AiProblem, type AiStatus, type Reason, type WhyItem } from "../lib/backend";
 import { useMeaningLanguage } from "../lib/words";
 import { Icon, type IconName } from "./Icon";
@@ -61,6 +61,19 @@ export function AiWayOut({ problem, onRetry, onLeave }: { problem: AiProblem; on
   const navigate = useNavigate();
   const { kind } = problem;
   if ((kind === "monthUsedUp" || kind === "trialUsedUp" || kind === "paused") && chatGptCanFillIn(status)) return <UseChatGpt onDone={onRetry} />;
+  if (kind === "trialUsedUp" && canUpgrade(status))
+    return (
+      <button
+        type="button"
+        className="btn btn-sm btn-primary"
+        onClick={() => {
+          onLeave?.();
+          navigate(SETTINGS_PLANS);
+        }}
+      >
+        {t("See plans")}
+      </button>
+    );
   if (kind === "limit")
     return (
       <button type="button" className="btn btn-sm" onClick={() => backend.manageUsage()}>
