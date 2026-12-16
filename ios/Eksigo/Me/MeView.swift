@@ -162,7 +162,10 @@ struct AccountView: View {
                 }
             }
         } message: {
-            Text("Your words, practice and listening are removed from the server and from sync on every device. What's on this phone stays here.")
+            // The plan is bought on the computer.
+            Text([L("Your words, practice and listening are removed from the server and from sync on every device. What's on this phone stays here."),
+                  account.user?.plan == "premium" ? L("Your Eksigo AI plan ends at once, also the part you've already paid for.") : nil]
+                .compactMap { $0 }.joined(separator: " "))
         }
     }
 

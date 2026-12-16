@@ -30,14 +30,26 @@ final class ClipPlayer {
         playing = id
     }
 
-    /// Episodes (by address) whose file here isn't the computer's: an ad-inserting podcast serves another file, where
-    /// the sentence is somewhere else, so it isn't played at all.
-    private(set) var otherFile: Set<String> = []
-    /// Addresses checked: true when they serve the computer's file.
-    @ObservationIgnored private var checked: [String: Bool] = [:]
+    /// An episode's file as the computer had it. Two words from one address can come from two different files, each
+    /// with other ads in it.
+    private struct File: Hashable {
+        let address: String
+        let bytes: Int64
+
+        init?(_ context: WordContext) {
+            guard let address = context.audioUrl, let bytes = context.bytes, bytes > 0 else { return nil }
+            (self.address, self.bytes) = (address, bytes)
+        }
+    }
+
+    /// The computer's files that aren't what their address serves here: an ad-inserting podcast serves another file,
+    /// where the sentence is somewhere else, so it isn't played at all.
+    private var otherFile: Set<File> = []
+    /// The size of the file each address serves, once checked.
+    @ObservationIgnored private var sizes: [String: Int64] = [:]
 
     /// The sentence can play here, as far as is known yet.
-    func canPlay(_ context: WordContext) -> Bool { context.playable && !otherFile.contains(context.audioUrl ?? "") }
+    func canPlay(_ context: WordContext) -> Bool { context.playable && !(File(context).map(otherFile.contains) ?? false) }
 
     /// Plays a word's sentence from the same file the computer had: the download when its size matches, else the
     /// stream once its size is checked. A different file isn't played; `otherFile` tells the screen.
@@ -45,15 +57,15 @@ final class ClipPlayer {
         guard canPlay(context), let address = context.audioUrl, let url = URL(string: address) else { return }
         let id = "\(address)|\(context.idx)"
         let (start, end) = (context.sentenceStartMs, context.sentenceEndMs)
-        guard let want = context.bytes, want > 0 else {
+        guard let file = File(context) else {
             // A computer that doesn't send sizes yet: as before.
             return play(center?.download(of: episode(url))?.url ?? url, from: start, to: end, rate: rate, id: id)
         }
-        if let d = center?.download(of: episode(url)), d.bytes == want {
+        if let d = center?.download(of: episode(url)), d.bytes == file.bytes {
             return play(d.url, from: start, to: end, rate: rate, id: id)
         }
-        if let same = checked[address] {
-            return same ? play(url, from: start, to: end, rate: rate, id: id) : refuse(address)
+        if let size = sizes[address] {
+            return size == file.bytes ? play(url, from: start, to: end, rate: rate, id: id) : refuse(file)
         }
         // What played before stops now; this one starts once its file is checked, unless something else came first.
         stop()
@@ -62,28 +74,28 @@ final class ClipPlayer {
         pending = Task {
             let size = await sizeOf(url)
             // Unknown (no connection, a server that won't say): try it rather than refuse.
-            let same = size.map { $0 == want } ?? true
-            if size != nil { checked[address] = same }
+            let same = size.map { $0 == file.bytes } ?? true
+            if let size { sizes[address] = size }
             guard !Task.isCancelled, mine == request else { return }
             pending = nil
-            same ? play(url, from: start, to: end, rate: rate, id: id) : refuse(address)
+            same ? play(url, from: start, to: end, rate: rate, id: id) : refuse(file)
         }
     }
 
     /// Checks, all at once, which of these sentences' episodes serve the computer's file here, so a review knows
     /// before it starts which sentences it can play. No answer counts as can't: the card then doesn't need the sound.
     func prepare(_ contexts: [WordContext]) async {
-        var wanted: [String: Int64] = [:]
+        var wanted: Set<File> = []
         for c in contexts where canPlay(c) {
-            guard let address = c.audioUrl, let url = URL(string: address), let want = c.bytes, want > 0, checked[address] == nil else { continue }
-            if let d = center?.download(of: episode(url)), d.bytes == want { continue }
-            wanted[address] = want
+            guard let file = File(c), let url = URL(string: file.address) else { continue }
+            if let d = center?.download(of: episode(url)), d.bytes == file.bytes { continue }
+            wanted.insert(file)
         }
-        guard !wanted.isEmpty else { return }
+        let unknown = Set(wanted.map(\.address)).subtracting(sizes.keys)
         let sizeOf = sizeOf
-        let sizes = await withTaskGroup(of: (String, Int64?).self) { group in
+        let found = await withTaskGroup(of: (String, Int64?).self) { group in
             // A few at a time, not every episode at once.
-            var addresses = wanted.keys.makeIterator()
+            var addresses = unknown.makeIterator()
             func next() -> Bool {
                 guard let address = addresses.next() else { return false }
                 group.addTask { (address, await sizeOf(URL(string: address)!)) }
@@ -99,15 +111,13 @@ final class ClipPlayer {
             }
             return out
         }
-        for (address, size) in sizes {
-            if let size { checked[address] = size == wanted[address] }
-            if size != wanted[address] { otherFile.insert(address) }
-        }
+        for case let (address, size?) in found { sizes[address] = size }
+        for file in wanted where sizes[file.address] != file.bytes { otherFile.insert(file) }
     }
 
-    private func refuse(_ address: String) {
+    private func refuse(_ file: File) {
         stop()
-        otherFile.insert(address)
+        otherFile.insert(file)
     }
 
     private func episode(_ url: URL) -> PodcastEpisode { PodcastEpisode(audioUrl: url, title: "", summary: "", showTitle: "") }

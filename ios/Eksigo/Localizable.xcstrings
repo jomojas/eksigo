@@ -12680,6 +12680,41 @@
         }
       }
     },
+    "Your Eksigo AI plan ends at once, also the part you've already paid for." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu plan de Eksigo AI termina de inmediato, también la parte que ya pagaste."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre abonnement Eksigo AI prend fin immédiatement, y compris la période déjà payée."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eksigo AI のプランは、お支払い済みの期間が残っていてもすぐに終了します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eksigo AI 요금제는 이미 결제한 남은 기간까지 포함해 즉시 종료됩니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Eksigo AI 套餐会立即结束，包括已付费但未用完的部分。"
+          }
+        }
+      }
+    },
     "Your words, practice and listening are removed from the server and from sync on every device. What's on this phone stays here." : {
       "extractionState" : "manual",
       "localizations" : {

@@ -158,7 +158,7 @@ final class RecordStore {
             let id = SyncRecord.id("day", key)
             if let r = byId[id] {
                 r.data = encoded
-                r.changedAt = Self.nowMs()
+                r.changedAt = max(Self.nowMs(), r.changedAt + 1) // also when the phone's clock was put back
                 r.dirty = true
             } else {
                 let r = SyncRecord(kind: "day", key: key, data: encoded, changedAt: Self.nowMs(), dirty: true)

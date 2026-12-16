@@ -39,6 +39,32 @@ struct ClipPlayerTests {
         #expect(clips.playing == "https://example.com/fast.mp3|1")
         clips.stop()
     }
+
+    /// Two words from one address, saved from two different files (other ads): only the one whose file it still is.
+    @Test func eachSentenceNeedsItsOwnFile() async throws {
+        let clips = Self.player()
+        var other = Self.sentence("fast")
+        other.bytes = 2000
+        await clips.prepare([Self.sentence("fast"), other])
+        #expect(clips.canPlay(Self.sentence("fast")) && !clips.canPlay(other))
+
+        let later = Self.player()
+        await later.prepare([Self.sentence("fast")])
+        later.play(other)
+        #expect(later.playing == nil && !later.canPlay(other) && later.canPlay(Self.sentence("fast")))
+    }
+}
+
+/// What tells two episodes apart.
+struct EpisodeKeyTests {
+    func key(_ url: String) -> String { PodcastEpisode(audioUrl: URL(string: url)!, title: "", summary: "", showTitle: "").key }
+
+    @Test func theQueryCountsOnlyWhereThePathNamesNoFile() {
+        #expect(key("https://f.example/1.mp3?updated=5") == "https://f.example/1.mp3")
+        #expect(key("https://f.example/audio?episode=1&utm_source=x") == "https://f.example/audio?episode=1")
+        #expect(key("https://f.example/audio?episode=1") != key("https://f.example/audio?episode=2"))
+        #expect(key("https://f.example/audio?source=feed") == "https://f.example/audio")
+    }
 }
 
 /// An episode played to the end, or marked played, plays again from the beginning.

@@ -69,7 +69,7 @@ const privacyEn: Doc = {
     {
       h: "7. What the apps download",
       p: [
-        "Podcast audio and artwork come straight from their publishers' servers, which see your IP address, as with any podcast app. Searching uses Apple's public podcast directory. The speech model and phrase translator come from Hugging Face (or its mirror, hf-mirror.com), dictionaries from our server, and desktop updates from GitHub. None of these requests include your account.",
+        "Podcast audio comes straight from its publishers' servers, which see your IP address, as with any podcast app. So does artwork on the computer. The iPhone app asks our server for artwork first, since some publishers can't be reached everywhere; our server fetches and keeps a small copy of the picture, and the request is in the server logs like any other. If that doesn't work, the phone asks the publisher. Searching uses Apple's public podcast directory. The speech model and phrase translator come from Hugging Face (or its mirror, hf-mirror.com), dictionaries from our server, and desktop updates from GitHub. None of these requests include your account.",
       ],
     },
     {
@@ -163,7 +163,7 @@ const privacyZh: Doc = {
     },
     {
       h: "7. App 会下载的内容",
-      p: ["播客的音频和封面直接从发布方的服务器下载，这些服务器可以看到你的 IP 地址，和其他播客 App 一样。搜索播客使用 Apple 的公开播客目录。语音模型和短语翻译器从 Hugging Face（或其镜像 hf-mirror.com）下载，词典从我们的服务器下载，桌面版的更新从 GitHub 下载。这些请求都不包含你的账户。"],
+      p: ["播客的音频直接从发布方的服务器下载，这些服务器可以看到你的 IP 地址，和其他播客 App 一样；电脑上的封面也是如此。有些发布方的服务器并非在所有地方都能访问，所以 iPhone App 会先向我们的服务器请求封面：我们的服务器会下载并保存一张缩小的图片，这个请求和其他请求一样会出现在服务器日志里。如果不成功，手机会直接向发布方请求。搜索播客使用 Apple 的公开播客目录。语音模型和短语翻译器从 Hugging Face（或其镜像 hf-mirror.com）下载，词典从我们的服务器下载，桌面版的更新从 GitHub 下载。这些请求都不包含你的账户。"],
     },
     {
       h: "8. 服务器日志",

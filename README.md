@@ -66,7 +66,7 @@ The screenshots show sample data.
 
 ## iPhone app (coming soon)
 
-Listen on your iPhone by day, and dictate on your computer at night. The iPhone app is a podcast player that also plays back the sentences you missed and lets you practise your words in spare minutes. Sign in on both, and your words, missed sentences and progress stay in step.
+Listen on your iPhone by day, and dictate on your computer at night. The iPhone app is a podcast player that also shows the sentences you missed and lets you practise your words in spare minutes. Sign in on both, and your words, missed sentences and progress stay in step.
 
 <p align="center">
   <img src="docs/images/iphone-words.webp" width="260" alt="Words on the iPhone: five words to practise, each with its sentence">

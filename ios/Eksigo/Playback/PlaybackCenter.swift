@@ -35,6 +35,8 @@ final class PlaybackCenter {
     @ObservationIgnored private let log = Logger(subsystem: "com.eksigo.app", category: "playback")
     /// Called when playback pauses, to sync the listening soon.
     @ObservationIgnored var onPause: (() -> Void)?
+    /// Called before an episode plays, so a sentence being played stops.
+    @ObservationIgnored var onPlay: (() -> Void)?
 
     init(settings: AppSettings, store: RecordStore, context: ModelContext) {
         self.settings = settings
@@ -71,6 +73,7 @@ final class PlaybackCenter {
 
     /// Plays an episode from where it was left (or from `at`). It leaves Up Next if it was there.
     func play(_ episode: PodcastEpisode, at time: Double? = nil, saveCurrent: Bool = true) {
+        onPlay?()
         let record = Store.record(for: episode, in: context)
         removeFromQueue(episode.key)
         if self.episode?.key != episode.key {
@@ -115,6 +118,7 @@ final class PlaybackCenter {
     func resume() {
         resumeAfterInterruption = false
         guard let episode else { return }
+        onPlay?()
         mode = .episode
         let record = Store.record(for: episode, in: context)
         let url = localFile(record) ?? episode.audioUrl

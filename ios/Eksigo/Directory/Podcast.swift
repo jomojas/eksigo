@@ -17,7 +17,8 @@ nonisolated struct PodcastShow: Codable, Hashable, Identifiable, Sendable {
 }
 
 /// An episode from an RSS feed or Apple's episode search. `key` identifies it everywhere on the phone
-/// (progress, queue, history): the audio URL without its query string, which tracking prefixes change.
+/// (progress, queue, history): the audio URL without its query string, which tracking prefixes change. Only where the
+/// path names no audio file (`/audio?episode=2`) can the query be what tells two episodes apart: then it stays.
 nonisolated struct PodcastEpisode: Codable, Hashable, Identifiable, Sendable {
     var id: String { key }
     let audioUrl: URL
@@ -37,9 +38,19 @@ nonisolated struct PodcastEpisode: Codable, Hashable, Identifiable, Sendable {
 
     var key: String {
         var c = URLComponents(url: audioUrl, resolvingAgainstBaseURL: false)
-        c?.query = nil
+        let file = (c?.path ?? "").lowercased()
+        if Self.extensions.contains(where: file.hasSuffix) {
+            c?.query = nil
+        } else {
+            let meaning = (c?.queryItems ?? []).filter { !Self.tracking.contains($0.name.lowercased()) && !$0.name.lowercased().hasPrefix("utm_") }
+            c?.queryItems = meaning.isEmpty ? nil : meaning
+        }
         return c?.string ?? audioUrl.absoluteString
     }
+
+    private static let extensions = [".mp3", ".m4a", ".aac", ".mp4", ".m4b", ".m4v", ".mov", ".ogg", ".opus", ".wav"]
+    /// Where a listener came from, not which episode.
+    private static let tracking: Set<String> = ["aid", "dest-id", "source", "src", "ref", "from", "updated", "feed", "_"]
 
     var artwork: URL? { artworkUrl ?? showArtworkUrl }
 }

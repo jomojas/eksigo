@@ -35,7 +35,7 @@ missed words, Up Next (order, no repeats, kept between launches), and how a tran
 | `Review/` | FSRS (a port of rs-fsrs), the review rules, the swipe-card practice |
 | `Listen/` | The Listen tab, the missed-sentence list |
 | `Library/` | The Library tab: Up Next, downloads, missed sentences, history, the shows you follow |
-| `Playback/` | `PlaybackCenter` (episodes and missed sentences on one `AVPlayer`, Up Next, downloads, lock screen), the players, the Up Next list, transcripts made on the phone (`Transcripts.swift`, Apple's `SpeechAnalyzer`) |
+| `Playback/` | `PlaybackCenter` (episodes on one `AVPlayer`, Up Next, downloads, lock screen), the players, the Up Next list, transcripts made on the phone (`Transcripts.swift`, Apple's `SpeechAnalyzer`) |
 | `Discover/`, `Directory/` | The Search tab, show and episode pages; Apple's directory and charts, RSS, the learners list |
 | `Me/` | Me, the Words tab, a word, History, Progress, Settings, Downloads, Account |
 | `Account/` | Sign in with Apple and Google, the session token in the Keychain |
@@ -46,9 +46,8 @@ missed words, Up Next (order, no repeats, kept between launches), and how a tran
   practice and practice days. The phone keeps each record as it came, so fields it doesn't know survive its changes.
 - The phone makes `listen` records (the latest listen to each episode), `review` records and `day` records for its own
   listening and review time. In a `word` it changes only the card, due date and level, and the sentence's `practisedAt`.
-- A missed sentence plays from the phone's download when it is the computer's file (the size in `missed.bytes`), else
-  from the stream; a download that differs shows the text only. Episodes with missed sentences download by themselves
-  on Wi-Fi.
+- Missed sentences are a list to read. A saved word's sentence plays from the phone's download when it is the
+  computer's file (the size in its `bytes`), else from the stream when that is the same file; otherwise it isn't played.
 - Up Next stays on the phone (UserDefaults): the computer has no queue to share it with.
 - Sync runs when the app opens or goes to the background, a few seconds after a review or a pause, and every ten
   minutes while it is open.

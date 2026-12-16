@@ -2,7 +2,7 @@
 
 An open-source English listening practice system for learners (Chinese speakers first; the interface also in Japanese, Korean, Spanish and French):
 - **Desktop app (Windows and Mac): dictation.** At night, the learner settles in and dictates an episode they listened to that day, sentence by sentence, then reviews their mistakes. Transcription runs on the computer, so the core is free.
-- **iPhone app: listening companion.** By day, a free podcast player. It also plays back last night's missed sentences and reviews saved words.
+- **iPhone app: listening companion.** By day, a free podcast player. It also shows last night's missed sentences and reviews saved words.
 - **Server:** accounts, sync of small text between the two, and an optional paid service, Eksigo AI, for learners without a ChatGPT plan.
 
 Status: redesigned 2026-11-10. The previous design (Breakdown on the iPhone, built until 2026-11-08) lives in the private repository `jomojas/english-audio-breakdown` (tag `v1-breakdown`, design in its `docs/archive/DESIGN-v1.md`). This repository starts fresh: v1 code is copied over only where it still fits (section 13, step 1). Decisions go here before any code is written.
@@ -245,7 +245,7 @@ Checking a typed translation needs an LLM, so it can only come later, as an AI f
 | My words, history, progress, streaks | Local |
 | Ad skipping, library management | Local |
 | Sync with the phone | Our server, small amounts of text (section 7). Free, because the phone needs it |
-| Phone: missed-sentence playlist, spaced-repetition word review | On the phone |
+| Phone: missed sentences, spaced-repetition word review | On the phone |
 
 **AI features (the learner's ChatGPT plan, or Eksigo AI):**
 
@@ -381,10 +381,7 @@ Free, with no AI and no in-app purchase. Built 2026-11-13 from the canvas (P01â€
   - **Transcripts (2026-11-29):** the player has a **Read along** card (like Spotify's lyrics): a window of fixed height and one type size where sentences, each under its time, come in at the bottom and leave at the top a line at a time, the words lighting up as they're said; *Replay sentence*, a tap on a sentence plays from it, and the corner button opens the whole transcript. Written on the iPhone by Apple's on-device speech recognition (iOS 26 and later; nothing leaves the phone), from the episode's own download, so the times match that copy whatever ads it has. A streamed episode downloads by itself on Wi-Fi (not on cellular or in Low Data Mode) and playback moves to the download; on cellular the player offers *Download*. Kept next to the download and removed with it. Before iOS 26, or where Apple has no English model, the player is as before.
   - **Player layout (2026-12-01):** the first screen is the cover as big as fits, the title, the time bar, the play buttons and the labelled row (Speed, Sleep, Up Next, AirPlay, More) right below them, with even gaps. The Read along card, what plays next and the notes follow directly underneath (no empty space pushing the row to the bottom of the screen).
   - **Up Next:** add from an episode page, by swiping an episode left, or by holding it. Episodes play in the order added; each leaves the list when it starts; with the list empty, playback stops after the current episode ("sleep at the end of the episode" also stops it). Shown in Listen (the next three) and as a sheet from the player (reorder, remove, clear). Kept on the phone only: the desktop has no queue.
-- **Missed-sentence playlist:** last night's mistakes, played back to back with their text, for the commute. How the phone finds the sentence in its own copy:
-  1. **The file matches:** play the exact timestamps. This is common for podcasts without inserted ads. Built as a size check: the phone's download has the size the computer's had (`missed.bytes`); with no download yet, the stream plays. Episodes with missed sentences download by themselves on Wi-Fi (Settings, on by default).
-  2. **The hash differs:** search the phone's copy near the expected time with a small audio fingerprint of the sentence (about 3 seconds, about 100 bytes, synced with the sentence). Added later.
-  3. **No match, or the episode is not on the phone:** show the text and what was typed, without audio.
+- **Missed sentences to read:** last night's mistakes as a list, each with the missed words marked and what was typed. Playing them on the phone was built and taken out again (the timing is wrong when a podcast puts other ads in each download); listening to them again is for the computer. A saved word's sentence does play, but only from the same file the computer had, by its size.
 - **Word review with spaced repetition:** cards from the desktop sessions, each with its original sentence and audio (FSRS scheduling, on the phone).
   - Built as recall (the sentence plays with the word as a gap, then the answer and Again/Hard/Good/Easy) and, for new words, pick the meaning from four. No typing on the phone. The rules are the desktop's: due words first, at most 10 new a day and 20 a session, a missed word once more at the end. FSRS is a port of the desktop's rs-fsrs, tested against it.
 - **My words, history and progress**, view only.
