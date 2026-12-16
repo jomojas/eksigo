@@ -587,18 +587,19 @@ def test_nothing_private_in_the_log(client, learner, stripe, caplog):
 def test_setup_makes_what_is_missing_once(on, cfg, stripe):
     (on.data_dir / "stripe.json").unlink()
     b, said = billing.Billing(cfg, on, httpx.MockTransport(stripe)), []
-    b.make(400, 3000, "usd", "exclusive", said.append)
+    b.make(400, 3000, "usd", said.append)
     first = b.setup()
     assert first["prices"]["year"] == {"id": "price_1", "amount": 3000, "currency": "usd"} and first["webhook_secret"] == "whsec_test"
+    assert {p["tax_behavior"] for p in stripe.made} == {"inclusive"}, "the app says that tax is included"
     assert (on.data_dir / "stripe.json").stat().st_mode & 0o777 == 0o600
     assert not any("whsec" in s for s in said) and "test mode" in said[-1]
-    b.make(400, 3000, "usd", "exclusive", said.append)
+    b.make(400, 3000, "usd", said.append)
     assert b.setup() == first and len(stripe.made) == 2 and len(stripe.hooks) == 1
-    b.make(500, 3000, "usd", "exclusive", said.append)
+    b.make(500, 3000, "usd", said.append)
     assert b.setup()["prices"]["month"]["amount"] == 500 and len(stripe.made) == 3
     # The file was lost: the webhook is made again, because its secret is given only once.
     (on.data_dir / "stripe.json").unlink()
-    b.make(500, 3000, "usd", "exclusive", said.append)
+    b.make(500, 3000, "usd", said.append)
     assert len(stripe.hooks) == 1 and len(stripe.made) == 3
 
 

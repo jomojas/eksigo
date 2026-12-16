@@ -693,7 +693,7 @@ export const ko: Record<string, string> = {
   "Finish paying in your browser": "브라우저에서 결제를 완료하세요",
   "Stripe's payment page opened in your browser. Eksigo AI switches on here by itself once you've paid.": "Stripe 결제 페이지가 브라우저에서 열렸습니다. 결제하면 여기에서 Eksigo AI가 자동으로 켜집니다.",
   "Continue to payment": "결제하러 가기",
-  "Payment opens in your browser and is handled by Stripe. Tax may be added. Cancel any time: the AI works until the end of what you paid for.": "결제는 브라우저에서 진행되며 Stripe가 처리합니다. 세금이 추가될 수 있습니다. 언제든 해지할 수 있고, 결제한 기간이 끝날 때까지 AI를 쓸 수 있습니다.",
+  "Payment opens in your browser and is handled by Stripe. Tax is included. Cancel any time: the AI works until the end of what you paid for.": "결제는 브라우저에서 진행되며 Stripe가 처리합니다. 세금이 포함된 가격입니다. 언제든 해지할 수 있고, 결제한 기간이 끝날 때까지 AI를 쓸 수 있습니다.",
   "Yearly plan. Renews on {day}.": "연간 요금제. {day}에 갱신됩니다.",
   "Yearly plan. Ends on {day}.": "연간 요금제. {day}에 종료됩니다.",
   "Monthly plan. Renews on {day}.": "월간 요금제. {day}에 갱신됩니다.",

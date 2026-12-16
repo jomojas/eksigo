@@ -138,7 +138,7 @@ What this account can still use:
 - **`usedPercent`:** 100 only when it is used up.
 - **`resetsAt`:** when the plan's next month starts; `null` for a trial, which is once per account.
 - **`plan`:** what was bought, or `null`. `renews` is `false` once it's cancelled: it ends at `until`. `paid` is `false` when the last payment didn't go through: `source` is then `trial` until it does.
-- **`prices`:** in the currency's smallest unit, before tax; `null` when this account can't buy.
+- **`prices`:** in the currency's smallest unit, tax included; `null` when this account can't buy.
 
 ### `POST /v1/ai/{feature}`
 Signed in. The app sends the learner's text; the server writes the instructions.

@@ -757,7 +757,7 @@ export const zh: Record<string, string> = {
   "Finish paying in your browser": "请在浏览器中完成付款",
   "Stripe's payment page opened in your browser. Eksigo AI switches on here by itself once you've paid.": "Stripe 的付款页面已在浏览器中打开。付款后，Eksigo AI 会在这里自动开启。",
   "Continue to payment": "前往付款",
-  "Payment opens in your browser and is handled by Stripe. Tax may be added. Cancel any time: the AI works until the end of what you paid for.": "付款在浏览器中进行，由 Stripe 处理，可能会加收税费。可随时取消：AI 可以用到已付费的时间结束。",
+  "Payment opens in your browser and is handled by Stripe. Tax is included. Cancel any time: the AI works until the end of what you paid for.": "付款在浏览器中进行，由 Stripe 处理，价格已含税。可随时取消：AI 可以用到已付费的时间结束。",
   "Yearly plan. Renews on {day}.": "年付套餐。将于{day}续费。",
   "Yearly plan. Ends on {day}.": "年付套餐。将于{day}结束。",
   "Monthly plan. Renews on {day}.": "月付套餐。将于{day}续费。",
