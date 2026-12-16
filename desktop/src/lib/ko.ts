@@ -994,6 +994,8 @@ export const ko: Record<string, string> = {
   "The expressions stay on screen while you speak. You listen to your recording before anything is sent.": "말하는 동안에도 표현이 화면에 남아 있습니다. 보내기 전에 녹음을 먼저 들어 봅니다.",
   "Earlier tries": "이전 녹음",
   "None yet for this part.": "이 부분은 아직 녹음하지 않았습니다.",
+  "You have a recording you haven't submitted.": "아직 보내지 않은 녹음이 있습니다.",
+  "Open the recording": "녹음 열기",
   "Not submitted": "보내지 않음",
   "Submit later": "나중에 보내기",
   "Try {n}": "{n}번째",

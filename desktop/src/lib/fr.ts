@@ -994,6 +994,8 @@ export const fr: Record<string, string> = {
   "The expressions stay on screen while you speak. You listen to your recording before anything is sent.": "Les expressions restent à l’écran pendant que vous parlez. Vous réécoutez votre enregistrement avant tout envoi.",
   "Earlier tries": "Essais précédents",
   "None yet for this part.": "Aucun pour cette partie.",
+  "You have a recording you haven't submitted.": "Vous avez un enregistrement non envoyé.",
+  "Open the recording": "Ouvrir l’enregistrement",
   "Not submitted": "Non envoyé",
   "Submit later": "Envoyer plus tard",
   "Try {n}": "Essai {n}",

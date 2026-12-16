@@ -994,6 +994,8 @@ export const ja: Record<string, string> = {
   "The expressions stay on screen while you speak. You listen to your recording before anything is sent.": "話している間も表現は表示されたままです。送る前に自分の録音を聴けます。",
   "Earlier tries": "これまでの挑戦",
   "None yet for this part.": "このパートはまだ録音していません。",
+  "You have a recording you haven't submitted.": "まだ送信していない録音があります。",
+  "Open the recording": "録音を開く",
   "Not submitted": "未送信",
   "Submit later": "あとで送信",
   "Try {n}": "{n} 回目",
