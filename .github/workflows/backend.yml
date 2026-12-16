@@ -101,8 +101,8 @@ jobs:
             set -e
             cd /opt/eab
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+            trap 'docker logout ghcr.io' EXIT
             docker compose pull
-            docker logout ghcr.io
             docker compose up -d --remove-orphans
             # Caddy keeps serving the old folder (now site-old) until its restart picks up the new one.
             rm -rf site-old
