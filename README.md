@@ -43,11 +43,11 @@ Free and open source. No account needed.
   <tr>
     <td width="50%" valign="top">
       <img src="web/public/shots/en/speak.webp" alt="Speak: an episode split into parts to retell">
-      <p><b>Speak</b> (uses ChatGPT)<br>Retell an episode topic by topic. ChatGPT marks it and shows how a native speaker would say it.</p>
+      <p><b>Speak</b> (uses AI)<br>Retell an episode topic by topic. The AI marks it and shows how a native speaker would say it.</p>
     </td>
     <td width="50%" valign="top">
       <img src="web/public/shots/en/realtalk.webp" alt="Real Talk: grammar feedback on a conversation">
-      <p><b>Real Talk</b> (uses ChatGPT)<br>Press one shortcut when you talk with people on your computer, and get feedback on the English you really speak.</p>
+      <p><b>Real Talk</b> (uses AI)<br>Press one shortcut when you talk with people on your computer, and get feedback on the English you really speak.</p>
     </td>
   </tr>
   <tr>
@@ -86,11 +86,11 @@ The app is in English, Chinese, Japanese, Korean, French and Spanish. Older vers
 
 ## Questions
 
-**Does it cost anything?** No. Dictation, listening, look-ups and word practice are free. The AI features (explanations, Speak and Real Talk) use your own ChatGPT Plus or Pro plan, with nothing extra to pay.
+**Does it cost anything?** Dictation, listening, look-ups and word practice are free. For the AI features (explanations, Speak and Real Talk), use your own ChatGPT Plus or Pro plan with nothing extra to pay, or Eksigo AI: free to try, then $4 a month or $30 a year, tax included. Cancel any time.
 
 **Where do my files go?** Nowhere. Your audio and video are transcribed on your computer and stay where they are.
 
-**Is Real Talk private?** It listens only to your microphone. The audio is deleted as soon as it's text, and the text stays on your computer, apart from what goes to ChatGPT for feedback.
+**Is Real Talk private?** It listens only to your microphone. The audio is deleted as soon as it's text, and the text stays on your computer, apart from what goes to the AI you chose for feedback.
 
 **Does it work offline?** Yes, once the speech model (150 MB) and dictionaries are downloaded. Only podcasts, sync and the AI need the internet.
 
