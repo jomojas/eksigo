@@ -486,8 +486,10 @@ push to main (backend/**)
   - Synced data (section 7): listening history, saved words, missed sentences as text and timestamps, practice summaries. No audio.
   - Audio, transcripts and attempts stay on the user's devices. Transcription runs on the computer.
   - With ChatGPT, AI requests go straight from the desktop app to OpenAI; our server never sees them or the sign-in.
-  - With Eksigo AI, the text of a request passes through our server to the AI company (DeepSeek, or another that runs the same model) and is not kept.
-  - No ads, no tracking, no data sold. Deleting the account removes everything above from our server.
+  - With Eksigo AI, the text of a request passes through our server to the AI company (DeepSeek, or another that runs the same model) and is not kept by us. DeepSeek's terms (read 2026-12-16) don't say how long it keeps API requests or rule out training on them, and the policy says so. A change of company changes the policy.
+  - Payment details go to Onelink (Stripe), the seller. Our server keeps Stripe's IDs, the plan and until when it's paid; the owner can see a buyer's name, e-mail and country in Stripe.
+  - Nightly backups are kept for 14 days. The server's request logs hold IP addresses and are overwritten as they fill up.
+  - No ads, no tracking, no data sold. Deleting the account removes everything above from our server, and from the backups 14 days later.
 
 ### iOS app
 - Release flow: Xcode → Product → Archive → upload to App Store Connect → TestFlight (testers) → submit for review → release. Users get updates automatically from the App Store.
