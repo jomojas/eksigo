@@ -704,6 +704,7 @@ export const es: Record<string, string> = {
   "Want more? Upgrade any time, for new AI every month.": "¿Quieres más? Mejora tu plan cuando quieras y ten IA nueva cada mes.",
   "Upgrade": "Mejorar plan",
   "Your Eksigo AI plan ends at once, also the part you've already paid for.": "Tu plan de Eksigo AI termina de inmediato, también la parte que ya pagaste.",
+  "Your payment is still on its way. Eksigo AI switches on by itself when it arrives.": "Tu pago todavía está en camino. Eksigo AI se activa solo en cuanto llegue.",
   "The payment page couldn't be opened. Try again in a moment.": "No se pudo abrir la página de pago. Inténtalo de nuevo en un momento.",
   "Eksigo AI is paused": "Eksigo AI está en pausa",
   "You've used this month's Eksigo AI.": "Has usado todo Eksigo AI de este mes.",

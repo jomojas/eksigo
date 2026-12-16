@@ -1127,8 +1127,10 @@ fn library_remove(app: AppHandle, db: State<Db>, downloads: State<Downloads>, tr
     transcriber.cancel(id);
     let file = {
         let conn = db.conn();
-        // First, and only then the item: a new one can have the same number, and would get what is left behind.
-        speak::remove_recordings(&conn, &dir, id).map_err(err)?;
+        // What can't be deleted now goes on the next start (`speak::tidy_recordings`).
+        if let Err(e) = speak::remove_recordings(&conn, &dir, id) {
+            eprintln!("removing the recordings of {id}: {e:#}");
+        }
         let file = library::remove_item(&conn, id).map_err(err)?;
         downloads.cancel(id);
         file
@@ -1472,6 +1474,7 @@ fn stop_playback(player: State<Player>) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    whisper::IN_APP.store(true, std::sync::atomic::Ordering::Relaxed);
     let builder = tauri::Builder::default();
     // Before the other plugins, as it asks: a second start shows the window of the one already running.
     #[cfg(target_os = "windows")]

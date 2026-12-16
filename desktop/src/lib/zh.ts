@@ -768,6 +768,7 @@ export const zh: Record<string, string> = {
   "Want more? Upgrade any time, for new AI every month.": "想要更多？随时可以升级，每月都有新的 AI 用量。",
   "Upgrade": "升级",
   "Your Eksigo AI plan ends at once, also the part you've already paid for.": "你的 Eksigo AI 套餐会立即结束，包括已付费但未用完的部分。",
+  "Your payment is still on its way. Eksigo AI switches on by itself when it arrives.": "你的付款还在处理中。到账后，Eksigo AI 会自动开启。",
   "The payment page couldn't be opened. Try again in a moment.": "无法打开付款页面。请稍后再试。",
   "Eksigo AI is paused": "Eksigo AI 已暂停",
   "You've used this month's Eksigo AI.": "本月的 Eksigo AI 已用完。",

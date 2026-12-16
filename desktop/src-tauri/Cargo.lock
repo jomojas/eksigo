@@ -1394,6 +1394,7 @@ dependencies = [
  "getrandom 0.3.4",
  "hex",
  "keyring",
+ "libc",
  "reqwest",
  "rodio",
  "rs-fsrs",

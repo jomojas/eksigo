@@ -148,6 +148,7 @@ pub async fn payment_page(db: &Db, interval: Option<&str>) -> Result<Option<Stri
             refresh(db).await?;
             Ok(None)
         }
+        "payment_pending" => bail!("Your payment is still on its way. Eksigo AI switches on by itself when it arrives."),
         "sign_in_required" => bail!("Sign in again to use Eksigo AI."),
         _ => bail!("The payment page couldn't be opened. Try again in a moment."),
     }

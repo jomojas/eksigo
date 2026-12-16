@@ -704,6 +704,7 @@ export const ja: Record<string, string> = {
   "Want more? Upgrade any time, for new AI every month.": "もっと使いたいときは、いつでもアップグレードできます。毎月新しい AI の利用枠がつきます。",
   "Upgrade": "アップグレード",
   "Your Eksigo AI plan ends at once, also the part you've already paid for.": "Eksigo AI のプランは、お支払い済みの期間が残っていてもすぐに終了します。",
+  "Your payment is still on its way. Eksigo AI switches on by itself when it arrives.": "お支払いはまだ処理中です。完了すると、Eksigo AI が自動的に使えるようになります。",
   "The payment page couldn't be opened. Try again in a moment.": "お支払いページを開けませんでした。少し待ってからもう一度お試しください。",
   "Eksigo AI is paused": "Eksigo AI は一時停止中です",
   "You've used this month's Eksigo AI.": "今月の Eksigo AI を使い切りました。",

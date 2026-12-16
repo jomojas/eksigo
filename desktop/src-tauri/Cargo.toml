@@ -64,6 +64,7 @@ url = "2"
 # whisper.cpp runs on the GPU through Metal on Mac; Windows uses the CPU build.
 [target.'cfg(target_os = "macos")'.dependencies]
 whisper-rs = { version = "0.16.0", features = ["metal"] }
+libc = "0.2"
 
 # The session token: the macOS Keychain, the Windows Credential Manager.
 [target.'cfg(target_os = "macos")'.dependencies.keyring]
@@ -97,7 +98,9 @@ opt-level = 3
 codegen-units = 1
 lto = true
 opt-level = 3
-panic = "abort"
+# Not "abort": then an error macOS raises, such as a sound stopped at the moment it arrives, can't be caught and ends
+# the app; and `catch_unwind` in transcribe.rs and realtalk.rs does nothing.
+panic = "unwind"
 strip = true
 
 [dev-dependencies]
