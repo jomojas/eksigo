@@ -74,10 +74,12 @@ impl Output for OneFile {
         // When the last of it can't be saved, what was saved before it is kept.
         self.writer.finish().or_else(|e| match repair(&self.path) {
             Ok(ms) if ms > 0 => Ok(ms),
-            _ => {
+            Ok(_) => {
                 let _ = std::fs::remove_file(&self.path);
                 Err(e)
             }
+            // It may still hold the recording: looked at again on the next start.
+            Err(_) => Err(e),
         })
     }
 
@@ -387,10 +389,11 @@ fn run(stream: cpal::Stream, input: Input, mut output: Box<dyn Output>, path: &P
                 let result = match failed {
                     Some(e) => match output.salvage() {
                         Ok(ms) if ms > 0 => Ok(Recorded { path: path.to_path_buf(), ms }),
-                        _ => {
+                        Ok(_) => {
                             let _ = std::fs::remove_file(path);
                             Err(e.context("saving the recording"))
                         }
+                        Err(_) => Err(e.context("saving the recording")),
                     },
                     None => output.finish().map(|ms| Recorded { path: path.to_path_buf(), ms }),
                 };

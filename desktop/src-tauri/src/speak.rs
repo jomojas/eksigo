@@ -597,9 +597,12 @@ pub fn tidy_recordings(conn: &Connection, data_dir: &Path) -> Result<usize> {
     for d in dirs.flatten() {
         let Some(item_id) = d.file_name().to_str().and_then(|n| n.parse::<i64>().ok()) else { continue };
         let exists: bool = conn.query_row("SELECT EXISTS (SELECT 1 FROM items WHERE id = ?1)", [item_id], |r| r.get(0))?;
+        // One file that can't be removed must not keep the recordings after it from being found.
         if !exists {
-            std::fs::remove_dir_all(d.path())?;
-            removed += 1;
+            match std::fs::remove_dir_all(d.path()) {
+                Ok(()) => removed += 1,
+                Err(e) => eprintln!("removing {}: {e}", d.path().display()),
+            }
             continue;
         }
         let mut st = conn.prepare("SELECT file FROM speak_tries WHERE item_id = ?1 AND file IS NOT NULL")?;
@@ -611,10 +614,10 @@ pub fn tidy_recordings(conn: &Connection, data_dir: &Path) -> Result<usize> {
             }
             match recover(conn, item_id, &f.path(), &name) {
                 Ok(true) => {}
-                Ok(false) => {
-                    std::fs::remove_file(f.path())?;
-                    removed += 1;
-                }
+                Ok(false) => match std::fs::remove_file(f.path()) {
+                    Ok(()) => removed += 1,
+                    Err(e) => eprintln!("removing the recording {name}: {e}"),
+                },
                 // Still no room: it waits for the next start.
                 Err(e) => eprintln!("keeping the recording {name}: {e:#}"),
             }

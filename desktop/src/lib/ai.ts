@@ -71,8 +71,13 @@ async function refresh() {
   if (accountId && buyingFor()?.account === accountId && current.status?.eksigo?.plan?.paid) {
     cancelBuying();
     // Not chosen this time: the next look at the account tries again.
-    await chooseAi("eksigo").then(forgetBuying, () => {});
-    backend.refreshAccount().catch(() => {});
+    await chooseAi("eksigo").then(
+      () => {
+        forgetBuying();
+        backend.refreshAccount().catch(() => {});
+      },
+      () => {},
+    );
   }
 }
 

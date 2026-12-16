@@ -161,6 +161,10 @@ pub async fn refresh(db: &Db) -> Result<Option<Account>> {
         return Ok(stored(db));
     }
     let account: Account = r.json().await?;
+    // The rest of the answer took time too.
+    if self::token().as_ref() != Some(&token) {
+        return Ok(stored(db));
+    }
     db.set_setting(SETTING, &serde_json::to_string(&account)?)?;
     Ok(Some(account))
 }
