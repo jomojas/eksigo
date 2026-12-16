@@ -55,7 +55,14 @@ fn decode(bytes: &[u8]) -> String {
     }
 }
 
-/// Mostly Latin letters: English, as far as can be told without a language model.
+/// Words English can't do without and the other languages written in Latin letters don't have (so not *a*, *in*,
+/// *me* or *no*). In ordinary speech about one word in four is one of them.
+const ENGLISH: &[&str] = &[
+    "the", "and", "to", "of", "you", "it", "that", "is", "this", "for", "with", "what", "have", "are", "not", "be", "my", "your", "they", "know",
+    "don't", "it's", "i'm", "that's", "can", "just", "there", "about", "how", "think", "get", "would", "could", "from", "she", "but", "if", "here",
+];
+
+/// English, as far as can be told without a language model: mostly Latin letters, and enough of the commonest words.
 fn english(words: &[Word]) -> bool {
     let (mut latin, mut all) = (0usize, 0usize);
     for c in words.iter().flat_map(|w| w.text.chars()).filter(|c| c.is_alphabetic()) {
@@ -64,7 +71,11 @@ fn english(words: &[Word]) -> bool {
             latin += 1;
         }
     }
-    all > 0 && latin * 10 >= all * 9
+    let common = words
+        .iter()
+        .filter(|w| ENGLISH.contains(&w.text.to_lowercase().replace('’', "'").trim_matches(|c: char| !c.is_alphabetic())))
+        .count();
+    all > 0 && latin * 10 >= all * 9 && common * 12 >= words.len()
 }
 
 /// `00:01:02,500` (or with a dot) in milliseconds.
@@ -73,11 +84,16 @@ fn time(s: &str) -> Option<i64> {
     let (hms, ms) = s.split_once(',').unwrap_or((s.as_str(), "0"));
     let parts: Vec<i64> = hms.split(':').map(|p| p.trim().parse().ok()).collect::<Option<_>>()?;
     let secs = match parts.as_slice() {
-        [h, m, s] => h * 3600 + m * 60 + s,
-        [m, s] => m * 60 + s,
+        [h @ 0..=99, m @ 0..=59, s @ 0..=59] => h * 3600 + m * 60 + s,
+        [m @ 0..=999, s @ 0..=59] => m * 60 + s,
         _ => return None,
     };
-    let ms: i64 = format!("{:0<3}", &ms.trim()[..ms.trim().len().min(3)]).parse().ok()?;
+    let ms = ms.trim();
+    // Digits only: cutting any other character in half would stop the app.
+    if !ms.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let ms: i64 = format!("{:0<3}", &ms[..ms.len().min(3)]).parse().ok()?;
     Some(secs * 1000 + ms)
 }
 
@@ -166,6 +182,8 @@ mod tests {
     fn times_and_encodings() {
         assert_eq!(time("01:02:03,045"), Some(3_723_045));
         assert_eq!(time("00:00:01.5"), Some(1_500));
+        assert_eq!(time("00:00:01,00２"), None);
+        assert_eq!(time("99999999999999:00:01,000"), None);
         let mut utf16 = vec![0xFF, 0xFE];
         utf16.extend("Hi".encode_utf16().flat_map(|u| u.to_le_bytes()));
         assert_eq!(decode(&utf16), "Hi");
@@ -191,6 +209,9 @@ mod tests {
         assert!(load(&video).is_some());
         std::fs::remove_file(dir.join("Talk.en.srt")).unwrap();
         assert!(load(&video).is_none(), "not English");
+        let spanish = "1\n00:00:01,000 --> 00:00:04,000\nHola, amigo. Todo esta bien, no te preocupes.\n\n2\n00:00:05,000 --> 00:00:08,000\nNos vemos a las tres en la plaza.\n";
+        std::fs::write(dir.join("Talk.srt"), spanish).unwrap();
+        assert!(load(&video).is_none(), "Latin letters, but not English");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

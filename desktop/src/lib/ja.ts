@@ -1000,6 +1000,7 @@ export const ja: Record<string, string> = {
   "Paused": "一時停止中",
   "Recording": "録音中",
   "Carry on": "続ける",
+  "Recording stopped because it couldn't be saved. The disk may be full. Finish to keep what was saved so far.": "保存できなかったため、録音を停止しました。ディスクの空きがない可能性があります。「終了」を押すと、ここまで保存された分が残ります。",
   "Eksigo can't hear the microphone. Check that it's allowed in System Settings › Privacy & Security › Microphone and not muted, then record again.": "Eksigo にマイクの音が届いていません。「システム設定 › プライバシーとセキュリティ › マイク」で許可されていて、ミュートになっていないか確認してから、もう一度録音してください。",
   "3 minutes so far: a good length. Carry on as long as you like.": "3 分経過：ちょうどいい長さです。好きなだけ続けてください。",
   "Try to use": "使ってみよう",

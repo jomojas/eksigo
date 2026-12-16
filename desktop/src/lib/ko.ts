@@ -1000,6 +1000,7 @@ export const ko: Record<string, string> = {
   "Paused": "일시정지됨",
   "Recording": "녹음 중",
   "Carry on": "계속하기",
+  "Recording stopped because it couldn't be saved. The disk may be full. Finish to keep what was saved so far.": "저장할 수 없어 녹음이 중지되었습니다. 디스크가 가득 찼을 수 있습니다. ‘끝내기’를 누르면 지금까지 저장된 부분이 남습니다.",
   "Eksigo can't hear the microphone. Check that it's allowed in System Settings › Privacy & Security › Microphone and not muted, then record again.": "Eksigo가 마이크 소리를 듣지 못합니다. 시스템 설정 › 개인정보 보호 및 보안 › 마이크에서 허용되어 있고 음소거되지 않았는지 확인한 뒤 다시 녹음하세요.",
   "3 minutes so far: a good length. Carry on as long as you like.": "벌써 3분: 딱 좋은 길이입니다. 원하는 만큼 계속하세요.",
   "Try to use": "써 볼 표현",

@@ -23,7 +23,7 @@ pub struct Sending(pub Submitting);
 const PART_MS: i64 = 20 * 60_000;
 /// …and a last one shorter than this joins the part before.
 const LAST_PART_AT_LEAST_MS: i64 = 5 * 60_000;
-/// After this many answers that couldn't be read, it is only asked again when the app next starts.
+/// After this many answers that couldn't be read or never arrived whole, it is only asked again when the app next starts.
 const BAD_ANSWERS: i64 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -393,7 +393,8 @@ where
         }
         Ok(None) => Ok(()),
         Err(e) => {
-            let unreadable = matches!(&e, AiError::Failed(m) if m.starts_with("The AI's answer"));
+            // Each of these may have been paid for, so they aren't asked for endlessly.
+            let unreadable = matches!(&e, AiError::Failed(m) if m.starts_with("The AI's answer") || m == AiError::BROKE);
             db.conn()
                 .execute(
                     "UPDATE conversations SET state = 'waiting', error = ?2, bad_answers = bad_answers + ?3 WHERE id = ?1 AND state IN ('asking', 'waiting')",

@@ -55,6 +55,8 @@ pub trait Output {
     fn finish(self: Box<Self>) -> Result<i64>;
     /// Throws away what isn't finished.
     fn discard(self: Box<Self>);
+    /// Keeps what was saved before writing failed, and returns its length in ms; an error when nothing can be kept.
+    fn salvage(self: Box<Self>) -> Result<i64>;
 }
 
 /// One WAV file.
@@ -80,6 +82,13 @@ impl Output for OneFile {
         drop(self.writer);
         let _ = std::fs::remove_file(&self.path);
     }
+
+    fn salvage(self: Box<Self>) -> Result<i64> {
+        let path = self.path.clone();
+        drop(self.writer);
+        // Only the sizes at the start of the file are written again, which needs no more room.
+        repair(&path)
+    }
 }
 
 /// Nowhere: for finding out whether the microphone gives sound, without any of it reaching the disk.
@@ -95,6 +104,10 @@ impl Output for Nowhere {
     }
 
     fn discard(self: Box<Self>) {}
+
+    fn salvage(self: Box<Self>) -> Result<i64> {
+        Ok(0)
+    }
 }
 
 /// A finished recording.
@@ -135,6 +148,11 @@ impl Drop for StartingGuard<'_> {
 pub struct Recorder(Mutex<Option<State>>);
 
 impl Recorder {
+    /// Whether something is being recorded (or about to be).
+    pub fn under_way(&self) -> bool {
+        self.0.lock().unwrap().is_some()
+    }
+
     /// Starts recording into `path` (a new WAV file). `on_status` is told how it goes, about ten times a second.
     /// Fails at once when a recording is already under way, or when there is no microphone or it can't be opened.
     pub fn start(&self, path: PathBuf, on_status: impl Fn(Status) + Send + 'static) -> Result<()> {
@@ -325,6 +343,7 @@ fn run(stream: cpal::Stream, input: Input, mut output: Box<dyn Output>, path: &P
     let mut heard_any = false;
     let mut level = 0f32;
     let mut failed: Option<anyhow::Error> = None;
+    let mut stream = Some(stream);
     // Time recorded comes from the samples received, so it is right even when the thread is late.
     let mut received: usize = 0;
     let started = Instant::now();
@@ -351,6 +370,9 @@ fn run(stream: cpal::Stream, input: Input, mut output: Box<dyn Output>, path: &P
             let piece: Vec<f32> = pending.drain(..block).collect();
             if let Err(e) = audio::resample(piece, input.rate, WHISPER_RATE).and_then(|s| output.write(&s)) {
                 failed = Some(e);
+                // Nothing more can be saved, so nothing more is heard.
+                stream = None;
+                pending = Vec::new();
             }
         }
         let ms = (received as i64 * 1000) / input.rate.max(1) as i64;
@@ -361,27 +383,30 @@ fn run(stream: cpal::Stream, input: Input, mut output: Box<dyn Output>, path: &P
             }
             Ok(Cmd::Stop(done)) => {
                 input.paused.store(true, Ordering::Relaxed);
-                drop(stream);
+                drop(stream.take());
                 pending.extend(std::mem::take(&mut *input.samples.lock().unwrap()));
                 finish(&mut output, &mut pending, &mut failed);
                 let result = match failed {
-                    Some(e) => {
-                        output.discard();
-                        Err(e.context("saving the recording"))
-                    }
+                    Some(e) => match output.salvage() {
+                        Ok(ms) if ms > 0 => Ok(Recorded { path: path.to_path_buf(), ms }),
+                        _ => {
+                            let _ = std::fs::remove_file(path);
+                            Err(e.context("saving the recording"))
+                        }
+                    },
                     None => output.finish().map(|ms| Recorded { path: path.to_path_buf(), ms }),
                 };
                 let _ = done.send(result);
                 return;
             }
             Ok(Cmd::Cancel) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                drop(stream);
+                drop(stream.take());
                 output.discard();
                 return;
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
-        let silent = !heard_any && (ms >= SILENT_AFTER_MS || (received == 0 && !paused && started.elapsed().as_millis() as i64 >= SILENT_AFTER_MS));
+        let silent = failed.is_none() && !heard_any && (ms >= SILENT_AFTER_MS || (received == 0 && !paused && started.elapsed().as_millis() as i64 >= SILENT_AFTER_MS));
         on_status(Status { ms, level, paused, silent, failed: failed.is_some() });
     }
 }
@@ -447,12 +472,12 @@ fn header(samples: u32) -> [u8; 44] {
     h
 }
 
-/// Fills in the sizes of a WAV file this app was still writing when it quit.
-pub fn repair(path: &Path) -> Result<()> {
+/// Fills in the sizes of a WAV file this app was still writing when it quit; returns its length in ms.
+pub fn repair(path: &Path) -> Result<i64> {
     let mut file = File::options().write(true).open(path)?;
     let samples = (file.metadata()?.len().saturating_sub(44) / 2).min(u32::MAX as u64) as u32;
     file.write_all(&header(samples))?;
-    Ok(())
+    Ok(samples as i64 * 1000 / WHISPER_RATE as i64)
 }
 
 /// The loudness of a recording over its length, `bars` values from 0 to 1, for the picture of it on the page.
@@ -503,8 +528,20 @@ mod tests {
         w.write(&vec![0.25; 16_000]).unwrap();
         w.flush().unwrap();
         drop(w); // the app quit: the header still says nothing was recorded
-        repair(&path).unwrap();
+        assert_eq!(repair(&path).unwrap(), 1_000);
         assert_eq!(audio::load_for_whisper(&path).unwrap().len(), 16_000);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn what_was_saved_before_the_disk_was_full_is_kept() {
+        let dir = audio::tests::temp_dir("recorder-full");
+        let path = dir.join("full.wav");
+        let mut writer = WavWriter::create(&path).unwrap();
+        writer.write(&vec![0.25; 32_000]).unwrap();
+        let output: Box<dyn Output> = Box::new(OneFile { writer, path: path.clone() });
+        assert_eq!(output.salvage().unwrap(), 2_000);
+        assert_eq!(audio::load_for_whisper(&path).unwrap().len(), 32_000);
         std::fs::remove_dir_all(dir).ok();
     }
 

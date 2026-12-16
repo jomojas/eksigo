@@ -1093,6 +1093,7 @@ export const zh: Record<string, string> = {
   "Paused": "已暂停",
   "Recording": "正在录音",
   "Carry on": "继续",
+  "Recording stopped because it couldn't be saved. The disk may be full. Finish to keep what was saved so far.": "录音已停止，因为无法保存，磁盘可能已满。点“完成”可以留下已经保存的部分。",
   "Eksigo can't hear the microphone. Check that it's allowed in System Settings › Privacy & Security › Microphone and not muted, then record again.": "Eksigo 听不到麦克风的声音。请在“系统设置 › 隐私与安全性 › 麦克风”中确认已允许，并且没有静音，然后重新录音。",
   "3 minutes so far: a good length. Carry on as long as you like.": "已经 3 分钟了：长度正好。想说多久都可以。",
   "Try to use": "试着用上",

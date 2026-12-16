@@ -106,6 +106,9 @@ impl fmt::Display for AiError {
 }
 
 impl AiError {
+    /// The connection broke while the answer was coming: the AI may have answered, and been paid, already.
+    pub const BROKE: &str = "The connection to the AI broke. Try again.";
+
     /// Nothing else can be asked until the learner does something or time passes.
     pub fn stops(&self) -> bool {
         !matches!(self, AiError::Failed(_))
@@ -587,9 +590,11 @@ async fn exchange(db: &Db, client_id: &str, code: &str, verifier: &str, redirect
     let same = s.chatgpt.as_ref().filter(|c| c.subject == id.subject);
     let (model, chosen) = (same.and_then(|c| c.model.clone()), same.and_then(|c| c.chosen.clone()));
     s.chatgpt = Some(ChatGpt { subject: id.subject, email: id.email, plan: id.plan, model, chosen, limited_at: None });
+    // What was just set up is what gets used, also when Eksigo AI starts again.
+    s.choice = Some(Provider::Chatgpt);
+    s.chatgpt_takes_over = false;
     save(db, &s)?;
-    // What was just set up is what gets used.
-    choose(db, Provider::Chatgpt)
+    Ok(status(db))
 }
 
 /// Ends the connection here and at OpenAI (best effort: it can also be removed in ChatGPT's settings).
@@ -1118,6 +1123,11 @@ pub async fn ask_sentence(
     if question.is_empty() && !why {
         return Err(AiError::Failed("Type a question first.".into()));
     }
+    let last = thread(&db.conn(), item_id, attempt_id, idx)?.iter().map(|m| m.id).max().unwrap_or(0);
+    let _one = if why { Some(EXPLAINING.lock().await) } else { None };
+    if why && let Some(m) = thread(&db.conn(), item_id, attempt_id, idx)?.into_iter().find(|m| m.id > last && m.why.is_some()) {
+        return Ok(m); // the answer the page was left waiting for
+    }
     let (context, earlier) = {
         let conn = db.conn();
         (sentence_context(&conn, item_id, attempt_id, idx)?, thread(&conn, item_id, attempt_id, idx)?)
@@ -1205,12 +1215,18 @@ fn keep<T: Serialize>(conn: &Connection, attempt_id: i64, idx: i64, lang: &str, 
     Ok(())
 }
 
+/// One at a time: opening a page again while its answer is still coming waits for that answer, instead of asking (and
+/// paying) for another.
+static EXPLAINING: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
+static REVIEWING: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
+
 /// At most this many sentences go into a review: enough to see the patterns.
 const REVIEW_SENTENCES: usize = 60;
 
 /// The review of a finished attempt: its mistakes grouped by reason. None when there were no mistakes. Worked out
 /// once and kept.
 pub async fn review(db: &Db, lang: &str, attempt_id: i64) -> Result<Option<Review>, AiError> {
+    let _one = REVIEWING.lock().await;
     let input = {
         let conn = db.conn();
         if let Some(r) = cached::<Review>(&conn, attempt_id, -1, lang).filter(|r| r.patterns.iter().all(|p| !p.reason.is_empty())) {

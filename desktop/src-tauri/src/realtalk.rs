@@ -274,6 +274,11 @@ impl recorder::Output for Pieces {
     fn discard(mut self: Box<Self>) {
         let _ = self.close();
     }
+
+    fn salvage(mut self: Box<Self>) -> Result<i64> {
+        self.close()?;
+        Ok(ms_of(self.before))
+    }
 }
 
 /// Why a stopped conversation isn't ready yet (shown on its page; translated there).

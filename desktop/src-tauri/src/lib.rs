@@ -925,8 +925,13 @@ fn episode_download(app: AppHandle, db: State<Db>, id: i64) -> CmdResult<i64> {
 }
 
 #[tauri::command]
-fn download_cancel(downloads: State<Downloads>, item_id: i64) -> bool {
-    downloads.cancel(item_id)
+fn download_cancel(app: AppHandle, db: State<Db>, downloads: State<Downloads>, item_id: i64) -> CmdResult<bool> {
+    let cancelled = downloads.cancel(item_id);
+    if cancelled {
+        library::remove_item(&db.conn(), item_id).map_err(err)?;
+        let _ = app.emit("library", ());
+    }
+    Ok(cancelled)
 }
 
 // ---------- the Library ----------
@@ -1442,6 +1447,7 @@ pub fn run() {
             std::fs::create_dir_all(&dir)?;
             let db = Db::open(&dir.join("eksigo.db"))?;
             library::fail_interrupted(&db.conn())?;
+            library::remove_partial(&dir.join("media"));
             if let Err(e) = ai::forget_old_key(&db) {
                 eprintln!("removing the old AI key: {e:#}");
             }
@@ -1499,11 +1505,19 @@ pub fn run() {
         // Once Real Talk has been used, closing the window keeps Eksigo in the menu bar or tray (its menu quits),
         // since the shortcut only works while Eksigo runs.
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event
-                && tray::shown(window.app_handle())
-            {
-                api.prevent_close();
-                let _ = window.hide();
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // A Speak recording is finished and kept first; without the tray, closing again then quits.
+                let recording = window.state::<recorder::Recorder>().under_way();
+                if recording {
+                    let _ = window.emit("finish-recording", ());
+                }
+                let tray = tray::shown(window.app_handle());
+                if recording || tray {
+                    api.prevent_close();
+                }
+                if tray {
+                    let _ = window.hide();
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![

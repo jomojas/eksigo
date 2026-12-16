@@ -174,6 +174,7 @@ pub fn set_note(conn: &Connection, id: i64, note: &str) -> Result<()> {
 }
 
 pub fn remove(conn: &Connection, id: i64) -> Result<()> {
+    conn.execute("INSERT OR REPLACE INTO deleted_words (text, at) SELECT text, ?2 FROM saved_words WHERE id = ?1", params![id, now()])?;
     conn.execute("DELETE FROM saved_words WHERE id = ?1", [id])?;
     Ok(())
 }

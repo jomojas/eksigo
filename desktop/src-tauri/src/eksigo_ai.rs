@@ -257,7 +257,7 @@ async fn ask_as(db: &Db, token: &str, account: i64, a: &Ask<'_>, on_text: OnText
     match answer.end {
         Some(Ok(())) => Ok(answer.text),
         Some(Err(e)) => Err(e),
-        None => Err(AiError::Failed("The connection to the AI broke. Try again.".into())),
+        None => Err(AiError::Failed(AiError::BROKE.into())),
     }
 }
 

@@ -157,7 +157,7 @@ export function LookupCard({
         } else if (t.text) {
           translatorWarm = true;
           setMachine({ state: "done", text: t.text });
-        } else setMachine(null);
+        } else setMachine({ state: "failed" }); // it has nothing for these words
       },
       () => live && setMachine({ state: "failed" }),
     );
@@ -184,7 +184,7 @@ export function LookupCard({
     const fromDictionary = !translated && !!entry && result.whole;
     const meaning =
       translated ??
-      (fromDictionary ? entry.meaning : machine ? "" : [entry ? `${entry.headword}: ${firstLine(entry.meaning)}` : null, ...words].filter(Boolean).join("\n"));
+      (fromDictionary ? entry.meaning : machine && machine.state !== "failed" ? "" : [entry ? `${entry.headword}: ${firstLine(entry.meaning)}` : null, ...words].filter(Boolean).join("\n"));
     try {
       const w = await backend.addWord({
         text: result.query || sel.text,
@@ -253,7 +253,7 @@ export function LookupCard({
   const translated = machine?.state === "done";
   const title = dictionary && result?.whole && entry ? entry.headword : sel.text.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, "");
   // Neither the dictionary nor the translator has anything: the AI is asked by itself.
-  const nothingFound = !!result && !result.entry && result.words.every((w) => !w.entry) && (machine === null || machine.state === "failed");
+  const nothingFound = !!result && !result.entry && result.words.every((w) => !w.entry) && (!wantsMachine || machine?.state === "failed");
   useEffect(() => {
     if (nothingFound && usingAi && talk.length === 0 && !asking) ask(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps

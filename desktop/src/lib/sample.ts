@@ -560,7 +560,7 @@ export const speakSample = {
     if (recordTimer) window.clearInterval(recordTimer);
     recordTimer = window.setInterval(() => {
       if (!recording.paused) recording.ms += 100;
-      emit("recording", { ms: recording.ms, level: recording.paused ? 0 : Math.random() * 0.8, paused: recording.paused, silent: false });
+      emit("recording", { ms: recording.ms, level: recording.paused ? 0 : Math.random() * 0.8, paused: recording.paused, silent: false, failed: false });
     }, 100);
   },
   recordPause(paused: boolean) {

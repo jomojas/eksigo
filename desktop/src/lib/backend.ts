@@ -168,7 +168,8 @@ export type SpeakTry = {
   expressions: SpeakExpression[] | null;
 };
 /** The recording under way, about ten times a second. `silent`: nothing at all comes from the microphone. */
-export type RecordingStatus = { ms: number; level: number; paused: boolean; silent: boolean };
+/** `failed`: what is said can't be saved any more (a full disk), and the microphone is off. */
+export type RecordingStatus = { ms: number; level: number; paused: boolean; silent: boolean; failed: boolean };
 
 /** A show in search results, charts or recommendations. */
 export type Listing = {
@@ -784,6 +785,8 @@ type Events = {
   activity: null;
   heard: null;
   recording: RecordingStatus;
+  /** The window is being closed while Speak records. */
+  "finish-recording": null;
   /** Real Talk: the one being listened to, or null when it stops. */
   realtalk: RealTalkNow | null;
   conversations: null;

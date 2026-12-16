@@ -357,7 +357,33 @@ pub fn changes(conn: &Connection, records: &[Record]) -> Result<Vec<(Change, Opt
     let mut gone: Vec<_> = sent.into_keys().filter(|id| !here.contains(id)).collect();
     gone.sort();
     for (kind, key) in gone {
-        out.push((Change { kind, key, changed_at: now, deleted: true, data: None }, None));
+        // A word went when the learner deleted it, perhaps offline and long ago: a later change on the phone wins.
+        let word = match kind.as_str() {
+            "word" => Some(key.as_str()),
+            "review" => key.rsplitn(3, '|').nth(2),
+            _ => None,
+        };
+        let changed_at = word.map(|w| deleted_at(conn, w)).transpose()?.flatten().unwrap_or(now);
+        out.push((Change { kind, key, changed_at, deleted: true, data: None }, None));
+    }
+    Ok(out)
+}
+
+/// When the learner deleted this word here (unix ms), until the server has heard.
+fn deleted_at(conn: &Connection, word: &str) -> Result<Option<i64>> {
+    Ok(conn.query_row("SELECT at * 1000 FROM deleted_words WHERE text = ?1", [word], |r| r.get(0)).optional()?)
+}
+
+/// The words changed here and not sent yet, with the time of the change. While a sync waits for the server's answer,
+/// the learner can go on editing and practising.
+fn unsent_words(conn: &Connection) -> Result<HashMap<String, i64>> {
+    let mut out = HashMap::new();
+    for r in words(conn)? {
+        let sent: Option<String> =
+            conn.query_row("SELECT hash FROM sync_sent WHERE kind = 'word' AND key = ?1", [&r.key], |r| r.get(0)).optional()?;
+        if sent.as_deref() != Some(hash(&r.data).as_str()) {
+            out.insert(r.key, r.changed_at.unwrap_or(0));
+        }
     }
     Ok(out)
 }
@@ -369,15 +395,23 @@ fn remember(conn: &Connection, kind: &str, key: &str, hash: Option<&str>) -> Res
             "INSERT INTO sync_sent (kind, key, hash) VALUES (?1, ?2, ?3) ON CONFLICT (kind, key) DO UPDATE SET hash = excluded.hash",
             params![kind, key, h],
         )?,
-        None => conn.execute("DELETE FROM sync_sent WHERE kind = ?1 AND key = ?2", params![kind, key])?,
+        None => {
+            if kind == "word" {
+                conn.execute("DELETE FROM deleted_words WHERE text = ?1", [key])?;
+            }
+            conn.execute("DELETE FROM sync_sent WHERE kind = ?1 AND key = ?2", params![kind, key])?
+        }
     };
     Ok(())
 }
 
 // ---------------------------------------------------------------- what other devices sent
 
-/// Applies the other devices' changes: words first, so their reviews find them.
-pub fn apply(conn: &Connection, device: &str, incoming: &[Change]) -> Result<()> {
+/// Applies the other devices' changes: words first, so their reviews find them. Returns the words it left alone,
+/// because they were changed or deleted here later than the copy that came: they are still to be sent.
+pub fn apply(conn: &Connection, device: &str, incoming: &[Change]) -> Result<HashSet<String>> {
+    let mut kept = HashSet::new();
+    let unsent = if incoming.iter().any(|c| c.kind == "word") { unsent_words(conn)? } else { HashMap::new() };
     let mine: HashSet<(String, String)> = {
         let mut st = conn.prepare("SELECT kind, key FROM sync_sent")?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -394,6 +428,9 @@ pub fn apply(conn: &Connection, device: &str, incoming: &[Change]) -> Result<()>
         let empty = Value::Null;
         let d = c.data.as_ref().unwrap_or(&empty);
         match c.kind.as_str() {
+            "word" if unsent.get(&c.key).copied().or(deleted_at(conn, &c.key)?).is_some_and(|here| here > c.changed_at) => {
+                kept.insert(c.key.clone());
+            }
             "word" if c.deleted => {
                 conn.execute("DELETE FROM saved_words WHERE text = ?1 COLLATE NOCASE", [&c.key])?;
             }
@@ -433,7 +470,7 @@ pub fn apply(conn: &Connection, device: &str, incoming: &[Change]) -> Result<()>
             }
         }
     }
-    Ok(())
+    Ok(kept)
 }
 
 fn delete_review(conn: &Connection, key: &str) -> Result<()> {
@@ -497,6 +534,7 @@ fn apply_word(conn: &Connection, d: &Value, changed_at: i64) -> Result<()> {
             (changed_at + 999).div_euclid(1000),
         ],
     )?;
+    conn.execute("DELETE FROM deleted_words WHERE text = ?1", [&text])?;
     let id: i64 = conn.query_row("SELECT id FROM saved_words WHERE text = ?1 COLLATE NOCASE", [&text], |r| r.get(0))?;
     for c in d["contexts"].as_array().into_iter().flatten() {
         let sentence = c["sentence"].as_str().unwrap_or("");
@@ -565,6 +603,7 @@ fn forget(conn: &Connection, other_account: bool) -> Result<()> {
     conn.execute("DELETE FROM sync_sent", [])?;
     if other_account {
         conn.execute("DELETE FROM synced", [])?;
+        conn.execute("DELETE FROM deleted_words", [])?;
     }
     conn.execute("DELETE FROM settings WHERE key IN (?1, ?2)", params![CURSOR, LAST])?;
     Ok(())
@@ -667,9 +706,12 @@ async fn run(db: &Db, token: &str, account_id: i64) -> Result<usize, Problem> {
         {
             let mut c = db.conn();
             let tx = c.transaction().map_err(|e| fail(e.into()))?;
-            apply(&tx, &device, &incoming).map_err(fail)?;
+            let kept = apply(&tx, &device, &incoming).map_err(fail)?;
             // Words and reviews are now here as they came, so they aren't sent back. The rest is kept apart, not sent.
             for ch in &incoming {
+                if ch.kind == "word" && kept.contains(&ch.key) {
+                    continue;
+                }
                 if ch.kind == "word" || ch.kind == "review" {
                     let h = ch.data.as_ref().filter(|_| !ch.deleted).map(hash);
                     remember(&tx, &ch.kind, &ch.key, h.as_deref()).map_err(fail)?;
@@ -1154,12 +1196,45 @@ mod tests {
         assert!(ch.iter().all(|(c, _)| c.kind != "word"), "{ch:?}");
     }
 
+    /// The learner edits or deletes a word while the server's answer, with an older copy from the phone, is on its way.
+    #[test]
+    fn a_later_change_here_is_kept_and_still_sent() {
+        let db = Db::open_in_memory().unwrap();
+        let c = db.conn();
+        seed(&c);
+        let r = build(&c, "d").unwrap();
+        sent_all(&c, &r);
+        let mut data = r[0].data.clone();
+        data["note"] = json!("from the phone");
+        let phone = |at: i64| Change { kind: "word".into(), key: "follow through".into(), changed_at: at, deleted: false, data: Some(data.clone()) };
+        let note = || c.query_row("SELECT note FROM saved_words", [], |r| r.get::<_, String>(0)).optional().unwrap();
+
+        c.execute("UPDATE saved_words SET note = 'mine', updated_at = 500", []).unwrap();
+        assert_eq!(apply(&c, "d", &[phone(400_000)]).unwrap().len(), 1);
+        assert_eq!(note().as_deref(), Some("mine"));
+        assert!(changes(&c, &build(&c, "d").unwrap()).unwrap().iter().any(|(ch, _)| ch.kind == "word" && ch.changed_at == 500_000));
+        assert!(apply(&c, "d", &[phone(600_000)]).unwrap().is_empty(), "the phone's is the later one");
+        assert_eq!(note().as_deref(), Some("from the phone"));
+
+        // Deleted here: the deletion goes with the time it was made, and an older copy doesn't bring the word back.
+        crate::words::remove(&c, 1).unwrap();
+        c.execute("UPDATE deleted_words SET at = 700", []).unwrap();
+        let gone = changes(&c, &build(&c, "d").unwrap()).unwrap();
+        assert!(gone.iter().filter(|(ch, _)| ch.kind == "word" || ch.kind == "review").all(|(ch, _)| ch.deleted && ch.changed_at == 700_000));
+        assert_eq!(apply(&c, "d", &[phone(650_000)]).unwrap().len(), 1);
+        assert_eq!(note(), None);
+        // Changed on the phone after that: it comes back, and nothing is left to delete.
+        assert!(apply(&c, "d", &[phone(800_000)]).unwrap().is_empty());
+        assert_eq!(note().as_deref(), Some("from the phone"));
+        assert_eq!(deleted_at(&c, "follow through").unwrap(), None);
+    }
+
     #[test]
     fn a_word_deleted_elsewhere_goes_here_too() {
         let db = Db::open_in_memory().unwrap();
         let c = db.conn();
         seed(&c);
-        apply(&c, "d", &[Change { kind: "word".into(), key: "follow through".into(), changed_at: 1, deleted: true, data: None }]).unwrap();
+        apply(&c, "d", &[Change { kind: "word".into(), key: "follow through".into(), changed_at: 400_000, deleted: true, data: None }]).unwrap();
         assert_eq!(c.query_row("SELECT COUNT(*) FROM saved_words", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
     }
 
