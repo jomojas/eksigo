@@ -258,6 +258,31 @@ def test_the_cost_is_counted_when_the_app_goes_away(on, cfg):
     assert rows(on)[0]["state"] == "done" and rows(on)[0]["output_tokens"] == 500
 
 
+def test_stopping_the_server_counts_only_what_came(on, cfg, monkeypatch):
+    """A deploy during an answer that takes too long: the learner doesn't lose all that was set aside for it."""
+    monkeypatch.setattr(ai, "STOP_S", 0.01)
+
+    class Endless(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield sse("It ", finish=None).encode()
+            await asyncio.sleep(60)
+
+    async def go():
+        headers = sign_in(on)
+        admin.main(["ai-tester", "1", "on"], on)
+        service = ai.EksigoAI(cfg, replace(on, alert_webhook=""), Billing(cfg, on), httpx.MockTransport(lambda _: httpx.Response(200, stream=Endless())))
+        await service.start()
+        answer = await service.ask(headers["Authorization"], "explain", ai.Ask(lang="en", turns=[ai.Turn(role="user", text="x")]))
+        assert "It " in await anext(answer)
+        before = rows(on)[0]["cost"]
+        await service.stop()
+        return before
+
+    before = asyncio.run(go())
+    row = rows(on)[0]
+    assert row["state"] == "failed" and 0 < row["cost"] < before
+
+
 def test_every_feature_has_complete_instructions():
     assert set(ai.PROMPTS["features"]) == set(ai.FEATURES)
     for feature in ai.FEATURES:

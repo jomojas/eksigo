@@ -166,18 +166,22 @@ def create_app(settings: Settings | None = None, cfg: Config | None = None,
     async def apple_callback(request: Request):
         # Apple posts a form (response_mode=form_post). Parsed by hand: no need for python-multipart.
         form = dict(parse_qsl((await request.body())[:20000].decode(errors="replace")))
-        conn = connect(settings.db_path)
-        try:
-            p = desktop_auth.pending(conn, form.get("state"), "apple")
-            if p is not None and (form.get("error") or not form.get("id_token")):
-                cancelled = form.get("error") == "user_cancelled_authorize"
-                return RedirectResponse(desktop_auth.fail(conn, p, "cancelled" if cancelled else "failed"), 303)
-            response = back_to_app(conn, p, "apple", lambda: desktop_auth.apple_user(conn, cfg, settings, apple_keys, p, form))
-            if response.status_code == 302:
-                response.status_code = 303  # after a POST, the browser must GET the app's address
-            return response
-        finally:
-            conn.close()
+
+        def finish() -> Response:
+            conn = connect(settings.db_path)
+            try:
+                p = desktop_auth.pending(conn, form.get("state"), "apple")
+                if p is not None and (form.get("error") or not form.get("id_token")):
+                    cancelled = form.get("error") == "user_cancelled_authorize"
+                    return RedirectResponse(desktop_auth.fail(conn, p, "cancelled" if cancelled else "failed"), 303)
+                response = back_to_app(conn, p, "apple", lambda: desktop_auth.apple_user(conn, cfg, settings, apple_keys, p, form))
+                if response.status_code == 302:
+                    response.status_code = 303  # after a POST, the browser must GET the app's address
+                return response
+            finally:
+                conn.close()
+
+        return await asyncio.to_thread(finish)  # it asks Apple: everybody else's requests go on meanwhile
 
     @app.post("/v1/auth/desktop/token")
     def desktop_token(conn: DB, body: DesktopToken):

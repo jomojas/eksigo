@@ -1,6 +1,14 @@
 # HTTPS with an automatic Let's Encrypt certificate for $DOMAIN.
 {$DOMAIN} {
 	encode zstd gzip
+	# The server reads a request into memory. The largest is a first sync (500 records of at most 16 KB).
+	request_body {
+		max_size 12MB
+	}
+	@small path /v1/auth/* /v1/billing/* /v1/ai/*
+	request_body @small {
+		max_size 1MB
+	}
 	reverse_proxy api:8000
 }
 

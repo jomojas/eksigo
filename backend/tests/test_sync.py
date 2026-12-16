@@ -71,6 +71,36 @@ def test_pages_of_changes(client, auth_headers, monkeypatch):
     assert seen == [f"w{i}" for i in range(5)] and since == 5
 
 
+def test_a_change_made_meanwhile_on_another_device_comes_back(client, auth_headers, conn):
+    """Between storing this device's word and reading the changes, the phone stores a newer one."""
+    asked = []
+
+    class Meanwhile:
+        """The request's connection; the phone's change lands just before the changes are read."""
+
+        def __init__(self, c):
+            self.c = c
+
+        def __getattr__(self, name):
+            return getattr(self.c, name)
+
+        def __enter__(self):
+            return self.c.__enter__()
+
+        def __exit__(self, *e):
+            return self.c.__exit__(*e)
+
+        def execute(self, sql, *args):
+            if "seq > ?" in sql and not asked:
+                asked.append(1)
+                sync.apply(self.c, 1, 0, [word("k", "phone", 2000)])
+            return self.c.execute(sql, *args)
+
+    assert client.get("/v1/me", headers=auth_headers).json()["id"] == 1
+    r = sync.apply(Meanwhile(conn), 1, 0, [word("k", "desktop", 1000)])
+    assert [c["data"]["meaning"] for c in r["changes"]] == ["phone"] and r["cursor"] == 1  # it comes once more next time, which changes nothing
+
+
 def test_a_server_restored_from_a_backup_asks_for_everything(client, auth_headers):
     post(client, auth_headers, 0, [word("gist", "要点", 1000)])
     r = post(client, auth_headers, 99)

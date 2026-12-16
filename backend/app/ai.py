@@ -32,6 +32,8 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 
 # One answer takes at most this long; what it cost until then is counted.
 LONGEST_S = 240
+# Stopping waits this long for running answers (after the server itself has waited, see the Dockerfile's CMD).
+STOP_S = 8
 # While the AI is thinking nothing is written: a comment this often keeps the connection open.
 KEEP_ALIVE_S = 10
 # How often the prepaid credit is looked up.
@@ -161,9 +163,12 @@ class EksigoAI:
     async def stop(self) -> None:
         """Lets running answers finish for a moment, so their real cost is counted."""
         if self.running:
-            await asyncio.wait(self.running, timeout=8)
-        for task in list(self.running):
+            await asyncio.wait(self.running, timeout=STOP_S)
+        rest = list(self.running)
+        for task in rest:
             task.cancel()
+        if rest:
+            await asyncio.wait(rest, timeout=5)  # counting what came so far
         await self.client.aclose()
 
     def _db(self, work: Callable, *args):
@@ -290,6 +295,9 @@ class EksigoAI:
         except Exception as e:  # noqa: BLE001 (whatever happened, the cost must be counted); no message: it could hold text
             failed, reached = "ai_failed", True
             log.warning("ai %s: %s", held.id, type(e).__name__)
+        except asyncio.CancelledError:  # the server is stopping (`stop` waits for what follows)
+            failed, reached = "ai_failed", True
+            log.warning("ai %s: the server stopped", held.id)
         # Refused or never reached: nothing was used. Broken off: estimated from what came.
         if tokens is None:
             tokens = Tokens(input=sent, output=got // 3) if reached or accepted else Tokens()

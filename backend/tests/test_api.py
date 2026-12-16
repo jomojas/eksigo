@@ -53,8 +53,25 @@ def test_art_serves_the_cached_copy(client, settings):
 
 
 def test_check_url_accepts_public_hosts(monkeypatch):
-    monkeypatch.setattr(artwork.socket, "getaddrinfo", lambda host, port: [(None, None, None, None, ("93.184.215.14", 0))])
+    monkeypatch.setattr(artwork.socket, "getaddrinfo", lambda host, port, **_: [(None, None, None, None, ("93.184.215.14", 0))])
     artwork.check_url("https://images.example/cover.jpg")
+
+
+def test_art_connects_only_to_the_address_it_checked(monkeypatch):
+    """A name that is public when it's checked and the server's own network a moment later."""
+    answers = iter(["93.184.215.14", "127.0.0.1"])
+    monkeypatch.setattr(artwork.socket, "getaddrinfo", lambda host, port, **_: [(None, None, None, None, (next(answers), port or 0))])
+    connected = []
+    monkeypatch.setattr(artwork.socket, "create_connection", lambda address, *_: connected.append(address))
+    with pytest.raises(artwork.ArtworkError):
+        artwork._fetch("http://rebind.example/cover.jpg")
+    assert connected == []
+
+    monkeypatch.setattr(artwork.socket, "getaddrinfo", lambda host, port, **_: [(None, None, None, None, ("93.184.215.14", port or 0))])
+    with pytest.raises(OSError):
+        monkeypatch.setattr(artwork.socket, "create_connection", lambda address, *_: connected.append(address) or (_ for _ in ()).throw(OSError("no")))
+        artwork._connect(("cover.example", 443))
+    assert connected == [("93.184.215.14", 443)], "the address, not the name"
 
 
 def test_validation_errors_use_the_error_format(client):
