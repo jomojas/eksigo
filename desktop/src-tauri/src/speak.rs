@@ -538,14 +538,22 @@ pub fn tries(conn: &Connection, data_dir: &Path, item_id: i64, part: i64) -> Res
 
 const NOT_DELETED: &str = "The recording couldn't be deleted. Try again in a moment.";
 
-fn deleted(r: std::io::Result<()>) -> Result<()> {
-    match r {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            eprintln!("deleting a recording: {e}");
-            Err(anyhow!(NOT_DELETED))
+/// Deletes with `delete`, trying for half a second: Windows keeps a file that is open, and the player may have only just
+/// been told to stop.
+fn delete_soon(delete: impl Fn() -> std::io::Result<()>) -> Result<()> {
+    for tries_left in (0..5).rev() {
+        match delete() {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                if tries_left == 0 {
+                    eprintln!("deleting a recording: {e}");
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(125));
+            }
+            _ => return Ok(()),
         }
-        _ => Ok(()),
     }
+    Err(anyhow!(NOT_DELETED))
 }
 
 /// Discards a try that wasn't submitted. Its file goes first: one left behind (Windows keeps a file that is open)
@@ -556,7 +564,7 @@ pub fn discard(conn: &Connection, data_dir: &Path, id: i64) -> Result<()> {
         return Err(anyhow!("A recording with feedback is kept."));
     }
     if let Some(path) = t.path {
-        deleted(std::fs::remove_file(path))?;
+        delete_soon(|| std::fs::remove_file(&path))?;
     }
     conn.execute("DELETE FROM speak_tries WHERE id = ?1", [id])?;
     Ok(())
@@ -595,7 +603,8 @@ pub fn save_written(conn: &Connection, id: i64, words: &[Word]) -> Result<bool> 
 /// Removes the recordings of an item (its audio was cleaned up or it left the Library). The tries' rows go with
 /// the item, or stay without their files.
 pub fn remove_recordings(conn: &Connection, data_dir: &Path, item_id: i64) -> Result<()> {
-    deleted(std::fs::remove_dir_all(recordings_dir(data_dir, item_id)))?;
+    let dir = recordings_dir(data_dir, item_id);
+    delete_soon(|| std::fs::remove_dir_all(&dir))?;
     conn.execute("UPDATE speak_tries SET file = NULL WHERE item_id = ?1", [item_id])?;
     Ok(())
 }

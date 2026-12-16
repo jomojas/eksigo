@@ -99,7 +99,7 @@ pub struct SavedWord {
 pub fn find(conn: &Connection, text: &str) -> Result<Option<i64>> {
     let text = text.trim();
     let id = conn.query_row("SELECT id FROM saved_words WHERE text = ?1", [text], |r| r.get(0)).optional()?;
-    if id.is_some() || text.is_ascii() {
+    if id.is_some() {
         return Ok(id);
     }
     let key = word_key(text);
