@@ -50,7 +50,7 @@ const privacyEn: Doc = {
     {
       h: "5. Eksigo AI",
       p: [
-        "Eksigo AI is our own optional service. It isn't offered to everyone yet. Before you first use it, the app tells you who gets the text, and nothing is sent until you agree. You can stop using it at any time.",
+        "Eksigo AI is our own optional service. Before you first use it, the app tells you who gets the text, and nothing is sent until you agree. You can stop using it at any time.",
         [
           "Our server passes the text on and doesn't store or log it. It keeps the date, the feature, the amount of text and what it cost, to count how much you've used.",
           "DeepSeek gets the text and a random ID, never your name, e-mail address or IP address.",
@@ -145,7 +145,7 @@ const privacyZh: Doc = {
     {
       h: "5. Eksigo AI",
       p: [
-        "Eksigo AI 是我们自己提供的可选服务，目前还没有向所有人开放。第一次使用前，App 会告诉你谁会收到文字；在你同意之前，不会发送任何内容。你可以随时停止使用。",
+        "Eksigo AI 是我们自己提供的可选服务。第一次使用前，App 会告诉你谁会收到文字；在你同意之前，不会发送任何内容。你可以随时停止使用。",
         [
           "我们的服务器只转发文字，不保存，也不写入日志。服务器会记录日期、使用的功能、文字量和费用，用来计算你的用量。",
           "DeepSeek 会收到文字和一个随机编号，不会收到你的姓名、电子邮箱或 IP 地址。",
@@ -219,7 +219,7 @@ const termsEn: Doc = {
     {
       h: "5. Eksigo AI",
       p: [
-        "Eksigo AI is our own AI service, for people who don't use ChatGPT. It only helps with English. It isn't offered to everyone yet, or in every country. There is a small free trial, once per account, that needs no card and never turns into a paid plan by itself.",
+        "Eksigo AI is our own AI service, for people who don't use ChatGPT. It only helps with English. It isn't offered in every country. There is a small free trial, once per account, that needs no card and never turns into a paid plan by itself.",
         "A plan is monthly or yearly:",
         [
           "Price: you see it before you pay, with tax included. If we change our prices, a plan you already have keeps its price.",
@@ -266,7 +266,7 @@ const termsZh: Doc = {
     {
       h: "5. Eksigo AI",
       p: [
-        "Eksigo AI 是我们自己的 AI 服务，适合不使用 ChatGPT 的人，只用于帮助学习英语。它目前还没有向所有人开放，也不是在每个国家或地区都提供。每个账户有一次少量的免费试用，不需要银行卡，也不会自动变成付费套餐。",
+        "Eksigo AI 是我们自己的 AI 服务，适合不使用 ChatGPT 的人，只用于帮助学习英语。它并非在每个国家或地区都提供。每个账户有一次少量的免费试用，不需要银行卡，也不会自动变成付费套餐。",
         "套餐分为月付和年付：",
         [
           "价格：付款前会显示，已含税。如果我们调整价格，你已有的套餐保持原价。",
