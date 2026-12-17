@@ -90,7 +90,12 @@ pub(crate) fn token() -> Option<String> {
 
 /// The signed-in account as last seen, without asking the server.
 pub fn stored(db: &Db) -> Option<Account> {
-    let json = db.get_setting(SETTING).ok()??;
+    stored_in(&db.conn())
+}
+
+/// `stored`, for a caller that holds the database already.
+pub fn stored_in(conn: &rusqlite::Connection) -> Option<Account> {
+    let json: String = conn.query_row("SELECT value FROM settings WHERE key = ?1", [SETTING], |r| r.get(0)).ok()?;
     serde_json::from_str(&json).ok()
 }
 
@@ -144,6 +149,10 @@ pub async fn refresh(db: &Db) -> Result<Option<Account>> {
         Ok(r) => r,
         Err(_) => return Ok(stored(db)),
     };
+    // Signed out, or in with another account, while the server was answering: the answer is about the last one.
+    if self::token().as_ref() != Some(&token) {
+        return Ok(stored(db));
+    }
     if r.status() == reqwest::StatusCode::UNAUTHORIZED {
         forget(db)?;
         return Ok(None);
@@ -152,6 +161,10 @@ pub async fn refresh(db: &Db) -> Result<Option<Account>> {
         return Ok(stored(db));
     }
     let account: Account = r.json().await?;
+    // The rest of the answer took time too.
+    if self::token().as_ref() != Some(&token) {
+        return Ok(stored(db));
+    }
     db.set_setting(SETTING, &serde_json::to_string(&account)?)?;
     Ok(Some(account))
 }

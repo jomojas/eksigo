@@ -62,6 +62,8 @@ pub struct Part {
     /// Recordings submitted or waiting.
     pub tries: i64,
     pub last_try_at: Option<i64>,
+    /// The last recording hasn't been submitted.
+    pub unsent: bool,
     /// Suggested expressions, once asked for (in any language).
     pub expressions: i64,
 }
@@ -115,7 +117,8 @@ pub fn parts(conn: &Connection, item_id: i64) -> Result<Parts> {
                   WHERE t.item_id = p.item_id AND a.idx BETWEEN p.first AND p.last AND a.kind IN ('typed', 'known')),
                 (SELECT COUNT(*) FROM speak_tries s WHERE s.item_id = p.item_id AND s.part = p.part AND s.state != 'recorded'),
                 (SELECT MAX(recorded_at) FROM speak_tries s WHERE s.item_id = p.item_id AND s.part = p.part AND s.state != 'recorded'),
-                (SELECT json FROM speak_expressions e WHERE e.item_id = p.item_id AND e.part = p.part ORDER BY created DESC LIMIT 1)
+                (SELECT json FROM speak_expressions e WHERE e.item_id = p.item_id AND e.part = p.part ORDER BY created DESC LIMIT 1),
+                COALESCE((SELECT s.state = 'recorded' FROM speak_tries s WHERE s.item_id = p.item_id AND s.part = p.part ORDER BY s.id DESC LIMIT 1), 0)
          FROM speak_parts p WHERE p.item_id = ?1 ORDER BY p.part",
     )?;
     let parts = st
@@ -141,6 +144,7 @@ pub fn parts(conn: &Connection, item_id: i64) -> Result<Parts> {
                 heard_at,
                 tries: r.get(7)?,
                 last_try_at: r.get(8)?,
+                unsent: r.get(10)?,
                 expressions: expressions.and_then(|j| serde_json::from_str::<Vec<Expression>>(&j).ok()).map_or(0, |e| e.len() as i64),
             })
         })?
@@ -476,6 +480,16 @@ pub struct Try {
 }
 
 /// Where recordings of an item are kept.
+/// A new file for a recording of a part. Its name says which part it's of, for a recording found after a crash.
+pub fn new_recording(data_dir: &Path, item_id: i64, part: i64) -> PathBuf {
+    recordings_dir(data_dir, item_id).join(format!("{}-p{part}.wav", chrono::Local::now().format("%Y%m%d-%H%M%S-%3f")))
+}
+
+/// The part in a recording's name.
+fn part_of(file: &Path) -> Option<i64> {
+    file.file_stem()?.to_str()?.rsplit_once("-p")?.1.parse().ok()
+}
+
 pub fn recordings_dir(data_dir: &Path, item_id: i64) -> PathBuf {
     data_dir.join("speaking").join(item_id.to_string())
 }
@@ -526,14 +540,38 @@ pub fn tries(conn: &Connection, data_dir: &Path, item_id: i64, part: i64) -> Res
     Ok(rows)
 }
 
-/// Discards a try that wasn't submitted; returns its file to delete.
-pub fn discard(conn: &Connection, data_dir: &Path, id: i64) -> Result<Option<PathBuf>> {
+const NOT_DELETED: &str = "The recording couldn't be deleted. Try again in a moment.";
+
+/// Deletes with `delete`, trying for half a second: Windows keeps a file that is open, and the player may have only just
+/// been told to stop.
+fn delete_soon(delete: impl Fn() -> std::io::Result<()>) -> Result<()> {
+    for tries_left in (0..5).rev() {
+        match delete() {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                if tries_left == 0 {
+                    eprintln!("deleting a recording: {e}");
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(125));
+            }
+            _ => return Ok(()),
+        }
+    }
+    Err(anyhow!(NOT_DELETED))
+}
+
+/// Discards a try that wasn't submitted. Its file goes first: one left behind (Windows keeps a file that is open)
+/// would be found on the next start and become a try again.
+pub fn discard(conn: &Connection, data_dir: &Path, id: i64) -> Result<()> {
     let t = get_try(conn, data_dir, id)?;
     if t.state == "done" {
         return Err(anyhow!("A recording with feedback is kept."));
     }
+    if let Some(path) = t.path {
+        delete_soon(|| std::fs::remove_file(&path))?;
+    }
     conn.execute("DELETE FROM speak_tries WHERE id = ?1", [id])?;
-    Ok(t.path.map(PathBuf::from))
+    Ok(())
 }
 
 fn set_written(conn: &Connection, id: i64, words: &[Word]) -> Result<bool> {
@@ -569,38 +607,63 @@ pub fn save_written(conn: &Connection, id: i64, words: &[Word]) -> Result<bool> 
 /// Removes the recordings of an item (its audio was cleaned up or it left the Library). The tries' rows go with
 /// the item, or stay without their files.
 pub fn remove_recordings(conn: &Connection, data_dir: &Path, item_id: i64) -> Result<()> {
-    conn.execute("UPDATE speak_tries SET file = NULL WHERE item_id = ?1", [item_id])?;
     let dir = recordings_dir(data_dir, item_id);
-    if dir.exists() {
-        std::fs::remove_dir_all(&dir)?;
-    }
+    delete_soon(|| std::fs::remove_dir_all(&dir))?;
+    conn.execute("UPDATE speak_tries SET file = NULL WHERE item_id = ?1", [item_id])?;
     Ok(())
 }
 
-/// Recordings left behind by items no longer in the Library, and recordings never kept as a try (the app closed
-/// while recording), are removed on start.
-pub fn remove_leftovers(conn: &Connection, data_dir: &Path) -> Result<usize> {
+/// On start: recordings left behind by items no longer in the Library are removed. A recording that isn't a try yet
+/// (Eksigo crashed while recording, or the disk was too full to add it) becomes one now. Returns how many files or
+/// folders were removed.
+pub fn tidy_recordings(conn: &Connection, data_dir: &Path) -> Result<usize> {
     let root = data_dir.join("speaking");
     let Ok(dirs) = std::fs::read_dir(&root) else { return Ok(0) };
     let mut removed = 0;
     for d in dirs.flatten() {
         let Some(item_id) = d.file_name().to_str().and_then(|n| n.parse::<i64>().ok()) else { continue };
         let exists: bool = conn.query_row("SELECT EXISTS (SELECT 1 FROM items WHERE id = ?1)", [item_id], |r| r.get(0))?;
+        // One file that can't be removed must not keep the recordings after it from being found.
         if !exists {
-            std::fs::remove_dir_all(d.path())?;
-            removed += 1;
+            match std::fs::remove_dir_all(d.path()) {
+                Ok(()) => removed += 1,
+                Err(e) => eprintln!("removing {}: {e}", d.path().display()),
+            }
             continue;
         }
         let mut st = conn.prepare("SELECT file FROM speak_tries WHERE item_id = ?1 AND file IS NOT NULL")?;
         let kept: HashSet<String> = st.query_map([item_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-        for f in std::fs::read_dir(d.path())?.flatten() {
-            if !kept.contains(f.file_name().to_string_lossy().as_ref()) {
-                std::fs::remove_file(f.path())?;
-                removed += 1;
+        for f in std::fs::read_dir(d.path()).into_iter().flatten().flatten() {
+            let name = f.file_name().to_string_lossy().to_string();
+            if kept.contains(&name) {
+                continue;
+            }
+            match recover(conn, item_id, &f.path(), &name) {
+                Ok(true) => {}
+                Ok(false) => match std::fs::remove_file(f.path()) {
+                    Ok(()) => removed += 1,
+                    Err(e) => eprintln!("removing the recording {name}: {e}"),
+                },
+                // Still no room: it waits for the next start.
+                Err(e) => eprintln!("keeping the recording {name}: {e:#}"),
             }
         }
     }
     Ok(removed)
+}
+
+/// Makes a try of a recording that isn't one yet; false when there's nothing in it.
+fn recover(conn: &Connection, item_id: i64, path: &Path, name: &str) -> Result<bool> {
+    let Some(part) = part_of(path) else { return Ok(false) };
+    let at: chrono::DateTime<chrono::Local> = std::fs::metadata(path)?.modified()?.into();
+    let ms = crate::recorder::repair(path)?;
+    if ms < 1_000 {
+        return Ok(false);
+    }
+    let id = add_try(conn, item_id, part, name, ms, None)?;
+    conn.execute("UPDATE speak_tries SET recorded_at = ?2 WHERE id = ?1", params![id, at.timestamp()])?;
+    crate::activity::add(conn, &at.format("%Y-%m-%d").to_string(), "speaking", (ms / 1000).min(4 * 3600))?;
+    Ok(true)
 }
 
 // ---------------------------------------------------------------- feedback
@@ -922,6 +985,7 @@ mod tests {
         let p = parts(&c, 1).unwrap();
         assert_eq!(p.parts.iter().map(|p| (p.title.as_str(), p.heard, p.tries)).collect::<Vec<_>>(), [("A", Some("dictation"), 1), ("B", Some("listen"), 0), ("C", None, 0)]);
         assert_eq!(p.parts[0].heard_at, Some(2000));
+        assert_eq!(p.parts.iter().map(|p| p.unsent).collect::<Vec<_>>(), [true, false, false]);
         assert_eq!(p.spoken_seconds, 91);
         let list = tries(&c, &dir, 1, 0).unwrap();
         assert_eq!(list.iter().map(|t| (t.n, t.state.as_str())).collect::<Vec<_>>(), [(2, "recorded"), (1, "done")]);
@@ -1022,9 +1086,20 @@ mod tests {
         assert_eq!((t.state.as_str(), t.text.as_deref(), t.n), ("written", Some("he go to the shop"), 1));
         assert!(t.submitted_at.is_some());
         assert_eq!(words_of(&c, id).unwrap()[1], Word { start_ms: 500, end_ms: 900, text: "go".into() });
-        // Not submitted yet (or waiting for feedback): can be discarded, and its file is named to delete.
-        assert!(discard(&c, &dir, id).unwrap().unwrap().ends_with("x.wav"));
+        // Not submitted yet (or waiting for feedback): can be discarded, also when its file is gone already.
+        discard(&c, &dir, id).unwrap();
         assert!(get_try(&c, &dir, id).is_err());
+        // A file that can't be deleted (here: a folder in its place) keeps its try.
+        let data = audio::tests::temp_dir("speak-discard");
+        let stuck = add_try(&c, 1, 2, "z.wav", 4_000, None).unwrap();
+        let file = recordings_dir(&data, 1).join("z.wav");
+        std::fs::create_dir_all(&file).unwrap();
+        assert!(discard(&c, &data, stuck).is_err() && get_try(&c, &data, stuck).is_ok());
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(&file, b"x").unwrap();
+        discard(&c, &data, stuck).unwrap();
+        assert!(!file.exists() && get_try(&c, &data, stuck).is_err());
+        std::fs::remove_dir_all(data).ok();
         let done = add_try(&c, 1, 2, "y.wav", 4_000, None).unwrap();
         c.execute("UPDATE speak_tries SET state = 'done' WHERE id = ?1", [done]).unwrap();
         assert!(discard(&c, &dir, done).is_err(), "a try with feedback is kept");
@@ -1176,8 +1251,22 @@ mod tests {
         std::fs::write(gone.join("a.wav"), b"x").unwrap();
         let id = add_try(&c, 1, 0, "kept.wav", 1_000, None).unwrap();
 
-        assert_eq!(remove_leftovers(&c, &data).unwrap(), 2);
+        // Cut short by a crash: the header still says it's empty. And one too short to be anything.
+        let cut = new_recording(&data, 1, 2);
+        let mut w = crate::recorder::WavWriter::create(&cut).unwrap();
+        w.write(&vec![0.25; 32_000]).unwrap();
+        w.flush().unwrap();
+        drop(w);
+        std::fs::write(mine.join("20261216-100000-000-p1.wav"), b"x").unwrap();
+
+        assert_eq!(tidy_recordings(&c, &data).unwrap(), 3);
         assert!(mine.join("kept.wav").exists() && !mine.join("stray.wav").exists() && !gone.exists());
+        let found = tries(&c, &data, 1, 2).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].ms, found[0].state.as_str()), (2_000, "recorded"));
+        assert_eq!(found[0].path.as_deref(), cut.to_str());
+        assert_eq!(tidy_recordings(&c, &data).unwrap(), 0, "once");
+        assert_eq!(tries(&c, &data, 1, 2).unwrap().len(), 1);
 
         remove_recordings(&c, &data, 1).unwrap();
         assert!(!mine.exists());

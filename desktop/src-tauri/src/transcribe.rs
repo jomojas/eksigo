@@ -85,6 +85,7 @@ const WORD_TAIL_MS: i64 = 300;
 impl Engine {
     pub fn load(model: &Path, model_id: &'static str) -> Result<Self> {
         whisper_rs::install_logging_hooks();
+        whisper::quit_quietly();
         let mut p = WhisperContextParameters::default();
         if whisper::force_cpu() {
             p.use_gpu(false);

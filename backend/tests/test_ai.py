@@ -10,7 +10,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import admin, ai
+from app import admin, ai, ai_usage
 from app.billing import Billing
 from app.config import AILimits
 from app.db import connect
@@ -256,6 +256,66 @@ def test_the_cost_is_counted_when_the_app_goes_away(on, cfg):
 
     asyncio.run(go())
     assert rows(on)[0]["state"] == "done" and rows(on)[0]["output_tokens"] == 500
+
+
+def test_stopping_the_server_counts_only_what_came(on, cfg, monkeypatch):
+    """A deploy during an answer that takes too long: the learner doesn't lose all that was set aside for it."""
+    monkeypatch.setattr(ai, "STOP_S", 0.01)
+
+    class Endless(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield sse("It ", finish=None).encode()
+            await asyncio.sleep(60)
+
+    async def go():
+        headers = sign_in(on)
+        admin.main(["ai-tester", "1", "on"], on)
+        service = ai.EksigoAI(cfg, replace(on, alert_webhook=""), Billing(cfg, on), httpx.MockTransport(lambda _: httpx.Response(200, stream=Endless())))
+        await service.start()
+        answer = await service.ask(headers["Authorization"], "explain", ai.Ask(lang="en", turns=[ai.Turn(role="user", text="x")]))
+        assert "It " in await anext(answer)
+        before = rows(on)[0]["cost"]
+        await service.stop()
+        return before
+
+    before = asyncio.run(go())
+    row = rows(on)[0]
+    assert row["state"] == "failed" and 0 < row["cost"] < before
+
+
+@pytest.mark.parametrize("slow", ["hold", "settle"])
+def test_stopping_the_server_while_the_cost_is_written_still_counts_it(on, cfg, monkeypatch, slow):
+    """A deploy at the moment the cost is set aside or counted: what was set aside isn't left standing."""
+    monkeypatch.setattr(ai, "STOP_S", 0.01)
+    real = getattr(ai_usage, slow)
+
+    def slowly(*args):
+        result = real(*args)
+        time.sleep(0.3)
+        return result
+
+    monkeypatch.setattr(ai_usage, slow, slowly)
+    company = Company()
+
+    async def go():
+        headers = sign_in(on)
+        admin.main(["ai-tester", "1", "on"], on)
+        service = ai.EksigoAI(cfg, replace(on, alert_webhook=""), Billing(cfg, on), httpx.MockTransport(company))
+        await service.start()
+        request = asyncio.create_task(
+            service.ask(headers["Authorization"], "explain", ai.Ask(lang="en", turns=[ai.Turn(role="user", text="x")]))
+        )
+        await asyncio.sleep(0.15)
+        await service.stop()
+        request.cancel()
+        await asyncio.wait([request])
+
+    asyncio.run(go())
+    row = rows(on)[0]
+    if slow == "hold":
+        assert (row["state"], row["cost"], company.asked) == ("failed", 0, [])
+    else:
+        assert (row["state"], row["output_tokens"], len(company.asked)) == ("done", 500, 1)
 
 
 def test_every_feature_has_complete_instructions():

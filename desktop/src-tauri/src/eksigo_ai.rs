@@ -105,16 +105,20 @@ pub async fn refresh(db: &Db) -> Result<()> {
     let token = account::token();
     let account = if token.is_some() { account::stored(db).map(|a| a.id) } else { None };
     let mut r = crate::podcasts::HTTP.get(format!("{}/v1/ai", *API)).timeout(Duration::from_secs(15));
-    if let Some(t) = token {
+    if let Some(t) = &token {
         r = r.bearer_auth(t);
     }
     let Ok(r) = r.send().await else { return Ok(()) };
-    match r.status().as_u16() {
-        200 => keep(db, account, &r.json().await?),
+    let answer = match r.status().as_u16() {
+        200 => r.json().await?,
         // Signed out elsewhere: the account check at start-up signs this computer out.
-        401 => keep(db, account, &Value::Null),
-        _ => Ok(()),
+        401 => Value::Null,
+        _ => return Ok(()),
+    };
+    if account::token() != token {
+        return Ok(()); // about an account that isn't signed in any more
     }
+    keep(db, account, &answer)
 }
 
 /// A page of Stripe's, to open in the browser: paying ("month" or "year"), or managing the plan. `None`: there is a plan
@@ -126,13 +130,16 @@ pub async fn payment_page(db: &Db, interval: Option<&str>) -> Result<Option<Stri
         None => crate::podcasts::HTTP.post(format!("{}/v1/billing/portal", *API)),
     };
     let r = request
-        .bearer_auth(token)
+        .bearer_auth(&token)
         .timeout(Duration::from_secs(40))
         .send()
         .await
         .map_err(|_| anyhow!("Couldn't reach the Eksigo server. Check the connection and try again."))?;
     let status = r.status();
     let body: Value = r.json().await.unwrap_or(Value::Null);
+    if account::token().as_deref() != Some(token.as_str()) {
+        bail!("The payment page couldn't be opened. Try again in a moment."); // it would be the other account's
+    }
     if status.is_success() {
         return page_url(&body).map(Some);
     }
@@ -141,6 +148,7 @@ pub async fn payment_page(db: &Db, interval: Option<&str>) -> Result<Option<Stri
             refresh(db).await?;
             Ok(None)
         }
+        "payment_pending" => bail!("Your payment is still on its way. Eksigo AI switches on by itself when it arrives."),
         "sign_in_required" => bail!("Sign in again to use Eksigo AI."),
         _ => bail!("The payment page couldn't be opened. Try again in a moment."),
     }
@@ -195,7 +203,11 @@ impl Answer {
         if v["done"] == true {
             self.end = Some(Ok(()));
         } else if let Some(code) = v["error"]["code"].as_str() {
-            self.end = Some(Err(problem(code)));
+            // The AI had started, so this counts in the allowance, even when it was only thinking until then.
+            self.end = Some(Err(match problem(code) {
+                AiError::Failed(_) => AiError::Failed(AiError::BROKE.into()),
+                e => e,
+            }));
         }
         let piece = v["text"].as_str()?;
         self.text.push_str(piece);
@@ -251,13 +263,13 @@ async fn ask_as(db: &Db, token: &str, account: i64, a: &Ask<'_>, on_text: OnText
             }
         }
     }
-    if let Some(ai) = &answer.ai {
+    if let Some(ai) = answer.ai.as_ref().filter(|_| account::token().as_deref() == Some(token)) {
         keep(db, Some(account), ai)?;
     }
     match answer.end {
         Some(Ok(())) => Ok(answer.text),
         Some(Err(e)) => Err(e),
-        None => Err(AiError::Failed("The connection to the AI broke. Try again.".into())),
+        None => Err(AiError::Failed(AiError::BROKE.into())),
     }
 }
 
@@ -319,6 +331,11 @@ mod tests {
         let mut b = Answer::default();
         b.line("data: {\"error\": {\"code\": \"ai_paused\", \"message\": \"…\"}}\n");
         assert_eq!(b.end, Some(Err(AiError::Paused)));
+
+        // It had only been thinking: that is paid for too.
+        let mut c = Answer::default();
+        c.line("data: {\"error\": {\"code\": \"ai_failed\", \"message\": \"…\"}}\n");
+        assert!(c.end.unwrap().unwrap_err().partly());
     }
 
     #[test]

@@ -23,7 +23,7 @@ pub struct Sending(pub Submitting);
 const PART_MS: i64 = 20 * 60_000;
 /// …and a last one shorter than this joins the part before.
 const LAST_PART_AT_LEAST_MS: i64 = 5 * 60_000;
-/// After this many answers that couldn't be read, it is only asked again when the app next starts.
+/// After this many answers that couldn't be read or never arrived whole, it is only asked again when the app next starts.
 const BAD_ANSWERS: i64 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -393,7 +393,8 @@ where
         }
         Ok(None) => Ok(()),
         Err(e) => {
-            let unreadable = matches!(&e, AiError::Failed(m) if m.starts_with("The AI's answer"));
+            // Each of these may have been paid for, so they aren't asked for endlessly.
+            let unreadable = matches!(&e, AiError::Failed(m) if m.starts_with("The AI's answer")) || e.partly();
             db.conn()
                 .execute(
                     "UPDATE conversations SET state = 'waiting', error = ?2, bad_answers = bad_answers + ?3 WHERE id = ?1 AND state IN ('asking', 'waiting')",
@@ -582,7 +583,7 @@ mod tests {
         };
         assert_eq!(send_with(&db, &sending, "en", id, limit_after(1)).await, Err(AiError::Limit));
         let c = realtalk::get(&db.conn(), id).unwrap();
-        assert_eq!((c.state.as_str(), c.error.as_deref()), ("waiting", Some("You've used this week's ChatGPT limit for Eksigo.")));
+        assert_eq!((c.state.as_str(), c.error.as_deref()), ("waiting", Some("ChatGPT's limit is used up for now.")));
         assert_eq!(to_send(&db.conn(), false).unwrap(), [id]);
 
         asked.lock().unwrap().clear();

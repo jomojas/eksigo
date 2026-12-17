@@ -1,6 +1,6 @@
 // Dictation: the episode one sentence at a time, built for the keyboard (DESIGN.md, "The dictation loop").
-// `/library/:itemId/dictation`. Progress is saved with every sentence, so leaving at any point loses nothing
-// but the sentence being typed.
+// `/library/:itemId/dictation`. Progress is saved with every sentence, and what's typed but not finished is kept
+// too, so leaving at any point loses nothing.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
@@ -30,8 +30,43 @@ const KEYS: [string, string][] = [
   ["Esc", "Stop"],
 ];
 
+/** One screen per item: nothing of the last episode is left when another is opened from the sidebar. */
 export function DictationScreen() {
   const itemId = Number(useParams().itemId);
+  return <Screen key={itemId} itemId={itemId} />;
+}
+
+const DRAFTS = "dictation.drafts";
+/** Attempts whose drafts are kept; the oldest go first. */
+const MOST_DRAFTS = 20;
+type Drafts = [attempt: string, sentences: [number, string][]][];
+
+/** An attempt's number can come back for another episode once it's deleted, so its start goes with it. */
+const draftKey = (a: Session["attempt"]) => `${a.id}-${a.startedAt}`;
+
+function allDrafts(): Drafts {
+  try {
+    const all = JSON.parse(localStorage.getItem(DRAFTS) ?? "[]");
+    return Array.isArray(all) ? all : [];
+  } catch {
+    return [];
+  }
+}
+
+/** What was typed but not finished in an attempt, by sentence. */
+const draftsOf = (attempt: string) => new Map(allDrafts().find(([a]) => a === attempt)?.[1] ?? []);
+
+function keepDrafts(attempt: string, drafts: Map<number, string>) {
+  const others = allDrafts().filter(([a]) => a !== attempt);
+  const all: Drafts = drafts.size ? [...others.slice(1 - MOST_DRAFTS), [attempt, [...drafts]]] : others;
+  try {
+    localStorage.setItem(DRAFTS, JSON.stringify(all));
+  } catch {
+    // Full or not allowed: they last until the page is left.
+  }
+}
+
+function Screen({ itemId }: { itemId: number }) {
   const navigate = useNavigate();
   const location = useLocation();
   const again = !!(location.state as { again?: boolean } | null)?.again;
@@ -249,8 +284,16 @@ function Dictation({
 
   const [answers, setAnswers] = useState(() => new Map(session.answers.map((a) => [a.idx, a])));
   const [pos, setPos] = useState(session.attempt.position);
-  const drafts = useRef(new Map<number, string>());
-  const [text, setText] = useState(() => answers.get(session.attempt.position)?.typed ?? "");
+  const drafts = useRef<Map<number, string>>(null!);
+  const key = draftKey(session.attempt);
+  drafts.current ??= draftsOf(key);
+  const [text, setText] = useState(() => drafts.current.get(session.attempt.position) ?? answers.get(session.attempt.position)?.typed ?? "");
+  // Kept as it's typed, so quitting doesn't lose it either.
+  useEffect(() => {
+    if (text.trim() && text !== answers.get(pos)?.typed) drafts.current.set(pos, text);
+    else drafts.current.delete(pos);
+    keepDrafts(key, drafts.current);
+  }, [text, pos, answers, key]);
   // Each sentence keeps its plays when moving back and forth; answered ones start from their saved answer.
   const [playsBy, setPlaysBy] = useState(() => new Map(session.answers.map((a) => [a.idx, a.plays])));
   const plays = playsBy.get(pos) ?? 0;
@@ -360,7 +403,6 @@ function Dictation({
 
   const goTo = useCallback(
     (i: number, save: boolean) => {
-      drafts.current.set(posRef.current, box.current?.value ?? "");
       clearAuto();
       player.stop();
       setPos(i);

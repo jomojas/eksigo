@@ -68,6 +68,19 @@ struct SyncTests {
         #expect(s.days.first?.seconds == 11)
     }
 
+    /// The phone's clock was ahead and is put right: the day's total must still be newer than the one already sent.
+    @Test func aDaysTotalNeverLooksOlderThanTheLastOne() throws {
+        let s = try store()
+        s.addSeconds(60, kind: "listening")
+        s.flush()
+        let day = try #require(s.records(dirtyOnly: true).first { $0.kind == "day" })
+        day.changedAt += 3_600_000
+        let ahead = day.changedAt
+        s.addSeconds(30, kind: "listening")
+        s.flush()
+        #expect(day.changedAt > ahead)
+    }
+
     @Test func changesTravelAsTheApiWantsThem() throws {
         let change = SyncChange(kind: "review", key: "gist|1|recall", changedAt: 5,
                                 data: AnyJSON(["grade": 1, "correct": NSNull(), "ok": true, "x": 0.5, "n": 0]))

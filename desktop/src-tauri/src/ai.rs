@@ -69,7 +69,7 @@ fn http() -> &'static reqwest::Client {
 pub enum AiError {
     /// ChatGPT isn't connected: the interface offers Settings › AI.
     NotSetUp,
-    /// The weekly limit the learner set for Eksigo in ChatGPT is used up.
+    /// ChatGPT's limit is used up: the plan's own (five hours, a week), or the one the learner set for Eksigo.
     Limit,
     /// ChatGPT's sign-in ended (revoked, expired): connect again.
     Reconnect,
@@ -94,7 +94,7 @@ impl fmt::Display for AiError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             AiError::NotSetUp => write!(f, "AI isn't set up yet."),
-            AiError::Limit => write!(f, "You've used this week's ChatGPT limit for Eksigo."),
+            AiError::Limit => write!(f, "ChatGPT's limit is used up for now."),
             AiError::Reconnect => write!(f, "Connect ChatGPT again."),
             AiError::MonthUsedUp => write!(f, "You've used this month's Eksigo AI."),
             AiError::TrialUsedUp => write!(f, "You've used up the free trial of Eksigo AI."),
@@ -106,6 +106,17 @@ impl fmt::Display for AiError {
 }
 
 impl AiError {
+    /// The connection broke while the answer was coming: the AI may have answered, and been paid, already.
+    pub const BROKE: &str = "The connection to the AI broke. Try again.";
+    const CHATGPT_BROKE: &str = "The connection to ChatGPT broke. Try again.";
+    const CHATGPT_STOPPED: &str = "ChatGPT stopped before finishing. Try again.";
+    const CHATGPT_CUT_OFF: &str = "ChatGPT's answer was cut off. Try again.";
+
+    /// The answer stopped partway: it may have been counted or paid for.
+    pub fn partly(&self) -> bool {
+        matches!(self, AiError::Failed(m) if [Self::BROKE, Self::CHATGPT_BROKE, Self::CHATGPT_STOPPED, Self::CHATGPT_CUT_OFF].contains(&m.as_str()))
+    }
+
     /// Nothing else can be asked until the learner does something or time passes.
     pub fn stops(&self) -> bool {
         !matches!(self, AiError::Failed(_))
@@ -137,7 +148,7 @@ pub struct ChatGptStatus {
     pub email: Option<String>,
     /// "plus", "pro" … as OpenAI names it, when it says.
     pub plan: Option<String>,
-    /// The weekly limit was reached and no request has worked since.
+    /// The limit was reached and no request has worked since.
     pub limited: bool,
     /// The sign-in ended; the account is remembered so connecting again is one click.
     pub reconnect: bool,
@@ -587,9 +598,11 @@ async fn exchange(db: &Db, client_id: &str, code: &str, verifier: &str, redirect
     let same = s.chatgpt.as_ref().filter(|c| c.subject == id.subject);
     let (model, chosen) = (same.and_then(|c| c.model.clone()), same.and_then(|c| c.chosen.clone()));
     s.chatgpt = Some(ChatGpt { subject: id.subject, email: id.email, plan: id.plan, model, chosen, limited_at: None });
+    // What was just set up is what gets used, also when Eksigo AI starts again.
+    s.choice = Some(Provider::Chatgpt);
+    s.chatgpt_takes_over = false;
     save(db, &s)?;
-    // What was just set up is what gets used.
-    choose(db, Provider::Chatgpt)
+    Ok(status(db))
 }
 
 /// Ends the connection here and at OpenAI (best effort: it can also be removed in ChatGPT's settings).
@@ -774,9 +787,13 @@ impl Events {
             match e["type"].as_str().unwrap_or("") {
                 "response.output_text.delta" => self.text.push_str(e["delta"].as_str().unwrap_or("")),
                 "response.completed" => self.done = true,
-                "response.failed" => return Err(problem(200, &error_code(&e["response"]))),
-                "error" => return Err(problem(200, &error_code(&e))),
-                "response.incomplete" => return Err(AiError::Failed("ChatGPT stopped before finishing. Try again.".into())),
+                kind @ ("response.failed" | "error") => {
+                    return Err(match problem(200, &error_code(if kind == "error" { &e } else { &e["response"] })) {
+                        AiError::Failed(_) if !self.text.is_empty() => AiError::Failed(AiError::CHATGPT_CUT_OFF.into()),
+                        e => e,
+                    })
+                }
+                "response.incomplete" => return Err(AiError::Failed(AiError::CHATGPT_STOPPED.into())),
                 _ => {}
             }
             if self.text.len() > 256 * 1024 {
@@ -845,7 +862,7 @@ async fn chatgpt_ask(db: &Db, instructions: &str, turns: &[Turn], on_text: OnTex
             }
             let e = problem(status, &code);
             if e == AiError::Limit {
-                set_limit_and_model(db, Some(now()), false)?;
+                limit_reached(db, now())?;
             }
             return Err(e);
         }
@@ -854,14 +871,14 @@ async fn chatgpt_ask(db: &Db, instructions: &str, turns: &[Turn], on_text: OnTex
         // Whole lines only: a chunk can end in the middle of a character (Chinese, Japanese …).
         let mut raw: Vec<u8> = Vec::new();
         while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|_| AiError::Failed("The connection to ChatGPT broke. Try again.".into()))?;
+            let chunk = chunk.map_err(|_| AiError::Failed(AiError::CHATGPT_BROKE.into()))?;
             raw.extend_from_slice(&chunk);
             let Some(end) = raw.iter().rposition(|b| *b == b'\n') else { continue };
             let lines: Vec<u8> = raw.drain(..=end).collect();
             let before = events.text.len();
             if let Err(e) = events.feed(&String::from_utf8_lossy(&lines)) {
                 if e == AiError::Limit {
-                    set_limit_and_model(db, Some(now()), false)?;
+                    limit_reached(db, now())?;
                 }
                 return Err(e);
             }
@@ -878,13 +895,47 @@ async fn chatgpt_ask(db: &Db, instructions: &str, turns: &[Turn], on_text: OnTex
             on_text(&events.text[before..]);
         }
         if !events.done {
-            return Err(AiError::Failed("ChatGPT's answer was cut off. Try again.".into()));
+            return Err(AiError::Failed(AiError::CHATGPT_CUT_OFF.into()));
         }
         if load(db).chatgpt.is_some_and(|c| c.limited_at.is_some()) {
             set_limit_and_model(db, None, false)?;
         }
         return Ok(events.text);
     }
+}
+
+/// Remembers since when the limit is used up: the first refusal counts, not the latest.
+fn limit_reached(db: &Db, now: i64) -> Result<()> {
+    let since = load(db).chatgpt.and_then(|c| c.limited_at).filter(|t| now - t < LIMIT_SHOWN_FOR);
+    set_limit_and_model(db, Some(since.unwrap_or(now)), false)
+}
+
+/// When ChatGPT was last asked whether its limit is over; held while asking, so it's one question at a time.
+static LIMIT_ASKED: tokio::sync::Mutex<i64> = tokio::sync::Mutex::const_new(0);
+
+/// Whether to ask again: every quarter of an hour for the first six hours (a plan's limit can be for five hours),
+/// then every hour, and within a minute when the learner comes back to Eksigo (`back`).
+fn ask_again(limited_at: i64, asked: i64, now: i64, back: bool) -> bool {
+    let wait = match now - limited_at {
+        _ if back => 60,
+        ..=21_600 => 15 * 60,
+        LIMIT_SHOWN_FOR.. => return false,
+        _ => 3600,
+    };
+    now - limited_at.max(asked) >= wait
+}
+
+/// OpenAI doesn't say when a limit is over, so while it's used up a tiny question is asked now and then. Refused, it
+/// costs nothing; the first answer shows that ChatGPT can be used again. None: nothing was asked. Otherwise whether
+/// it works again.
+pub async fn check_limit(db: &Db, back: bool) -> Option<bool> {
+    let mut asked = LIMIT_ASKED.try_lock().ok()?;
+    let limited_at = load(db).chatgpt?.limited_at?;
+    if !ask_again(limited_at, *asked, now(), back) || tokens().is_none() {
+        return None;
+    }
+    *asked = now();
+    Some(chatgpt_ask(db, "Answer with the word OK and nothing else.", &[user("OK?")], &|_| {}).await.is_ok())
 }
 
 /// Records the limit (or that requests work again), and forgets the model when it went away (the learner's
@@ -1118,6 +1169,11 @@ pub async fn ask_sentence(
     if question.is_empty() && !why {
         return Err(AiError::Failed("Type a question first.".into()));
     }
+    let _one = if why { Some(EXPLAINING.lock().await) } else { None };
+    // Explained already (the page was opened again before the answer came): not asked twice.
+    if why && let Some(m) = thread(&db.conn(), item_id, attempt_id, idx)?.into_iter().find(|m| m.why.is_some()) {
+        return Ok(m);
+    }
     let (context, earlier) = {
         let conn = db.conn();
         (sentence_context(&conn, item_id, attempt_id, idx)?, thread(&conn, item_id, attempt_id, idx)?)
@@ -1205,12 +1261,18 @@ fn keep<T: Serialize>(conn: &Connection, attempt_id: i64, idx: i64, lang: &str, 
     Ok(())
 }
 
+/// One at a time: opening a page again while its answer is still coming waits for that answer, instead of asking (and
+/// paying) for another.
+static EXPLAINING: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
+static REVIEWING: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
+
 /// At most this many sentences go into a review: enough to see the patterns.
 const REVIEW_SENTENCES: usize = 60;
 
 /// The review of a finished attempt: its mistakes grouped by reason. None when there were no mistakes. Worked out
 /// once and kept.
 pub async fn review(db: &Db, lang: &str, attempt_id: i64) -> Result<Option<Review>, AiError> {
+    let _one = REVIEWING.lock().await;
     let input = {
         let conn = db.conn();
         if let Some(r) = cached::<Review>(&conn, attempt_id, -1, lang).filter(|r| r.patterns.iter().all(|p| !p.reason.is_empty())) {
@@ -1326,6 +1388,37 @@ mod tests {
         assert_eq!(pick_model(&list[..2]).as_deref(), Some("gpt-5-nano"));
         assert_eq!(pick_model(&list[..1]).as_deref(), Some("gpt-5"));
         assert_eq!(pick_model(&[]), None);
+    }
+
+    #[test]
+    fn a_used_up_limit_is_asked_about_now_and_then() {
+        const MIN: i64 = 60;
+        let at = 1_000_000;
+        // By itself: every quarter of an hour, then every hour, until it isn't shown any more.
+        assert!(!ask_again(at, 0, at + 14 * MIN, false));
+        assert!(ask_again(at, 0, at + 15 * MIN, false));
+        assert!(!ask_again(at, at + 15 * MIN, at + 29 * MIN, false));
+        assert!(ask_again(at, at + 285 * MIN, at + 300 * MIN, false), "five hours later");
+        assert!(!ask_again(at, at + 600 * MIN, at + 659 * MIN, false));
+        assert!(ask_again(at, at + 600 * MIN, at + 660 * MIN, false));
+        assert!(!ask_again(at, 0, at + LIMIT_SHOWN_FOR, false));
+        // Coming back to Eksigo, for instance from ChatGPT's settings: at once, but not twice a minute.
+        assert!(ask_again(at, at + 15 * MIN, at + 16 * MIN, true));
+        assert!(!ask_again(at, at + 15 * MIN, at + 15 * MIN + 59, true));
+    }
+
+    #[test]
+    fn the_limit_counts_from_the_first_refusal() {
+        let db = Db::open_in_memory().unwrap();
+        let mut s = Stored::default();
+        s.chatgpt = Some(ChatGpt { subject: "u".into(), email: None, plan: None, model: None, chosen: None, limited_at: None });
+        save(&db, &s).unwrap();
+        let since = || load(&db).chatgpt.unwrap().limited_at;
+        limit_reached(&db, 1000).unwrap();
+        limit_reached(&db, 5000).unwrap();
+        assert_eq!(since(), Some(1000));
+        limit_reached(&db, 1000 + LIMIT_SHOWN_FOR).unwrap();
+        assert_eq!(since(), Some(1000 + LIMIT_SHOWN_FOR), "an old one that nobody asked about is a new one");
     }
 
     #[test]

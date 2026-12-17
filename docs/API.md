@@ -25,6 +25,7 @@ Every error has the same shape:
 | 403 | `billing_off` | This account can't buy Eksigo AI |
 | 404 | `no_plan` | There is no plan to manage |
 | 409 | `already_subscribed` | This account already has a plan |
+| 409 | `payment_pending` | The first payment is still on its way; no second one can be started |
 | 404 | `not_found` | Unknown path or item; also Google sign-in when it isn't set up |
 | 413 | `sync_full` | The account has reached the sync limit |
 | 413 | `too_long` | Eksigo AI: more text than the feature takes |

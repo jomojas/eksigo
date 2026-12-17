@@ -18,6 +18,8 @@ services:
     volumes:
       - eksigo:/data
     restart: unless-stopped
+    # An AI answer under way can finish and be counted (about 20 to 30 seconds; see the Dockerfile's CMD).
+    stop_grace_period: 75s
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/v1/health')"]
       interval: 30s

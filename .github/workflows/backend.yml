@@ -11,6 +11,11 @@ on:
       - ".github/workflows/backend.yml"
       - ".github/workflows/backend-test.yml"
 
+# One deploy at a time: two would move each other's website away. A newer one waits for the one running.
+concurrency:
+  group: backend-deploy
+  cancel-in-progress: false
+
 jobs:
   test:
     uses: ./.github/workflows/backend-test.yml
@@ -93,10 +98,11 @@ jobs:
           # The job's own token pulls the private image; it expires with the job, so log out after.
           envs: GHCR_TOKEN,GHCR_USER
           script: |
+            set -e
             cd /opt/eab
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+            trap 'docker logout ghcr.io' EXIT
             docker compose pull
-            docker logout ghcr.io
             docker compose up -d --remove-orphans
             # Caddy keeps serving the old folder (now site-old) until its restart picks up the new one.
             rm -rf site-old

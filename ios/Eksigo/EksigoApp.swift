@@ -49,7 +49,10 @@ struct EksigoApp: App {
                 // A new language redraws every page (the texts worked out in code too), and dates follow it.
                 .environment(\.locale, AppLanguage.locale)
                 .id(settings.language)
-                .onAppear { clips.center = center }
+                .onAppear {
+                    clips.center = center
+                    center.onPlay = { [weak clips] in clips?.stop() }
+                }
                 .task { await syncer.every(minutes: 10) }
                 #if DEBUG
                 .task { await DebugLaunch.run(store: store, ui: ui) }

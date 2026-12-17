@@ -10,7 +10,7 @@ import { Icon } from "../components/Icon";
 import { MissingFile } from "../components/MissingFile";
 import { Kbd, Page } from "../components/Shell";
 import { SetUpAi } from "../components/SetUpAi";
-import { problemText, useAi } from "../lib/ai";
+import { limitOver, problemText, useAi } from "../lib/ai";
 import {
   aiProblem,
   backend,
@@ -46,6 +46,8 @@ function usePageKeys(handler: (e: KeyboardEvent) => boolean | void) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (notForPage(e)) return;
+      // A button or link reached with the keyboard does its own thing: Enter on Discard must never submit.
+      if ((e.key === "Enter" || e.key === " ") && (e.target as HTMLElement | null)?.closest?.("button:focus-visible, a:focus-visible")) return;
       if (ref.current(e)) e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
@@ -93,6 +95,7 @@ function listened(p: SpeakPart): string {
 }
 
 function triesLabel(p: SpeakPart): ReactNode {
+  if (p.unsent) return t("Not submitted");
   if (p.tries === 0) return <span className="muted">{t("Not tried")}</span>;
   return `${tn(p.tries, "1 try", "{n} tries")} · ${whenDay(p.lastTryAt).toLowerCase()}`;
 }
@@ -355,7 +358,7 @@ function SpeakParts() {
                 </div>
                 <div className="prop">
                   {t("Your tries")}
-                  <b>{cur.tries === 0 ? t("None yet") : tn(cur.tries, "1 try", "{n} tries")}</b>
+                  <b>{cur.unsent ? t("Not submitted") : cur.tries === 0 ? t("None yet") : tn(cur.tries, "1 try", "{n} tries")}</b>
                 </div>
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -464,7 +467,7 @@ function SpeakPart() {
     setStarting(true);
     setRecError(null);
     try {
-      await backend.recordStart(itemId);
+      await backend.recordStart(itemId, partNo, expressions);
       if (!mountedRef.current) {
         backend.recordCancel();
         return;
@@ -477,7 +480,7 @@ function SpeakPart() {
       startingRef.current = false;
       if (mountedRef.current) setStarting(false);
     }
-  }, [itemId, loadingExpressions]);
+  }, [itemId, partNo, expressions, loadingExpressions]);
   const startedOnOpen = useRef(false);
   useEffect(() => {
     if (recordNow && !loadingExpressions && !startedOnOpen.current && tryId === null) {
@@ -486,12 +489,12 @@ function SpeakPart() {
       start();
     }
   }, [recordNow, loadingExpressions, tryId, start, navigate, location.pathname]);
-  // Leaving the page while recording (or while starting) throws the recording away.
+  // Leaving the page while recording keeps it as a try that isn't submitted yet.
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (recordingRef.current) backend.recordCancel();
+      if (recordingRef.current) backend.recordStop().catch(() => {}); // too short: nothing to keep
     };
   }, []);
   const finished = (tr: SpeakTry) => {
@@ -506,6 +509,10 @@ function SpeakPart() {
     setRecording(false);
     setRecError(message);
   };
+  // The window was closed while recording: the page is there again when the window is opened.
+  const closed = useRef((_: { kept: SpeakTry | null; error: string | null }) => {});
+  closed.current = ({ kept, error }) => (kept ? finished(kept) : recordFailed(error ?? ""));
+  useEffect(() => on("recording-finished", (r) => closed.current(r)), []);
 
   const title = part?.title ?? "…";
   const partCrumb = t("Part {n}", { n: partNo + 1 });
@@ -524,7 +531,7 @@ function SpeakPart() {
   }
 
   if (view === "recording")
-    return <Recording crumbs={crumbs} partNo={partNo} total={total} title={title} itemId={itemId} expressions={expressions} onFinished={finished} onFailed={recordFailed} />;
+    return <Recording crumbs={crumbs} partNo={partNo} total={total} title={title} expressions={expressions} onFinished={finished} onFailed={recordFailed} />;
 
   if (tryId !== null) {
     if (tryError)
@@ -674,6 +681,8 @@ function Prepare({
     else return false;
     return true;
   });
+  // After closing the window or quitting while recording, the learner comes back here and looks for the recording.
+  const unsent = tries[0] && tries[0].state !== "done" ? tries[0] : null;
   const fromEpisode = expressions?.filter((e) => e.fromEpisode).length ?? 0;
   const natural = (expressions?.length ?? 0) - fromEpisode;
   const half = Math.ceil((expressions?.length ?? 0) / 2);
@@ -702,6 +711,17 @@ function Prepare({
               {t("Listen to this part again")} <Kbd keys="L" />
             </button>
           </div>
+          {unsent && (
+            <div className="notice" role="status">
+              <span style={{ flexGrow: 1, color: "var(--ink)" }}>{t("You have a recording you haven't submitted.")}</span>
+              <span className="mono" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
+                {whenDay(unsent.recordedAt).toLowerCase()} · {clock(unsent.ms / 1000)}
+              </span>
+              <button type="button" className="btn btn-sm" onClick={() => onOpenTry(unsent.id)}>
+                {t("Open the recording")}
+              </button>
+            </div>
+          )}
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <h2 className="eyebrow">{t("Try to use these when you retell it")}</h2>
             {expressions && (
@@ -860,7 +880,6 @@ function Recording({
   partNo,
   total,
   title,
-  itemId,
   expressions,
   onFinished,
   onFailed,
@@ -869,12 +888,11 @@ function Recording({
   partNo: number;
   total: number;
   title: string;
-  itemId: number;
   expressions: SpeakExpression[] | null;
   onFinished: (tr: SpeakTry) => void;
   onFailed: (message: string) => void;
 }) {
-  const [status, setStatus] = useState<RecordingStatus>({ ms: 0, level: 0, paused: false, silent: false });
+  const [status, setStatus] = useState<RecordingStatus>({ ms: 0, level: 0, paused: false, silent: false, failed: false });
   const [levels, setLevels] = useState<number[]>([]);
   const [stopping, setStopping] = useState(false);
   useEffect(
@@ -893,13 +911,13 @@ function Recording({
     if (stopping) return;
     setStopping(true);
     try {
-      onFinished(await backend.recordStop(itemId, partNo, expressions));
+      onFinished(await backend.recordStop());
     } catch (e) {
       onFailed(String(e));
     }
   };
   usePageKeys((e) => {
-    if (e.key === " ") pause(!status.paused);
+    if (e.key === " ") !status.failed && pause(!status.paused);
     else if (e.key === "Enter") finish();
     else return false;
     return true;
@@ -916,7 +934,7 @@ function Recording({
             <h1 className="h1">{title}</h1>
           </div>
           <div className="panel" style={{ flexGrow: 1, minHeight: 360, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 28, padding: 32 }}>
-            {status.paused ? (
+            {status.failed ? null : status.paused ? (
               <div style={{ display: "flex", alignItems: "center", gap: 10, font: "500 13px/1 var(--font-text)", color: "var(--ink-subtle)" }}>
                 <Icon name="pause" size={13} stroke={2.2} />
                 {t("Paused")}
@@ -936,7 +954,7 @@ function Recording({
               ))}
             </div>
             <div style={{ display: "flex", gap: 10 }}>
-              {status.paused ? (
+              {status.failed ? null : status.paused ? (
                 <button type="button" className="btn" style={{ height: 40, padding: "0 16px" }} onClick={() => pause(false)}>
                   <Icon name="play" size={13} />
                   {t("Carry on")} <Kbd keys="Space" />
@@ -952,6 +970,12 @@ function Recording({
                 {t("Finish")} <Kbd keys="Enter" />
               </button>
             </div>
+            {status.failed && (
+              <div className="notice notice-error" role="alert" style={{ maxWidth: 560 }}>
+                <Icon name="alert" size={14} />
+                {t("Recording stopped because it couldn't be saved. The disk may be full. Finish to keep what was saved so far.")}
+              </div>
+            )}
             {status.silent && (
               <div className="notice notice-error" role="alert" style={{ maxWidth: 560 }}>
                 <Icon name="alert" size={14} />
@@ -1097,6 +1121,8 @@ function Check({
   });
   // Nothing can be marked for now: the recording waits.
   const limit = !!problem && ["limit", "monthUsedUp", "trialUsedUp", "paused"].includes(problem.kind);
+  const { status: ai } = useAi();
+  const over = !!problem && limitOver(problem, ai);
   return (
     <Page crumbs={crumbs} keys={[["Space", "Play"], ["Enter", "Submit"], ["Del", "Discard"]]}>
       <div style={{ display: "flex", minHeight: "100%" }}>
@@ -1184,11 +1210,13 @@ function Check({
 
           {limit && (
             <div className="panel" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }} role="alert">
-              <b style={{ fontWeight: 500, fontSize: 14, color: "var(--ink)" }}>{problem.kind === "limit" ? t("ChatGPT’s weekly limit is reached") : problemText(problem)}</b>
+              <b style={{ fontWeight: 500, fontSize: 14, color: "var(--ink)" }}>{over ? t("ChatGPT can be used again.") : problem.kind === "limit" ? t("ChatGPT's limit is used up for now") : problemText(problem)}</b>
               <p style={{ fontSize: 13, lineHeight: 1.55, color: "var(--ink-muted)" }}>
-                {problem.kind === "limit"
-                  ? t("Your recording is kept. Submit it when the limit resets, or raise the limit in ChatGPT.")
-                  : t("Your recording is kept, so you can submit it later.")}
+                {over
+                  ? t("Your recording is kept. You can submit it now.")
+                  : problem.kind === "limit"
+                    ? t("Your recording is kept. Submit it when the limit resets, or raise the limit in ChatGPT.")
+                    : t("Your recording is kept, so you can submit it later.")}
               </p>
               <div style={{ display: "flex", gap: 8 }}>
                 <button type="button" className="btn btn-sm" onClick={onLater}>

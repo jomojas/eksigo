@@ -9,11 +9,11 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 import httpx
 from pydantic import BaseModel, Field
@@ -27,11 +27,16 @@ from app.errors import APIError
 from app.http import USER_AGENT
 
 log = logging.getLogger("api")
+T = TypeVar("T")
 # It writes every address it calls, and a Discord webhook's address is a secret.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 # One answer takes at most this long; what it cost until then is counted.
 LONGEST_S = 240
+# Stopping waits this long for running answers (after the server itself has waited, see the Dockerfile's CMD).
+STOP_S = 8
+# And this long for counting what the rest cost: the database can keep them waiting for 10 seconds.
+COUNT_S = 12
 # While the AI is thinking nothing is written: a comment this often keeps the connection open.
 KEEP_ALIVE_S = 10
 # How often the prepaid credit is looked up.
@@ -138,7 +143,20 @@ class Failed(Exception):
 
 MESSAGES = {"ai_failed": "The AI couldn't answer. Try again in a moment", "ai_paused": "Eksigo AI is paused. Try again later"}
 
-Event = tuple[str, Any]  # ("open", None), ("text", str), ("done", status JSON) or ("error", (code, status JSON))
+# ("refused", exception), ("open", None), ("text", str), ("done", status JSON) or ("error", (code, status JSON))
+Event = tuple[str, Any]
+
+
+async def surely(work: Awaitable[T]) -> T:
+    """Awaits it to its end even when this task is cancelled meanwhile: what a request costs is counted whatever
+    happens. The caller sees the cancelling in `asyncio.current_task().cancelling()`."""
+    running = asyncio.ensure_future(work)
+    while True:
+        try:
+            return await asyncio.shield(running)
+        except asyncio.CancelledError:
+            if running.cancelled():
+                raise
 
 
 class EksigoAI:
@@ -161,9 +179,12 @@ class EksigoAI:
     async def stop(self) -> None:
         """Lets running answers finish for a moment, so their real cost is counted."""
         if self.running:
-            await asyncio.wait(self.running, timeout=8)
-        for task in list(self.running):
+            await asyncio.wait(self.running, timeout=STOP_S)
+        rest = list(self.running)
+        for task in rest:
             task.cancel()
+        if rest:
+            await asyncio.wait(rest, timeout=COUNT_S)
         await self.client.aclose()
 
     def _db(self, work: Callable, *args):
@@ -205,15 +226,17 @@ class EksigoAI:
 
     async def ask(self, authorization: str | None, feature: str, ask: Ask) -> AsyncIterator[str]:
         """Starts the request and waits until the AI accepts it; then the answer as server-sent events."""
-        held, system, sent = await asyncio.to_thread(self._db, self._begin, authorization, feature, ask)
         events: asyncio.Queue[Event] = asyncio.Queue()
-        # Its own task: when the app goes away, the answer is still read to its end, where the cost is reported.
-        task = asyncio.create_task(self._run(held, system, sent, ask, FEATURES[feature], events))
+        # Its own task, from setting the cost aside to counting it: when the app goes away, the answer is still read to
+        # its end, where the cost is reported.
+        task = asyncio.create_task(self._run(authorization, feature, ask, events))
         self.running.add(task)
         task.add_done_callback(self.running.discard)
         # Read only when the task ended without saying so (a full disk, the server stopping): the app isn't left waiting.
         task.add_done_callback(lambda _: events.put_nowait(("error", ("ai_failed", None))))
         kind, value = await events.get()
+        if kind == "refused":
+            raise value
         if kind == "error":
             code, _ = value
             raise APIError(503 if code == "ai_paused" else 502, code, MESSAGES[code])
@@ -237,7 +260,16 @@ class EksigoAI:
             if kind != "text":
                 return
 
-    async def _run(self, held: Hold, system: str, sent: int, ask: Ask, feature: Feature, events: "asyncio.Queue[Event]") -> None:
+    async def _run(self, authorization: str | None, name: str, ask: Ask, events: "asyncio.Queue[Event]") -> None:
+        try:
+            held, system, sent = await surely(asyncio.to_thread(self._db, self._begin, authorization, name, ask))
+        except Exception as e:  # noqa: BLE001 (`ask` raises it)
+            events.put_nowait(("refused", e))
+            return
+        if asyncio.current_task().cancelling():  # the server is stopping: the AI is never asked
+            await surely(asyncio.to_thread(self._db, self._finish, held, Tokens(), False))
+            return
+        feature = FEATURES[name]
         tokens: Tokens | None = None
         got = 0  # bytes of the answer and the thinking, to estimate from when the cost isn't reported
         accepted = reached = False
@@ -290,10 +322,13 @@ class EksigoAI:
         except Exception as e:  # noqa: BLE001 (whatever happened, the cost must be counted); no message: it could hold text
             failed, reached = "ai_failed", True
             log.warning("ai %s: %s", held.id, type(e).__name__)
+        except asyncio.CancelledError:  # the server is stopping (`stop` waits for what follows)
+            failed, reached = "ai_failed", True
+            log.warning("ai %s: the server stopped", held.id)
         # Refused or never reached: nothing was used. Broken off: estimated from what came.
         if tokens is None:
             tokens = Tokens(input=sent, output=got // 3) if reached or accepted else Tokens()
-        status = await asyncio.to_thread(self._db, self._finish, held, tokens, failed is None)
+        status = await surely(asyncio.to_thread(self._db, self._finish, held, tokens, failed is None))
         events.put_nowait(("done", status) if failed is None else ("error", (failed, status)))
         await self._tell_owner(credit_gone=failed == "ai_paused")
 

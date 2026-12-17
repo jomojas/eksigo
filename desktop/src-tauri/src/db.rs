@@ -331,6 +331,12 @@ const MIGRATIONS: &[&str] = &[
         WHERE model <> 'subtitles'
           AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.item_id = transcripts.item_id
                           AND (a.position > 0 OR EXISTS (SELECT 1 FROM answers n WHERE n.attempt_id = a.id)));",
+    // 24: when a saved word was deleted (unix seconds), kept until the server has heard. A deletion made offline must
+    // not look newer than a change made on the phone after it.
+    "CREATE TABLE deleted_words (
+        text TEXT PRIMARY KEY COLLATE NOCASE,
+        at   INTEGER NOT NULL
+    );",
 ];
 
 pub struct Db(pub Mutex<Connection>);
@@ -352,25 +358,26 @@ impl Db {
         Ok(Db(Mutex::new(conn)))
     }
 
-    /// The connection, for the queries in other modules.
+    /// The connection, for the queries in other modules. Still usable after a panic while it was held: what wasn't
+    /// finished was rolled back.
     pub fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.0.lock().unwrap()
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn schema_version(&self) -> Result<i64> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.conn();
         Ok(conn.pragma_query_value(None, "user_version", |r| r.get(0))?)
     }
 
     pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.conn();
         Ok(conn
             .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
             .optional()?)
     }
 
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.conn();
         conn.execute(
             "INSERT INTO settings (key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -394,6 +401,20 @@ fn migrate(conn: &mut Connection) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_panic_doesnt_lock_the_database_for_good() {
+        let db = Db::open_in_memory().unwrap();
+        db.set_setting("a", "1").unwrap();
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let conn = db.conn();
+            let tx = conn.unchecked_transaction().unwrap();
+            tx.execute("UPDATE settings SET value = '2'", []).unwrap();
+            panic!("on purpose");
+        }));
+        assert!(r.is_err());
+        assert_eq!(db.get_setting("a").unwrap().as_deref(), Some("1"));
+    }
 
     #[test]
     fn migrates_to_the_latest_version() {

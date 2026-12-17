@@ -280,7 +280,7 @@ function ChatGptCard({ chatgpt, both, offered, using }: { chatgpt: ChatGpt | nul
       <Head
         icon="chat"
         title={t("ChatGPT")}
-        badge={!connected ? undefined : chatgpt.limited ? t("Weekly limit reached") : t(both && using === "chatgpt" ? "In use" : "Connected")}
+        badge={!connected ? undefined : chatgpt.limited ? t("Limit reached") : t(both && using === "chatgpt" ? "In use" : "Connected")}
         bad={chatgpt?.limited}
         text={
           chatgpt?.reconnect
@@ -340,9 +340,9 @@ function ChatGptCard({ chatgpt, both, offered, using }: { chatgpt: ChatGpt | nul
             <div className="ai-warn" role="alert" style={{ marginBottom: 12 }}>
               <Icon name="alert" size={16} />
               <div style={{ flexGrow: 1 }}>
-                <div className="account-row-t">{t("You've used this week's limit for Eksigo")}</div>
+                <div className="account-row-t">{t("ChatGPT's limit is used up for now")}</div>
                 <div className="account-row-h" style={{ color: "var(--ink-muted)" }}>
-                  {t("You set it in ChatGPT. AI comes back when the limit resets, or raise it now. Dictation, looking words up and practice work as usual.")}
+                  {t("It's your plan's limit, or the one you set for Eksigo in ChatGPT. Eksigo checks now and then, and AI comes back by itself. Dictation, looking words up and practice work as usual.")}
                 </div>
               </div>
               <button type="button" className="btn btn-sm btn-primary" style={{ flexShrink: 0 }} onClick={() => backend.manageUsage()}>

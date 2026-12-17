@@ -39,6 +39,46 @@ struct ClipPlayerTests {
         #expect(clips.playing == "https://example.com/fast.mp3|1")
         clips.stop()
     }
+
+    /// Two words from one address, saved from two different files (other ads): only the one whose file it still is.
+    @Test func eachSentenceNeedsItsOwnFile() async throws {
+        let clips = Self.player()
+        var other = Self.sentence("fast")
+        other.bytes = 2000
+        await clips.prepare([Self.sentence("fast"), other])
+        #expect(clips.canPlay(Self.sentence("fast")) && !clips.canPlay(other))
+
+        let later = Self.player()
+        await later.prepare([Self.sentence("fast")])
+        later.play(other)
+        #expect(later.playing == nil && !later.canPlay(other) && later.canPlay(Self.sentence("fast")))
+    }
+
+    /// No connection when the sentences were checked: they can play once a later check gets an answer.
+    @Test func aCheckWithoutAnAnswerIsMadeAgain() async {
+        let clips = Self.player()
+        let answers = clips.sizeOf
+        clips.sizeOf = { _ in nil }
+        await clips.prepare([Self.sentence("fast")])
+        #expect(!clips.canPlay(Self.sentence("fast")))
+        clips.sizeOf = answers
+        await clips.prepare([Self.sentence("fast")])
+        #expect(clips.canPlay(Self.sentence("fast")))
+    }
+
+    /// The learner leaves the page while the sentences are being checked.
+    @Test func aCheckThatWasStoppedRefusesNothing() async {
+        let clips = Self.player()
+        clips.sizeOf = { _ in
+            try? await Task.sleep(for: .seconds(30))
+            return nil
+        }
+        let check = Task { await clips.prepare([Self.sentence("fast")]) }
+        try? await Task.sleep(for: .milliseconds(100))
+        check.cancel()
+        await check.value
+        #expect(clips.canPlay(Self.sentence("fast")))
+    }
 }
 
 /// An episode played to the end, or marked played, plays again from the beginning.

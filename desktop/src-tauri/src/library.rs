@@ -5,7 +5,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
     time::{Duration, Instant},
@@ -560,14 +560,33 @@ pub fn remove_item(conn: &Connection, id: i64) -> Result<Option<PathBuf>> {
 pub struct Downloads(Mutex<HashMap<i64, Arc<AtomicBool>>>);
 
 impl Downloads {
-    pub fn cancel(&self, item_id: i64) -> bool {
-        match self.0.lock().unwrap().get(&item_id) {
-            Some(flag) => {
-                flag.store(true, Ordering::Relaxed);
-                true
-            }
-            None => false,
+    pub fn running(&self, item_id: i64) -> bool {
+        self.0.lock().unwrap().contains_key(&item_id)
+    }
+
+    /// Notes a download, while the database is still held from adding its item: from then on it can be cancelled.
+    pub fn begin(&self, item_id: i64) -> Arc<AtomicBool> {
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.0.lock().unwrap().insert(item_id, cancel.clone());
+        cancel
+    }
+
+    /// Stops a download. Whoever cancels takes the item out of the Library, and holds the database until this is
+    /// done. The download itself never touches the item again: by the time it notices, a new item can have the same
+    /// number.
+    pub fn cancel(&self, item_id: i64) {
+        if let Some(flag) = self.0.lock().unwrap().remove(&item_id) {
+            flag.store(true, Ordering::Relaxed);
         }
+    }
+
+    /// A download has ended; false when it was cancelled.
+    fn end(&self, item_id: i64, cancel: &Arc<AtomicBool>) -> bool {
+        let mut running = self.0.lock().unwrap();
+        if running.get(&item_id).is_some_and(|c| Arc::ptr_eq(c, cancel)) {
+            running.remove(&item_id);
+        }
+        !cancel.load(Ordering::Relaxed)
     }
 }
 
@@ -602,35 +621,39 @@ fn extension(url: &str, content_type: Option<&str>) -> &'static str {
 
 /// Downloads an episode into the Library, reporting progress as `download` events. Runs until done,
 /// failed or cancelled; the Library hears `library` when its state changes.
-pub async fn download(app: AppHandle, item_id: i64, url: String) {
-    let cancel = Arc::new(AtomicBool::new(false));
-    app.state::<Downloads>().0.lock().unwrap().insert(item_id, cancel.clone());
+pub async fn download(app: AppHandle, item_id: i64, url: String, cancel: Arc<AtomicBool>) {
     let result = fetch_to_file(&app, item_id, &url, &cancel).await;
-    app.state::<Downloads>().0.lock().unwrap().remove(&item_id);
+    let duration = match &result {
+        Ok((path, _)) => {
+            let p = path.clone();
+            tauri::async_runtime::spawn_blocking(move || audio::duration(&p)).await.ok().and_then(|d| d.ok())
+        }
+        Err(_) => None,
+    };
 
     let db = app.state::<Db>();
+    let conn = db.conn();
+    if !app.state::<Downloads>().end(item_id, &cancel) {
+        if let Ok((path, _)) = result {
+            let _ = std::fs::remove_file(path);
+        }
+        return;
+    }
     match result {
         Ok((path, bytes)) => {
-            let duration = {
-                let p = path.clone();
-                tauri::async_runtime::spawn_blocking(move || audio::duration(&p)).await.ok().and_then(|d| d.ok())
-            };
-            let conn = db.conn();
             let _ = conn.execute(
                 "UPDATE items SET state = 'ready', path = ?2, bytes = ?3, duration_s = COALESCE(?4, duration_s), error = NULL WHERE id = ?1",
                 params![item_id, path.to_string_lossy(), bytes as i64, duration],
             );
         }
-        Err(_) if cancel.load(Ordering::Relaxed) => {
-            let _ = db.conn().execute("DELETE FROM items WHERE id = ?1", [item_id]);
-        }
         Err(e) => {
-            let _ = db.conn().execute(
+            let _ = conn.execute(
                 "UPDATE items SET state = 'failed', error = ?2 WHERE id = ?1",
                 params![item_id, format!("{e:#}")],
             );
         }
     }
+    drop(conn);
     let _ = app.emit("library", ());
 }
 
@@ -645,7 +668,11 @@ async fn fetch_to_file(app: &AppHandle, item_id: i64, url: &str, cancel: &Atomic
     let total = res.content_length();
     let content_type = res.headers().get("content-type").and_then(|v| v.to_str().ok()).map(str::to_string);
     let dir = media_dir(app)?;
-    let part = dir.join(format!("{item_id}.part"));
+    // One name per download, the finished file's too: a cancelled one may not have noticed yet when the next begins,
+    // and then deletes its own.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let unique = format!("{item_id}-{}-{}", chrono::Utc::now().timestamp_millis(), NEXT.fetch_add(1, Ordering::Relaxed));
+    let part = dir.join(format!("{unique}.part"));
     let mut file = tokio::fs::File::create(&part).await?;
     let mut stream = res.bytes_stream();
     let mut received = 0u64;
@@ -666,7 +693,7 @@ async fn fetch_to_file(app: &AppHandle, item_id: i64, url: &str, cancel: &Atomic
         };
         file.write_all(&chunk).await?;
         received += chunk.len() as u64;
-        if last.elapsed() >= Duration::from_millis(200) {
+        if !cancel.load(Ordering::Relaxed) && last.elapsed() >= Duration::from_millis(200) {
             last = Instant::now();
             let _ = app.emit("download", DownloadProgress { item_id, received, total });
         }
@@ -677,10 +704,23 @@ async fn fetch_to_file(app: &AppHandle, item_id: i64, url: &str, cancel: &Atomic
         let _ = tokio::fs::remove_file(&part).await;
         return Err(anyhow!("The podcast's server sent an empty file"));
     }
+    if cancel.load(Ordering::Relaxed) {
+        let _ = tokio::fs::remove_file(&part).await;
+        return Err(anyhow!("cancelled"));
+    }
     let _ = app.emit("download", DownloadProgress { item_id, received, total: Some(received) });
-    let dest = dir.join(format!("{item_id}.{}", extension(url, content_type.as_deref())));
+    let dest = dir.join(format!("{unique}.{}", extension(url, content_type.as_deref())));
     tokio::fs::rename(&part, &dest).await?;
     Ok((dest, received))
+}
+
+/// Deletes what downloads interrupted by quitting left behind.
+pub fn remove_partial(media: &Path) {
+    for f in std::fs::read_dir(media).into_iter().flatten().flatten() {
+        if f.path().extension().is_some_and(|e| e == "part") {
+            let _ = std::fs::remove_file(f.path());
+        }
+    }
 }
 
 /// Downloads interrupted by quitting the app can't resume; they are marked failed on the next start.
@@ -878,6 +918,23 @@ mod tests {
         relink(&conn, id, &moved, 2.5).unwrap();
         assert_eq!(item(&conn, id).unwrap().path.as_deref(), Some(moved.to_string_lossy().as_ref()));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A new item can get the number of one whose download was cancelled and hasn't noticed yet.
+    #[test]
+    fn a_cancelled_download_leaves_the_next_one_alone() {
+        let d = Downloads::default();
+        let first = d.begin(5);
+        assert!(d.running(5));
+        d.cancel(5);
+        assert!(!d.running(5), "cancelling twice finds nothing");
+        let second = d.begin(5);
+        assert!(!d.end(5, &first));
+        assert!(d.running(5));
+        d.cancel(5);
+        assert!(!d.end(5, &second));
+        let third = d.begin(5);
+        assert!(d.end(5, &third) && !d.running(5));
     }
 
     #[test]

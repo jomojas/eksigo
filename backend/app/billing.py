@@ -199,7 +199,8 @@ class Billing:
         if not self.may_buy(conn, user["id"]):
             raise APIError(403, "billing_off", "Eksigo AI can't be bought yet")
         with self.lock, self._errors("checkout"):
-            self._close_checkout(conn, user["id"])
+            if self._close_checkout(conn, user["id"]):
+                raise APIError(409, "payment_pending", "The payment is still on its way. Eksigo AI switches on when it arrives")
             row = self._row(conn, user["id"])
             if row and row["status"] in RUNNING:
                 self._sync(conn, row["subscription"])
@@ -253,7 +254,11 @@ class Billing:
             if self.stripe is None and row and (row["checkout"] or row["status"] in RUNNING):
                 raise StripeError(0, "no_key")
             if self.stripe is not None:
-                self._close_checkout(conn, user_id)
+                pending = self._close_checkout(conn, user_id)
+                if pending:
+                    # Told first, as in `_sync`. Money that is on its way can still arrive.
+                    self._tell_owner(f"An account was deleted before its first payment arrived. It is being cancelled; check {pending} in Stripe.")
+                    self._cancel(pending)
                 row = self._row(conn, user_id)
                 if row and row["subscription"] and row["status"] not in ENDED:
                     self._cancel(row["subscription"])
@@ -305,18 +310,18 @@ class Billing:
     # ---- keeping up with Stripe
 
     def _finished(self, conn: sqlite3.Connection, session: dict[str, Any]) -> bool:
-        """Whether this payment page was paid; then its plan starts."""
-        if session.get("status") != "complete":
+        """Whether this payment page was paid; then its plan starts. With some ways to pay, the money comes days after the
+        page is done: until then the page stays noted, so no second one can be paid."""
+        if session.get("status") != "complete" or self._sync(conn, _id(session.get("subscription"))) == "incomplete":
             return False
-        self._sync(conn, _id(session.get("subscription")))
         with conn:
             conn.execute("UPDATE subscriptions SET checkout = NULL WHERE checkout = ?", (session["id"],))
         return True
 
-    def _sync(self, conn: sqlite3.Connection, subscription: str | None) -> None:
-        """Reads the subscription as it is now, and gives or takes the plan."""
+    def _sync(self, conn: sqlite3.Connection, subscription: str | None) -> str | None:
+        """Reads the subscription as it is now, and gives or takes the plan. Returns its status at Stripe, if it's ours."""
         if not subscription:
-            return
+            return None
         try:
             sub = self.stripe.call("GET", f"subscriptions/{subscription}")
         except StripeError as e:
@@ -326,23 +331,25 @@ class Billing:
         if sub is None:
             if row:
                 self._save(conn, row["user_id"], status="canceled", renews=0, customer=None, plan="free")
-            return
+            return None
         user = (sub.get("metadata") or {}).get("user_id") or ""
-        if not user.isdigit() or sub["status"] == "incomplete":
-            return  # not one of ours, or its first payment isn't through yet
+        if not user.isdigit():
+            return None  # not one of ours
+        if sub["status"] == "incomplete":
+            return sub["status"]  # its first payment isn't through yet
         user_id, status = int(user), sub["status"]
         if conn.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone() is None:
             if status not in ENDED:
                 # Told first: were cancelling to fail halfway, the next try might find nothing left to tell.
                 self._tell_owner(f"A plan was bought for a deleted account. It is being cancelled; refund {subscription} in Stripe.")
                 self._cancel(subscription)
-            return
+            return status
         mine = self._row(conn, user_id)
         if mine and mine["subscription"] not in (None, subscription) and (mine["status"] in RUNNING or status in ENDED):
             if status in RUNNING:  # can't happen through the app, which keeps one payment page open
                 self._tell_owner(f"An account paid for a second plan. It is being cancelled; refund {subscription} in Stripe.")
                 self._cancel(subscription)
-            return
+            return status
         item = sub["items"]["data"][0]
         self._save(
             conn, user_id, customer=_id(sub["customer"]), subscription=subscription, status=status,
@@ -350,6 +357,7 @@ class Billing:
             renews=int(status in PAID and not sub.get("cancel_at_period_end") and not sub.get("cancel_at")),
             plan="premium" if status in PAID else "free", paid_since=_time(sub["billing_cycle_anchor"]),
         )  # fmt: skip
+        return status
 
     def _save(self, conn: sqlite3.Connection, user_id: int, plan: str | None = None, paid_since: str | None = None,
               **values: Any) -> None:  # fmt: skip
@@ -380,11 +388,12 @@ class Billing:
             raise e
         self.stripe.call("GET", f"prices/{made['prices']['month']['id']}")
 
-    def _close_checkout(self, conn: sqlite3.Connection, user_id: int) -> None:
-        """The payment page opened last: closed if it's still open; if it was paid, the plan starts."""
+    def _close_checkout(self, conn: sqlite3.Connection, user_id: int) -> str | None:
+        """The payment page opened last: closed if it's still open; if it was paid, the plan starts. When its money is
+        still on the way, the page stays noted and its subscription is returned."""
         row = self._row(conn, user_id)
         if not row or not row["checkout"]:
-            return
+            return None
         path = f"checkout/sessions/{row['checkout']}"
         session = self.stripe.call("GET", path)
         if session.get("status") == "open":
@@ -397,7 +406,10 @@ class Billing:
         if session.get("status") == "open":
             raise StripeError(409, "still_open")
         if not self._finished(conn, session):
+            if session.get("status") == "complete":
+                return _id(session["subscription"])
             self._save(conn, user_id, checkout=None)
+        return None
 
     async def _look(self) -> None:
         """Every hour: what a lost webhook would have told us. Once a day every plan is read again."""

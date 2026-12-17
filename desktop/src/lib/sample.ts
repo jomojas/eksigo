@@ -286,9 +286,22 @@ function samplePlan(interval: "month" | "year") {
   return { interval, until: until.toISOString(), renews: true, paid: true };
 }
 
+/** `?chatgpt=limit`: ChatGPT's limit is used up at the first question, and over 15 seconds later. */
+let sampleLimit = typeof location !== "undefined" && new URLSearchParams(location.search).get("chatgpt") === "limit";
+
+function setLimited(limited: boolean) {
+  if (sampleAi.chatgpt) sampleAi = { ...sampleAi, chatgpt: { ...sampleAi.chatgpt, limited } };
+  emit("ai", sampleAi);
+}
+
 /** Who answers, or why not; each answer uses some of Eksigo AI. */
 function askSampleAi() {
   if (!sampleAi.using) throw { kind: "notSetUp" };
+  if (sampleAi.using === "chatgpt" && sampleLimit) {
+    if (!sampleAi.chatgpt?.limited) window.setTimeout(() => setLimited((sampleLimit = false)), 15_000);
+    setLimited(true);
+    throw { kind: "limit" };
+  }
   if (sampleAi.using !== "eksigo" || !sampleAi.eksigo) return;
   const e = sampleAi.eksigo;
   const usedPercent = sampleEksigo === "used" ? 100 : Math.min(100, e.usedPercent + 4);
@@ -503,7 +516,7 @@ const speakTitles = ["Why we all think we sleep badly", "What happens in the fir
 let speakSplit = false;
 const speakTries: SpeakTry[] = [];
 let recordTimer: number | null = null;
-let recording = { ms: 0, paused: false };
+let recording = { ms: 0, paused: false, itemId: 0, part: 0, expressions: null as SpeakExpression[] | null };
 
 function speakPartsOf(itemId: number): SpeakParts {
   const quarter = 15 * 60_000;
@@ -522,6 +535,7 @@ function speakPartsOf(itemId: number): SpeakParts {
             heardAt: part < 3 ? Math.floor(Date.now() / 1000) - 86_400 : null,
             tries: tries.length,
             lastTryAt: tries[0]?.recordedAt ?? null,
+            unsent: speakTries.find((t) => t.itemId === itemId && t.part === part)?.state === "recorded",
             expressions: part === 2 ? 5 : 0,
           };
         })
@@ -555,18 +569,19 @@ export const speakSample = {
     await new Promise((r) => setTimeout(r, 1200));
     return sampleExpressions;
   },
-  recordStart() {
-    recording = { ms: 0, paused: false };
+  recordStart(itemId: number, part: number, expressions: SpeakExpression[] | null) {
+    recording = { ms: 0, paused: false, itemId, part, expressions };
     if (recordTimer) window.clearInterval(recordTimer);
     recordTimer = window.setInterval(() => {
       if (!recording.paused) recording.ms += 100;
-      emit("recording", { ms: recording.ms, level: recording.paused ? 0 : Math.random() * 0.8, paused: recording.paused, silent: false });
+      emit("recording", { ms: recording.ms, level: recording.paused ? 0 : Math.random() * 0.8, paused: recording.paused, silent: false, failed: false });
     }, 100);
   },
   recordPause(paused: boolean) {
     recording.paused = paused;
   },
-  recordStop(itemId: number, part: number, expressions: SpeakExpression[] | null): SpeakTry {
+  recordStop(): SpeakTry {
+    const { itemId, part, expressions } = recording;
     if (recordTimer) window.clearInterval(recordTimer);
     recordTimer = null;
     const n = speakTries.filter((t) => t.itemId === itemId && t.part === part).length + 1;
@@ -651,7 +666,7 @@ let rtNow: RealTalkNow | null = null;
 let rtTimer: number | null = null;
 let rtConversations: Conversation[] = [
   { id: 4, startedAt: hourAgo(), ms: 9_600_000, englishMs: 1_140_000, doneMs: 6_000_000, state: "processing", title: "", error: null },
-  { id: 3, startedAt: now() - 86_400, ms: 2_520_000, englishMs: 660_000, doneMs: 2_520_000, state: "waiting", title: "", error: "You've used this week's ChatGPT limit for Eksigo." },
+  { id: 3, startedAt: now() - 86_400, ms: 2_520_000, englishMs: 660_000, doneMs: 2_520_000, state: "waiting", title: "", error: "ChatGPT's limit is used up for now." },
   { id: 2, startedAt: now() - 2 * 86_400, ms: 5_400_000, englishMs: 2_880_000, doneMs: 5_400_000, state: "done", title: "Weekend plans and a job interview", error: null },
   { id: 1, startedAt: now() - 5 * 86_400, ms: 480_000, englishMs: 12_000, doneMs: 480_000, state: "short", title: "", error: null },
   { id: 0, startedAt: now() - 12 * 86_400, ms: 1_800_000, englishMs: 900_000, doneMs: 1_800_000, state: "done", title: "A film the other person liked", error: null },
