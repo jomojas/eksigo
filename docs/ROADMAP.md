@@ -109,8 +109,8 @@ The paid AI for learners without ChatGPT Plus or Pro (DESIGN.md section 6, decid
 2. Desktop: the choice in Settings › AI and switching, in six languages; the instructions shared with the server (built 2026-12-15).
 3. Payment: Stripe Managed Payments, in test mode; *Upgrade* at any time (built 2026-12-15).
 4. Words: privacy policy, terms, website, README.
-5. A real purchase, cancelled and refunded; our count compared with the AI company's bill.
-6. Release, and open it to everyone. Not before OpenAI has answered the interest form.
+5. Stripe's real account set up and its payment page opened; our count compared with the AI company's bill (done 2026-12-17). No purchase with the owner's own card: Stripe doesn't allow testing with real cards. The first real payment is watched closely instead.
+6. Release (0.3.3), and open it to everyone. The owner decided on 2026-12-17 not to wait for OpenAI's answer to the interest form.
 
 **Done when:** the AI stops at the end of the allowance and starts again on the right day, and people who use ChatGPT or no AI notice no difference.
 

@@ -141,6 +141,7 @@ def test_the_text_is_never_stored_or_logged(client, on, company, tester, caplog)
 
 
 def test_only_testers_until_it_opens(client, on, cfg, company, tester):
+    cfg.ai.access = "testers"
     other = sign_in(on, "someone else")
     assert client.get("/v1/ai", headers=other).json() == {"available": False}
     r = ask(client, other)

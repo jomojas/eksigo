@@ -1,6 +1,6 @@
 # Server
 
-FastAPI and SQLite: optional accounts (Sign in with Apple or Google), sync, Eksigo AI (open only to testers), offline dictionaries and cover art. The API is described in [docs/API.md](../docs/API.md).
+FastAPI and SQLite: optional accounts (Sign in with Apple or Google), sync, Eksigo AI, offline dictionaries and cover art. The API is described in [docs/API.md](../docs/API.md).
 
 ## Run it locally
 

@@ -17,7 +17,7 @@ auth:
 # Eksigo AI (DESIGN.md section 6). Its spending limits and key are in .env.
 ai:
   # off, testers (accounts switched on with `python -m app.admin ai-tester`) or everyone.
-  access: testers
+  access: everyone
   base_url: https://api.deepseek.com
   model: deepseek-flash
   effort: low
