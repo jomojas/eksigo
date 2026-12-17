@@ -90,7 +90,7 @@ export type AiStatus = {
   /** `model`: in use, once known; `chosen`: picked by the learner rather than by Eksigo. */
   chatgpt: { email: string | null; plan: string | null; limited: boolean; reconnect: boolean; model: string | null; chosen: boolean } | null;
 };
-/** Why an AI request gave no answer. `notSetUp`: no AI is; `limit`, `reconnect`: ChatGPT's weekly limit for Eksigo, its
+/** Why an AI request gave no answer. `notSetUp`: no AI is; `limit`, `reconnect`: ChatGPT's limit, its
  * sign-in ended; `monthUsedUp`, `trialUsedUp`, `paused`, `signIn`: Eksigo AI's. */
 export type AiProblem = {
   kind: "notSetUp" | "limit" | "reconnect" | "monthUsedUp" | "trialUsedUp" | "paused" | "signIn" | "failed";

@@ -234,13 +234,12 @@ export const zh: Record<string, string> = {
   "Explaining words in their sentence needs AI": "结合句子讲解单词需要 AI",
   "The explanation is saved with it.": "讲解会一起保存。",
   "AI isn't set up yet. Set it up in Settings › AI.": "AI 尚未设置。请在“设置 › AI”中设置。",
-  "You've used this week's ChatGPT limit for Eksigo. Raise it in ChatGPT, or wait until it resets.": "你本周给 Eksigo 的 ChatGPT 额度已用完。可以在 ChatGPT 中提高额度，或等待重置。",
+  "ChatGPT's limit is used up for now. Eksigo notices by itself when you can use it again.": "ChatGPT 的额度暂时用完了。可以再次使用时，Eksigo 会自动发现。",
   "ChatGPT needs connecting again, in Settings › AI.": "需要在“设置 › AI”中重新连接 ChatGPT。",
   "The AI couldn't answer. Try again.": "AI 无法回答，请再试一次。",
-  "You've used this week's limit for Eksigo": "你本周给 Eksigo 的额度已用完",
-  "Weekly limit reached": "已达到每周额度",
-  "You set it in ChatGPT. AI comes back when the limit resets, or raise it now. Dictation, looking words up and practice work as usual.":
-    "额度是你在 ChatGPT 中设置的。额度重置后 AI 会恢复，也可以现在提高额度。听写、查词和练习照常可用。",
+  "ChatGPT's limit is used up for now": "ChatGPT 的额度暂时用完了",
+  "Limit reached": "已达到额度",
+  "It's your plan's limit, or the one you set for Eksigo in ChatGPT. Eksigo checks now and then, and AI comes back by itself. Dictation, looking words up and practice work as usual.": "这可能是你的套餐额度，也可能是你在 ChatGPT 中给 Eksigo 设置的额度。Eksigo 会不时检查，AI 会自动恢复。听写、查词和练习照常可用。",
   "Manage usage": "管理用量",
 
   // Dictation settings
@@ -986,7 +985,7 @@ export const zh: Record<string, string> = {
   "This show has no public RSS feed, so it can't be played in Eksigo.": "这个节目没有公开的 RSS 订阅源，所以无法在 Eksigo 中播放。",
   "Too many requests at once. Wait a moment and try again.": "请求太多了，请稍等后再试。",
   "Type a question first.": "请先输入问题。",
-  "You've used this week's ChatGPT limit for Eksigo.": "你本周给 Eksigo 的 ChatGPT 额度已用完。",
+  "ChatGPT's limit is used up for now.": "ChatGPT 的额度暂时用完了。",
   "Your ChatGPT plan has no models for apps right now.": "你的 ChatGPT 套餐目前没有可供 App 使用的模型。",
   "Couldn't reach Eksigo. Your changes are kept here and sync when the connection is back.": "无法连接 Eksigo。你的更改会保存在这里，网络恢复后自动同步。",
   // Watching a video of the learner's own
@@ -1110,7 +1109,8 @@ export const zh: Record<string, string> = {
   "Written down on this computer": "已在这台电脑上转成文字",
   "AI is marking it…": "AI 正在批改…",
   "usually under a minute": "通常不到一分钟",
-  "ChatGPT’s weekly limit is reached": "ChatGPT 的每周额度已用完",
+  "ChatGPT can be used again.": "ChatGPT 又可以用了。",
+  "Your recording is kept. You can submit it now.": "录音已保留。现在可以提交了。",
   "Your recording is kept. Submit it when the limit resets, or raise the limit in ChatGPT.": "录音已保留。额度重置后再提交，或在 ChatGPT 中提高额度。",
   "On Submit, your recording is written down word for word on this computer, and only that text goes to the AI. The audio never leaves this computer.": "提交时，录音会在这台电脑上逐字转成文字，只有这些文字会发送给 AI。音频不会离开这台电脑。",
   "This recording": "这段录音",

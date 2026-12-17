@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router";
-import { chatGptCanFillIn, chooseAi, canUpgrade, problemText, saveWordFrom, SETTINGS_AI, SETTINGS_PLANS, useAi } from "../lib/ai";
+import { chatGptCanFillIn, chooseAi, canUpgrade, limitOver, problemText, saveWordFrom, SETTINGS_AI, SETTINGS_PLANS, useAi } from "../lib/ai";
 import { aiProblem, backend, type AiMessage, type AiProblem, type AiStatus, type Reason, type WhyItem } from "../lib/backend";
 import { useMeaningLanguage } from "../lib/words";
 import { Icon, type IconName } from "./Icon";
@@ -45,10 +45,11 @@ export function AiSource({ ai, children }: { ai: AiStatus | undefined; children?
 
 /** What went wrong, and the one thing to do about it. */
 export function AiProblemLine({ problem, onRetry, onLeave }: { problem: AiProblem; onRetry?: () => void; onLeave?: () => void }) {
+  const { status } = useAi();
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }} role="alert">
       <span className="lookup-sub" style={{ flexGrow: 1, minWidth: 180 }}>
-        {problemText(problem)}
+        {limitOver(problem, status) ? t("ChatGPT can be used again.") : problemText(problem)}
       </span>
       <AiWayOut problem={problem} onRetry={onRetry} onLeave={onLeave} />
     </div>
@@ -74,14 +75,15 @@ export function AiWayOut({ problem, onRetry, onLeave }: { problem: AiProblem; on
         {t("See plans")}
       </button>
     );
-  if (kind === "limit")
+  const over = limitOver(problem, status);
+  if (kind === "limit" && !over)
     return (
       <button type="button" className="btn btn-sm" onClick={() => backend.manageUsage()}>
         {t("Manage usage")}
         <Icon name="external" size={12} />
       </button>
     );
-  if (kind === "failed" || kind === "paused")
+  if (kind === "failed" || kind === "paused" || over)
     return onRetry ? (
       <button type="button" className="btn btn-sm btn-ghost" onClick={onRetry}>
         {t("Try again")}

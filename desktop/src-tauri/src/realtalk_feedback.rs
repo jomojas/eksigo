@@ -583,7 +583,7 @@ mod tests {
         };
         assert_eq!(send_with(&db, &sending, "en", id, limit_after(1)).await, Err(AiError::Limit));
         let c = realtalk::get(&db.conn(), id).unwrap();
-        assert_eq!((c.state.as_str(), c.error.as_deref()), ("waiting", Some("You've used this week's ChatGPT limit for Eksigo.")));
+        assert_eq!((c.state.as_str(), c.error.as_deref()), ("waiting", Some("ChatGPT's limit is used up for now.")));
         assert_eq!(to_send(&db.conn(), false).unwrap(), [id]);
 
         asked.lock().unwrap().clear();

@@ -149,6 +149,9 @@ export async function managePlan() {
 /** The free trial or nothing so far, and a plan can be bought. */
 export const canUpgrade = (s: AiStatus | undefined) => !!s?.eksigo?.prices && !s.eksigo.plan && s.eksigo.source === "trial" && s.eksigo.state !== "sign_in";
 
+/** ChatGPT's limit was the problem, and it's over. */
+export const limitOver = (p: AiProblem, s: AiStatus | undefined) => p.kind === "limit" && s?.using === "chatgpt" && !s.chatgpt?.limited;
+
 /** Eksigo AI can't answer for now, and ChatGPT is there to fill in. */
 export const chatGptCanFillIn = (s: AiStatus | undefined) =>
   s?.using === "eksigo" && (s.eksigo?.state === "used_up" || s.eksigo?.state === "paused") && !!s.chatgpt && !s.chatgpt.reconnect;
@@ -197,7 +200,7 @@ export function problemText(p: AiProblem): string {
     case "notSetUp":
       return t("AI isn't set up yet. Set it up in Settings › AI.");
     case "limit":
-      return t("You've used this week's ChatGPT limit for Eksigo. Raise it in ChatGPT, or wait until it resets.");
+      return t("ChatGPT's limit is used up for now. Eksigo notices by itself when you can use it again.");
     case "reconnect":
       return t("ChatGPT needs connecting again, in Settings › AI.");
     case "monthUsedUp": {
