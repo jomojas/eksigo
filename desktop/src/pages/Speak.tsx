@@ -10,7 +10,7 @@ import { Icon } from "../components/Icon";
 import { MissingFile } from "../components/MissingFile";
 import { Kbd, Page } from "../components/Shell";
 import { SetUpAi } from "../components/SetUpAi";
-import { problemText, useAi } from "../lib/ai";
+import { limitOver, problemText, useAi } from "../lib/ai";
 import {
   aiProblem,
   backend,
@@ -1121,6 +1121,8 @@ function Check({
   });
   // Nothing can be marked for now: the recording waits.
   const limit = !!problem && ["limit", "monthUsedUp", "trialUsedUp", "paused"].includes(problem.kind);
+  const { status: ai } = useAi();
+  const over = !!problem && limitOver(problem, ai);
   return (
     <Page crumbs={crumbs} keys={[["Space", "Play"], ["Enter", "Submit"], ["Del", "Discard"]]}>
       <div style={{ display: "flex", minHeight: "100%" }}>
@@ -1208,11 +1210,13 @@ function Check({
 
           {limit && (
             <div className="panel" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }} role="alert">
-              <b style={{ fontWeight: 500, fontSize: 14, color: "var(--ink)" }}>{problem.kind === "limit" ? t("ChatGPT’s weekly limit is reached") : problemText(problem)}</b>
+              <b style={{ fontWeight: 500, fontSize: 14, color: "var(--ink)" }}>{over ? t("ChatGPT can be used again.") : problem.kind === "limit" ? t("ChatGPT's limit is used up for now") : problemText(problem)}</b>
               <p style={{ fontSize: 13, lineHeight: 1.55, color: "var(--ink-muted)" }}>
-                {problem.kind === "limit"
-                  ? t("Your recording is kept. Submit it when the limit resets, or raise the limit in ChatGPT.")
-                  : t("Your recording is kept, so you can submit it later.")}
+                {over
+                  ? t("Your recording is kept. You can submit it now.")
+                  : problem.kind === "limit"
+                    ? t("Your recording is kept. Submit it when the limit resets, or raise the limit in ChatGPT.")
+                    : t("Your recording is kept, so you can submit it later.")}
               </p>
               <div style={{ display: "flex", gap: 8 }}>
                 <button type="button" className="btn btn-sm" onClick={onLater}>

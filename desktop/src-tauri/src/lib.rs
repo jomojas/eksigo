@@ -274,9 +274,22 @@ fn ai_result<T>(app: &AppHandle, db: &Db, r: Result<T, ai::AiError>) -> Result<T
     r
 }
 
-/// Asks the server about Eksigo AI: whether this account can use it, and how much is used.
+/// While ChatGPT's limit is used up, asks now and then whether it's over; then that is shown and what waited is sent.
+async fn check_chatgpt_limit(app: &AppHandle, back: bool) {
+    let db = app.state::<Db>();
+    let Some(works) = ai::check_limit(&db, back).await else { return };
+    ai_changed(app, &db);
+    if works {
+        listening::send_waiting(app, false).await;
+    }
+}
+
+/// Asks the server about Eksigo AI: whether this account can use it, and how much is used. Called when the learner
+/// comes back to Eksigo, so ChatGPT is asked too, in the background, when its limit was used up.
 #[tauri::command]
 async fn ai_refresh(app: AppHandle, db: State<'_, Db>) -> CmdResult<ai::Status> {
+    let a = app.clone();
+    tauri::async_runtime::spawn(async move { check_chatgpt_limit(&a, true).await });
     eksigo_ai::refresh(&db).await.map_err(err)?;
     ai_changed(&app, &db);
     Ok(ai::status(&db))
@@ -1542,6 +1555,13 @@ pub fn run() {
                     .state::<sync::Syncer>()
                     .run_forever(&handle.state::<Db>(), &move |s| drop(h1.emit("sync", s)), &move || received(&h2))
                     .await;
+            });
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                    check_chatgpt_limit(&handle, false).await;
+                }
             });
             listening::setup(app.handle())?;
             Ok(())

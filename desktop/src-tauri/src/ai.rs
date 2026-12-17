@@ -69,7 +69,7 @@ fn http() -> &'static reqwest::Client {
 pub enum AiError {
     /// ChatGPT isn't connected: the interface offers Settings › AI.
     NotSetUp,
-    /// The weekly limit the learner set for Eksigo in ChatGPT is used up.
+    /// ChatGPT's limit is used up: the plan's own (five hours, a week), or the one the learner set for Eksigo.
     Limit,
     /// ChatGPT's sign-in ended (revoked, expired): connect again.
     Reconnect,
@@ -94,7 +94,7 @@ impl fmt::Display for AiError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             AiError::NotSetUp => write!(f, "AI isn't set up yet."),
-            AiError::Limit => write!(f, "You've used this week's ChatGPT limit for Eksigo."),
+            AiError::Limit => write!(f, "ChatGPT's limit is used up for now."),
             AiError::Reconnect => write!(f, "Connect ChatGPT again."),
             AiError::MonthUsedUp => write!(f, "You've used this month's Eksigo AI."),
             AiError::TrialUsedUp => write!(f, "You've used up the free trial of Eksigo AI."),
@@ -148,7 +148,7 @@ pub struct ChatGptStatus {
     pub email: Option<String>,
     /// "plus", "pro" … as OpenAI names it, when it says.
     pub plan: Option<String>,
-    /// The weekly limit was reached and no request has worked since.
+    /// The limit was reached and no request has worked since.
     pub limited: bool,
     /// The sign-in ended; the account is remembered so connecting again is one click.
     pub reconnect: bool,
@@ -862,7 +862,7 @@ async fn chatgpt_ask(db: &Db, instructions: &str, turns: &[Turn], on_text: OnTex
             }
             let e = problem(status, &code);
             if e == AiError::Limit {
-                set_limit_and_model(db, Some(now()), false)?;
+                limit_reached(db, now())?;
             }
             return Err(e);
         }
@@ -878,7 +878,7 @@ async fn chatgpt_ask(db: &Db, instructions: &str, turns: &[Turn], on_text: OnTex
             let before = events.text.len();
             if let Err(e) = events.feed(&String::from_utf8_lossy(&lines)) {
                 if e == AiError::Limit {
-                    set_limit_and_model(db, Some(now()), false)?;
+                    limit_reached(db, now())?;
                 }
                 return Err(e);
             }
@@ -902,6 +902,40 @@ async fn chatgpt_ask(db: &Db, instructions: &str, turns: &[Turn], on_text: OnTex
         }
         return Ok(events.text);
     }
+}
+
+/// Remembers since when the limit is used up: the first refusal counts, not the latest.
+fn limit_reached(db: &Db, now: i64) -> Result<()> {
+    let since = load(db).chatgpt.and_then(|c| c.limited_at).filter(|t| now - t < LIMIT_SHOWN_FOR);
+    set_limit_and_model(db, Some(since.unwrap_or(now)), false)
+}
+
+/// When ChatGPT was last asked whether its limit is over; held while asking, so it's one question at a time.
+static LIMIT_ASKED: tokio::sync::Mutex<i64> = tokio::sync::Mutex::const_new(0);
+
+/// Whether to ask again: every quarter of an hour for the first six hours (a plan's limit can be for five hours),
+/// then every hour, and within a minute when the learner comes back to Eksigo (`back`).
+fn ask_again(limited_at: i64, asked: i64, now: i64, back: bool) -> bool {
+    let wait = match now - limited_at {
+        _ if back => 60,
+        ..=21_600 => 15 * 60,
+        LIMIT_SHOWN_FOR.. => return false,
+        _ => 3600,
+    };
+    now - limited_at.max(asked) >= wait
+}
+
+/// OpenAI doesn't say when a limit is over, so while it's used up a tiny question is asked now and then. Refused, it
+/// costs nothing; the first answer shows that ChatGPT can be used again. None: nothing was asked. Otherwise whether
+/// it works again.
+pub async fn check_limit(db: &Db, back: bool) -> Option<bool> {
+    let mut asked = LIMIT_ASKED.try_lock().ok()?;
+    let limited_at = load(db).chatgpt?.limited_at?;
+    if !ask_again(limited_at, *asked, now(), back) || tokens().is_none() {
+        return None;
+    }
+    *asked = now();
+    Some(chatgpt_ask(db, "Answer with the word OK and nothing else.", &[user("OK?")], &|_| {}).await.is_ok())
 }
 
 /// Records the limit (or that requests work again), and forgets the model when it went away (the learner's
@@ -1354,6 +1388,37 @@ mod tests {
         assert_eq!(pick_model(&list[..2]).as_deref(), Some("gpt-5-nano"));
         assert_eq!(pick_model(&list[..1]).as_deref(), Some("gpt-5"));
         assert_eq!(pick_model(&[]), None);
+    }
+
+    #[test]
+    fn a_used_up_limit_is_asked_about_now_and_then() {
+        const MIN: i64 = 60;
+        let at = 1_000_000;
+        // By itself: every quarter of an hour, then every hour, until it isn't shown any more.
+        assert!(!ask_again(at, 0, at + 14 * MIN, false));
+        assert!(ask_again(at, 0, at + 15 * MIN, false));
+        assert!(!ask_again(at, at + 15 * MIN, at + 29 * MIN, false));
+        assert!(ask_again(at, at + 285 * MIN, at + 300 * MIN, false), "five hours later");
+        assert!(!ask_again(at, at + 600 * MIN, at + 659 * MIN, false));
+        assert!(ask_again(at, at + 600 * MIN, at + 660 * MIN, false));
+        assert!(!ask_again(at, 0, at + LIMIT_SHOWN_FOR, false));
+        // Coming back to Eksigo, for instance from ChatGPT's settings: at once, but not twice a minute.
+        assert!(ask_again(at, at + 15 * MIN, at + 16 * MIN, true));
+        assert!(!ask_again(at, at + 15 * MIN, at + 15 * MIN + 59, true));
+    }
+
+    #[test]
+    fn the_limit_counts_from_the_first_refusal() {
+        let db = Db::open_in_memory().unwrap();
+        let mut s = Stored::default();
+        s.chatgpt = Some(ChatGpt { subject: "u".into(), email: None, plan: None, model: None, chosen: None, limited_at: None });
+        save(&db, &s).unwrap();
+        let since = || load(&db).chatgpt.unwrap().limited_at;
+        limit_reached(&db, 1000).unwrap();
+        limit_reached(&db, 5000).unwrap();
+        assert_eq!(since(), Some(1000));
+        limit_reached(&db, 1000 + LIMIT_SHOWN_FOR).unwrap();
+        assert_eq!(since(), Some(1000 + LIMIT_SHOWN_FOR), "an old one that nobody asked about is a new one");
     }
 
     #[test]
