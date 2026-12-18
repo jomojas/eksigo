@@ -242,8 +242,12 @@ class Billing:
         """The browser came back from the payment page. Stripe is asked, whatever the address says."""
         if self.stripe is None or not re.fullmatch(r"cs_[A-Za-z0-9_]{10,200}", session_id):
             return False
-        with self.lock, self._errors("done"):
+        # Asked before taking the lock: anyone can open this address, and a made-up page mustn't hold up the others.
+        with self._errors("done"):
             session = self.stripe.call("GET", f"checkout/sessions/{session_id}")
+        if session.get("status") != "complete":
+            return False
+        with self.lock, self._errors("done"):
             return self._finished(conn, session)
 
     def delete_account(self, conn: sqlite3.Connection, user_id: int) -> None:

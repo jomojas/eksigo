@@ -62,9 +62,9 @@ function start() {
 
 let refreshedAt = 0;
 
-async function refresh() {
+async function refresh(back = true) {
   refreshedAt = Date.now();
-  await backend.aiRefresh().then(
+  await backend.aiRefresh(back).then(
     (status) => set({ status }),
     () => {},
   );
@@ -116,7 +116,7 @@ const WAIT_MS = 30 * 60_000;
 async function askUntilPaid(mine: number, until: number) {
   while (mine === purchase && Date.now() < until) {
     await new Promise((r) => setTimeout(r, ASK_EVERY_MS));
-    if (mine === purchase) await refresh();
+    if (mine === purchase) await refresh(false);
   }
 }
 
