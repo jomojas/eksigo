@@ -609,8 +609,9 @@ export const backend = {
   aiConnect: () => call<AiStatus | null>("ai_connect", {}, () => sample.aiConnect()),
   aiCancel: () => call<void>("ai_cancel", {}, () => sample.aiCancel()),
   aiOpenAgain: () => call<void>("ai_open_again", {}, () => undefined),
-  /** Asks the server whether this account can use Eksigo AI, and how much is used. */
-  aiRefresh: () => call<AiStatus>("ai_refresh", {}, () => sample.aiStatus()),
+  /** Asks the server whether this account can use Eksigo AI, and how much is used. `back`: the learner came back
+   * to Eksigo (ChatGPT's limit is checked then too). */
+  aiRefresh: (back = true) => call<AiStatus>("ai_refresh", { back }, () => sample.aiStatus()),
   /** For Eksigo AI, only once the learner was told who gets the text and continued. */
   aiChoose: (provider: AiProvider) => call<AiStatus>("ai_choose", { provider }, () => sample.aiChoose(provider)),
   /** Opens Stripe's payment page, or the page to manage the plan, in the browser. */

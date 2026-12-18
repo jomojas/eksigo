@@ -284,12 +284,15 @@ async fn check_chatgpt_limit(app: &AppHandle, back: bool) {
     }
 }
 
-/// Asks the server about Eksigo AI: whether this account can use it, and how much is used. Called when the learner
-/// comes back to Eksigo, so ChatGPT is asked too, in the background, when its limit was used up.
+/// Asks the server about Eksigo AI: whether this account can use it, and how much is used. `back`: the learner came
+/// back to Eksigo, so ChatGPT is asked too, in the background, when its limit was used up (not while waiting for a
+/// payment, which asks every few seconds).
 #[tauri::command]
-async fn ai_refresh(app: AppHandle, db: State<'_, Db>) -> CmdResult<ai::Status> {
-    let a = app.clone();
-    tauri::async_runtime::spawn(async move { check_chatgpt_limit(&a, true).await });
+async fn ai_refresh(app: AppHandle, db: State<'_, Db>, back: Option<bool>) -> CmdResult<ai::Status> {
+    if back.unwrap_or(true) {
+        let a = app.clone();
+        tauri::async_runtime::spawn(async move { check_chatgpt_limit(&a, true).await });
+    }
     eksigo_ai::refresh(&db).await.map_err(err)?;
     ai_changed(&app, &db);
     Ok(ai::status(&db))

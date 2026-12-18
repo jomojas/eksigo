@@ -593,6 +593,8 @@ async fn exchange(db: &Db, client_id: &str, code: &str, verifier: &str, redirect
     }
     let id = identity(data["id_token"].as_str().context("ChatGPT sent no identity")?, client_id, nonce, now())?;
     let t = tokens_from(&data, None)?;
+    // After a refresh still under way for the account before, or it would put that account's tokens back.
+    let _one = REFRESHING.lock().await;
     set_secret(CHATGPT_SECRET, &serde_json::to_string(&t)?)?;
     let mut s = load(db);
     let same = s.chatgpt.as_ref().filter(|c| c.subject == id.subject);
@@ -620,13 +622,15 @@ pub async fn disconnect(db: &Db) -> Result<()> {
             }
         }
     }
+    // After a refresh still under way, or it would save the tokens again.
+    let _one = REFRESHING.lock().await;
     forget_secret(CHATGPT_SECRET)?;
     let mut s = load(db);
     s.chatgpt = None;
     save(db, &s)
 }
 
-/// Refreshes are one at a time: each one replaces the refresh token.
+/// Refreshes are one at a time: each one replaces the refresh token. Connecting and disconnecting wait for them too.
 static REFRESHING: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
 
 const ENDED: &[&str] = &[
@@ -857,7 +861,9 @@ async fn chatgpt_ask(db: &Db, instructions: &str, turns: &[Turn], on_text: OnTex
             }
             if code == "model_not_found" && !fresh_model {
                 fresh_model = true;
-                set_limit_and_model(db, None, true)?;
+                // The limit stays until an answer comes: the next model may fail for another reason.
+                let limited_at = load(db).chatgpt.and_then(|c| c.limited_at);
+                set_limit_and_model(db, limited_at, true)?;
                 continue;
             }
             let e = problem(status, &code);
