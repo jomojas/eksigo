@@ -19,7 +19,7 @@ export function useVideoSrc(itemId: number, on: boolean): string | null {
     if (!on) return;
     let live = true;
     backend.videoOpen(itemId).then(
-      (path) => live && setSrc(inApp ? convertFileSrc(path) : path),
+      (path) => live && setSrc(inApp ? convertFileSrc(path, "video") : path),
       () => live && setSrc(null),
     );
     return () => {
@@ -116,7 +116,7 @@ export async function makeThumbnail(itemId: number): Promise<void> {
     let url = cover ? await fromImage(cover) : null;
     if (!url) {
       const path = await backend.videoOpen(itemId);
-      url = await fromVideo(inApp ? convertFileSrc(path) : path);
+      url = await fromVideo(inApp ? convertFileSrc(path, "video") : path);
     }
     if (url) await backend.saveThumbnail(itemId, url);
   } catch {

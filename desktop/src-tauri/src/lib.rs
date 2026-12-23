@@ -28,6 +28,7 @@ mod sync;
 pub mod transcribe;
 mod translate;
 mod tray;
+mod video_files;
 mod voice;
 pub mod whisper;
 
@@ -1009,10 +1010,10 @@ fn library_item(db: State<Db>, id: i64) -> CmdResult<Item> {
 /// Lets the window play one of the learner's own videos. Nothing else on the computer can be read this way: each
 /// file is allowed when its page opens, and only if it is a video in the Library.
 #[tauri::command]
-fn video_open(app: AppHandle, db: State<Db>, id: i64) -> CmdResult<String> {
+fn video_open(db: State<Db>, id: i64) -> CmdResult<String> {
     let item = library::item(&db.conn(), id).map_err(err)?;
     let path = item.path.filter(|p| item.own_file && audio::is_video(Path::new(p))).ok_or_else(|| err("That item isn't a video."))?;
-    app.asset_protocol_scope().allow_file(&path).map_err(err)?;
+    video_files::allow(Path::new(&path));
     Ok(path)
 }
 
@@ -1501,6 +1502,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .register_asynchronous_uri_scheme_protocol(video_files::SCHEME, |_, request, responder| {
+            tauri::async_runtime::spawn_blocking(move || responder.respond(video_files::respond(&request)));
+        })
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
