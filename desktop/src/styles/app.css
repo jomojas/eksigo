@@ -1440,7 +1440,7 @@ select.btn {
   min-height: 52px;
   border-bottom: 1px solid var(--hairline);
 }
-.lrow:last-child {
+.lgroup:last-child .lrow:last-child {
   border-bottom: none;
 }
 .lrow-on {

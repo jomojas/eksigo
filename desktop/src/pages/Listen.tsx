@@ -4,7 +4,7 @@
 // A video of the learner's own is the same page, called Watch: the picture plays above the sentences, with the
 // sentence being said as a subtitle on it. The mouse on the subtitle pauses the video, so its words can be picked.
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { MissingFile } from "../components/MissingFile";
 import { AskPanel } from "../components/Ask";
@@ -44,6 +44,8 @@ const RESUME_END_MS = 15000;
 const SAVE_EVERY_S = 15;
 /** After the learner scrolls away, the sentence being heard comes back to the middle this long after they stop. */
 const BACK_AFTER_MS = 2500;
+/** The sentences are drawn in groups of this many, and only the groups near the visible part (see `Group`). */
+const GROUP = 20;
 
 /** A fresh page for each episode, so going straight from one to another (search, My words) starts clean. */
 export function ListenScreen() {
@@ -354,18 +356,22 @@ function ListenPage() {
 
   // Keeps the sentence being heard in the middle of the space under the player. Scrolling away pauses that;
   // it comes back by itself a few seconds after the scrolling stops, or at once on play, replay or ↑ ↓.
-  const list = useRef<HTMLOListElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const [listWidth, setListWidth] = useState(0);
+  useLayoutEffect(() => setListWidth(list.current?.clientWidth ?? 0), [sentences.length > 0]);
   const bar = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!follow || current < 0) return;
     const row = document.getElementById(`listen-${current}`);
     const scroller = row?.closest(".content");
     if (!row || !scroller) return;
-    const view = scroller.getBoundingClientRect();
-    const top = bar.current?.getBoundingClientRect().bottom ?? view.top;
-    const r = row.getBoundingClientRect();
-    const off = (r.top + r.bottom) / 2 - (top + view.bottom) / 2;
-    if (Math.abs(off) > 24) glide(scroller, off);
+    const off = () => {
+      const view = scroller.getBoundingClientRect();
+      const top = bar.current?.getBoundingClientRect().bottom ?? view.top;
+      const r = row.getBoundingClientRect();
+      return row.isConnected ? (r.top + r.bottom) / 2 - (top + view.bottom) / 2 : null;
+    };
+    if (Math.abs(off() ?? 0) > 24) glide(scroller, off);
   }, [current, follow]);
   useEffect(() => {
     const scroller = list.current?.closest(".content");
@@ -393,8 +399,7 @@ function ListenPage() {
     };
   }, [sentences.length > 0]);
 
-  // The sentence rows only change when their own props do: playback moves on many times a second, and a long
-  // episode has well over a thousand of them.
+  // The sentence rows only change when their own props do: playback moves on many times a second.
   const act = useRef<RowActions | null>(null);
   act.current = { play: playSentence, select: onSelect, toggle: toggleShown, ask: openAsk };
   const rowActions = useMemo<RowActions>(
@@ -506,7 +511,7 @@ function ListenPage() {
                             .split(/\s+/)
                             .filter(Boolean)
                             .map((w, k) => (
-                              <i key={k} className={k < heard ? "heard" : undefined} style={{ width: Math.min(120, w.replace(/[^\p{L}\p{N}']/gu, "").length * 7 + 6) }} />
+                              <i key={k} className={k < heard ? "heard" : undefined} style={{ width: barWidth(w) }} />
                             ))}
                         </span>
                         <span>{t("Press S to show")}</span>
@@ -634,21 +639,25 @@ function ListenPage() {
           )}
 
           {sentences.length > 0 && (
-            <ol ref={list} className="panel listen" aria-label={t("Sentences")}>
-              {sentences.map((s, i) => {
-                const on = i === current;
-                const p = picked(s.idx);
+            <div ref={list} role="list" className="panel listen" aria-label={t("Sentences")}>
+              {Array.from({ length: Math.ceil(sentences.length / GROUP) }, (_, g) => {
+                const from = g * GROUP;
+                const here = current >= from && current < from + GROUP;
+                const p = lookup && sentences.slice(from, from + GROUP).some((s) => s.idx === lookup.idx) ? lookup : null;
                 return (
-                  <Row
-                    key={s.idx}
-                    s={s}
-                    i={i}
-                    on={on}
-                    open={isShown(i)}
-                    playing={on && player.playing}
-                    heard={on ? heard : 0}
-                    pickFrom={video && p ? p[0] : -1}
-                    pickTo={video && p ? p[1] : -1}
+                  <Group
+                    key={from}
+                    sentences={sentences}
+                    from={from}
+                    keep={Math.abs(Math.floor(Math.max(0, current) / GROUP) - g) <= 1}
+                    width={listWidth}
+                    current={here ? current : -1}
+                    playing={here && player.playing}
+                    heard={here ? heard : 0}
+                    shown={shown}
+                    pickIdx={video && p ? p.idx : -1}
+                    pickFrom={video && p ? p.from : -1}
+                    pickTo={video && p ? p.to : -1}
                     video={video}
                     allShown={allShown}
                     canAsk={!!ai?.using}
@@ -656,7 +665,7 @@ function ListenPage() {
                   />
                 );
               })}
-            </ol>
+            </div>
           )}
         </section>
 
@@ -721,9 +730,106 @@ type RowActions = {
   ask: (i: number) => void;
 };
 
+type GroupProps = {
+  sentences: Sentence[];
+  /** The first sentence of the group. */
+  from: number;
+  /** Drawn wherever the page is scrolled: the sentence being heard is here, or in the group before or after. */
+  keep: boolean;
+  width: number;
+  /** The sentence being heard, -1 when it's in another group. */
+  current: number;
+  playing: boolean;
+  heard: number;
+  shown: Set<number>;
+  pickIdx: number;
+  pickFrom: number;
+  pickTo: number;
+  video: boolean;
+  allShown: boolean;
+  canAsk: boolean;
+  act: RowActions;
+};
+
+/** A group of sentences, drawn only near the visible part of the page; elsewhere an empty space of the same height.
+ * A video of 2 h 45 min has 2,500 sentences and 35,000 words: with all of them in the page, each small change took
+ * the web view so long that it dropped almost half of the video's frames. */
+const Group = memo(function Group({ sentences, from, keep, width, current, pickIdx, pickFrom, pickTo, shown, playing, heard, ...rest }: GroupProps) {
+  const el = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(false);
+  const drawn = near || keep;
+  useEffect(() => {
+    const root = el.current?.closest(".content");
+    if (!el.current || !root) return;
+    // From one screen above to one below.
+    const o = new IntersectionObserver((e) => setNear(e[e.length - 1].isIntersecting), { root, rootMargin: "100% 0px" });
+    o.observe(el.current);
+    return () => o.disconnect();
+  }, []);
+
+  const rows = sentences.slice(from, from + GROUP);
+  // Its height when last drawn, for as long as it says the same; before that, a good guess.
+  const height = useRef<{ of: string; px: number } | null>(null);
+  const of = `${rest.allShown} ${rows.length} ${width}`;
+  const space = () => (height.current?.of === of ? height.current.px : rows.reduce((sum, s, k) => sum + rowHeight(s.text, rest.allShown || shown.has(from + k), width), 0));
+  const before = useRef({ drawn, px: 0 });
+  useLayoutEffect(() => {
+    const div = el.current;
+    if (!div) return;
+    const px = div.offsetHeight;
+    if (drawn) height.current = { of, px };
+    const by = px - before.current.px;
+    const switched = drawn !== before.current.drawn;
+    before.current = { drawn, px };
+    // The guess above the visible part was a little off: what the learner is reading stays where it is.
+    const scroller = div.closest(".content");
+    if (switched && by !== 0 && scroller && div.getBoundingClientRect().top < scroller.getBoundingClientRect().top) scroller.scrollTop += by;
+  });
+
+  return (
+    <div ref={el} role="none" className="lgroup" style={drawn ? undefined : { height: space() }}>
+      {drawn &&
+        rows.map((s, k) => {
+          const i = from + k;
+          const on = i === current;
+          const picked = s.idx === pickIdx;
+          return (
+            <Row
+              key={s.idx}
+              s={s}
+              i={i}
+              of={sentences.length}
+              on={on}
+              open={rest.allShown || shown.has(i)}
+              playing={on && playing}
+              heard={on ? heard : 0}
+              pickFrom={picked ? pickFrom : -1}
+              pickTo={picked ? pickTo : -1}
+              {...rest}
+            />
+          );
+        })}
+    </div>
+  );
+});
+
+/** About how high a sentence's row is in a list this wide (`.lrow`). */
+function rowHeight(text: string, open: boolean, width: number): number {
+  const room = Math.max(200, width - 160);
+  const words = text.split(/\s+/).filter(Boolean);
+  const long = open ? text.length * 7.4 : words.reduce((sum, w) => sum + barWidth(w) + 6, 0);
+  const lines = Math.max(1, Math.ceil(long / room));
+  return Math.max(53, open ? 25 + lines * 24 : 35 + lines * 16);
+}
+
+/** The width of the bar that stands for a hidden word. */
+const barWidth = (word: string) => Math.min(120, word.replace(/[^\p{L}\p{N}']/gu, "").length * 7 + 6);
+
 type RowProps = {
   s: Sentence;
   i: number;
+  /** How many sentences there are, for screen readers: not all of them are in the page. */
+  of: number;
   on: boolean;
   open: boolean;
   playing: boolean;
@@ -737,9 +843,9 @@ type RowProps = {
 };
 
 /** One sentence in the list. */
-const Row = memo(function Row({ s, i, on, open, playing, heard, pickFrom, pickTo, video, allShown, canAsk, act }: RowProps) {
+const Row = memo(function Row({ s, i, of, on, open, playing, heard, pickFrom, pickTo, video, allShown, canAsk, act }: RowProps) {
   return (
-    <li id={`listen-${i}`} className={on ? "lrow lrow-on" : "lrow"} aria-current={on ? "true" : undefined}>
+    <div id={`listen-${i}`} role="listitem" aria-posinset={i + 1} aria-setsize={of} className={on ? "lrow lrow-on" : "lrow"} aria-current={on ? "true" : undefined}>
       <button type="button" className="lrow-num" onClick={() => act.play(i)} aria-label={t("Play sentence {n}", { n: i + 1 })} title={t("Play from here")}>
         {playing ? <span className="playing" aria-hidden="true"><i /><i /><i /></span> : i + 1}
       </button>
@@ -754,7 +860,7 @@ const Row = memo(function Row({ s, i, on, open, playing, heard, pickFrom, pickTo
               .split(/\s+/)
               .filter(Boolean)
               .map((w, k) => (
-                <i key={k} className={on && k < heard ? "heard" : undefined} style={{ width: Math.min(120, w.replace(/[^\p{L}\p{N}']/gu, "").length * 7 + 6) }} />
+                <i key={k} className={on && k < heard ? "heard" : undefined} style={{ width: barWidth(w) }} />
               ))}
           </span>
         )}
@@ -779,7 +885,7 @@ const Row = memo(function Row({ s, i, on, open, playing, heard, pickFrom, pickTo
           </button>
         )}
       </div>
-    </li>
+    </div>
   );
 });
 
@@ -810,21 +916,26 @@ function stopGlide() {
   gliding = 0;
 }
 
-/** Scrolls `el` by `by` px gently: a short move to the next sentence takes about half a second, a long way
- * back after the learner scrolled away up to 1.6 seconds, easing in and out. */
-function glide(el: Element, by: number) {
+/** Scrolls `el` gently until `left` (how far there still is to go, in px; null: stop) is 0: a short move to the next
+ * sentence takes about half a second, a longer one up to 1.6 seconds, easing in and out. From far away it starts a
+ * screen and a half off. What's left is read at every step, as sentences on the way are only drawn when near. */
+function glide(el: Element, left: () => number | null) {
   stopGlide();
+  const far = left() ?? 0;
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    el.scrollTop += by;
+    el.scrollTop += far;
     return;
   }
-  const from = el.scrollTop;
+  const most = el.clientHeight * 1.5;
+  const by = Math.max(-most, Math.min(most, far));
   const ms = Math.min(1600, 450 + Math.abs(by) * 1.2);
   const start = performance.now();
   const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
   const step = (now: number) => {
-    const t = Math.min(1, (now - start) / ms);
-    el.scrollTop = from + by * ease(t);
+    const t = Math.max(0, Math.min(1, (now - start) / ms));
+    const rest = left();
+    if (rest === null) return;
+    el.scrollTop += rest - by * (1 - ease(t));
     gliding = t < 1 ? requestAnimationFrame(step) : 0;
   };
   gliding = requestAnimationFrame(step);
