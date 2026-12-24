@@ -910,7 +910,7 @@ export const ja: Record<string, string> = {
   "Show this subtitle": "この字幕を表示",
   "Press S to show": "S で表示",
   "More sentences arrive as the video is transcribed.": "動画の文字起こしが進むと、さらに文が追加されます。",
-  "Show a subtitle, then click a word or drag across a phrase, on the video or in the sentences below, to see its meaning and save it to My words. The video pauses while your mouse is on the subtitle, and carries on when you move away.": "字幕を表示し、動画の上か下の文で単語をクリック、またはフレーズをドラッグすると、意味を見てマイ単語に保存できます。マウスが字幕の上にある間は動画が止まり、離れると続きます。",
+  "Show a subtitle, then double-click a word or drag across a phrase, on the video or in the sentences below, to see its meaning and save it to My words. The video pauses when your mouse stays on the subtitle for a second, and carries on when you move away.": "字幕を表示し、動画の上か下の文で単語をダブルクリック、またはフレーズをドラッグすると、意味を見てマイ単語に保存できます。マウスを字幕の上に1秒置くと動画が止まり、離れると続きます。",
   "Saved while watching": "視聴中に保存",
   "Watched today": "今日の視聴時間",
   "This video can't be played on this computer.": "この動画はこのコンピュータでは再生できません。",
