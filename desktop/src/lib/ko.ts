@@ -910,7 +910,7 @@ export const ko: Record<string, string> = {
   "Show this subtitle": "이 자막 보기",
   "Press S to show": "S를 눌러 보기",
   "More sentences arrive as the video is transcribed.": "동영상을 받아적는 대로 문장이 더 나옵니다.",
-  "Show a subtitle, then click a word or drag across a phrase, on the video or in the sentences below, to see its meaning and save it to My words. The video pauses while your mouse is on the subtitle, and carries on when you move away.": "자막을 보이게 한 뒤, 동영상 위나 아래 문장에서 단어를 클릭하거나 구문을 드래그하면 뜻을 보고 내 단어에 저장할 수 있습니다. 마우스가 자막 위에 있는 동안 동영상이 멈추고, 떼면 이어집니다.",
+  "Show a subtitle, then double-click a word or drag across a phrase, on the video or in the sentences below, to see its meaning and save it to My words. The video pauses when your mouse stays on the subtitle for a second, and carries on when you move away.": "자막을 보이게 한 뒤, 동영상 위나 아래 문장에서 단어를 더블클릭하거나 구문을 드래그하면 뜻을 보고 내 단어에 저장할 수 있습니다. 마우스를 자막 위에 1초 동안 두면 동영상이 멈추고, 떼면 이어집니다.",
   "Saved while watching": "시청하며 저장",
   "Watched today": "오늘 시청 시간",
   "This video can't be played on this computer.": "이 동영상은 이 컴퓨터에서 재생할 수 없습니다.",

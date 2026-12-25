@@ -2,7 +2,7 @@
 // learner shows them, to test their ears before their eyes. A shown sentence stays shown; select words in it to
 // look them up and save them. Time listening counts towards the streak, like dictation.
 // A video of the learner's own is the same page, called Watch: the picture plays above the sentences, with the
-// sentence being said as a subtitle on it. The mouse on the subtitle pauses the video, so its words can be picked.
+// sentence being said as a subtitle on it. The mouse resting on the subtitle pauses the video, so its words can be picked.
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
@@ -44,6 +44,8 @@ const RESUME_END_MS = 15000;
 const SAVE_EVERY_S = 15;
 /** After the learner scrolls away, the sentence being heard comes back to the middle this long after they stop. */
 const BACK_AFTER_MS = 2500;
+/** The mouse has to stay on a video's subtitle this long before the video pauses: often it's only passing by. */
+const HOLD_AFTER_MS = 1000;
 /** The sentences are drawn in groups of this many, and only the groups near the visible part (see `Group`). */
 const GROUP = 20;
 
@@ -239,14 +241,26 @@ function ListenPage() {
   // Looking a word up pauses playback; closing the card carries on if it was playing.
   const [lookup, setLookup] = useState<Selection | null>(null);
   const resume = useRef(false);
-  // The mouse on a video's subtitle pauses it, so the line stays while a word is picked; moving away carries on.
+  // The mouse staying on a video's subtitle pauses it, so the line stays while a word is picked; moving away carries
+  // on. Pressing the mouse there pauses at once: a word is being picked.
   const [held, setHeld] = useState(false);
   const holdSubtitle = () => {
+    stopWaiting();
     if (!player.playing) return;
     player.stop();
     setHeld(true);
   };
+  const holdNow = useRef(holdSubtitle);
+  holdNow.current = holdSubtitle;
+  const waiting = useRef(0);
+  const stopWaiting = useCallback(() => window.clearTimeout(waiting.current), []);
+  useEffect(() => stopWaiting, [stopWaiting]);
+  const holdSoon = () => {
+    stopWaiting();
+    if (player.playing) waiting.current = window.setTimeout(() => holdNow.current(), HOLD_AFTER_MS);
+  };
   const releaseSubtitle = () => {
+    stopWaiting();
     if (!held) return;
     setHeld(false);
     if (!lookup && asking === null) playFrom(pos);
@@ -310,9 +324,10 @@ function ListenPage() {
   const playOrPause = useCallback(() => {
     // Carrying on by hand: closing the card later doesn't start it again.
     resume.current = false;
+    stopWaiting();
     setHeld(false);
     toggle();
-  }, [toggle]);
+  }, [toggle, stopWaiting]);
   const [saved, setSaved] = useState<string[]>([]);
 
   // Time listening: counted while playing, saved every few seconds and when playback stops or the page closes.
@@ -449,6 +464,11 @@ function ListenPage() {
   const busy = isBusy(status?.state);
   // The subtitle: the sentence being said, gone in a long pause after it.
   const line = video && current >= 0 && sentences[current] && pos <= sentences[current].endMs + 1500 ? current : -1;
+  // A subtitle that goes away or is hidden under the mouse doesn't tell that the mouse left it.
+  const readable = line >= 0 && isShown(line);
+  useEffect(() => {
+    if (!readable) stopWaiting();
+  }, [readable, stopWaiting]);
   const picked = (idx: number): [number, number] | null => (lookup && lookup.idx === idx ? [lookup.from, lookup.to] : null);
   const shownCount = allShown ? sentences.length : shown.size;
 
@@ -500,8 +520,14 @@ function ListenPage() {
                 )}
                 {line >= 0 && (
                   <div className="subtitle">
-                    {isShown(line) ? (
-                      <p className="selectable" onMouseEnter={holdSubtitle} onMouseLeave={releaseSubtitle} onMouseUp={(e) => onSelect(line, e)}>
+                    {readable ? (
+                      <p
+                        className="selectable"
+                        onMouseEnter={holdSoon}
+                        onMouseLeave={releaseSubtitle}
+                        onMouseDown={(e) => e.button === 0 && holdSubtitle()}
+                        onMouseUp={(e) => onSelect(line, e)}
+                      >
                         <Words text={sentences[line].text} picked={picked(sentences[line].idx)} />
                       </p>
                     ) : (
@@ -689,7 +715,7 @@ function ListenPage() {
             <p style={{ fontSize: 13, lineHeight: 1.5 }}>
               {t(
                 video
-                  ? "Show a subtitle, then click a word or drag across a phrase, on the video or in the sentences below, to see its meaning and save it to My words. The video pauses while your mouse is on the subtitle, and carries on when you move away."
+                  ? "Show a subtitle, then double-click a word or drag across a phrase, on the video or in the sentences below, to see its meaning and save it to My words. The video pauses when your mouse stays on the subtitle for a second, and carries on when you move away."
                   : "Show a sentence, then select a word or phrase in it to see its meaning and save it to My words. Playback pauses while you look, and carries on when you close the card.",
               )}
             </p>

@@ -997,8 +997,8 @@ export const zh: Record<string, string> = {
   "Show this subtitle": "显示这条字幕",
   "Press S to show": "按 S 显示",
   "More sentences arrive as the video is transcribed.": "视频转写过程中，更多句子会陆续出现。",
-  "Show a subtitle, then click a word or drag across a phrase, on the video or in the sentences below, to see its meaning and save it to My words. The video pauses while your mouse is on the subtitle, and carries on when you move away.":
-    "先显示字幕，再在视频上或下方句子里点一个单词、或拖选一个短语，即可查看释义并收藏到我的生词。鼠标放在字幕上时视频会暂停，移开后继续播放。",
+  "Show a subtitle, then double-click a word or drag across a phrase, on the video or in the sentences below, to see its meaning and save it to My words. The video pauses when your mouse stays on the subtitle for a second, and carries on when you move away.":
+    "先显示字幕，再在视频上或下方句子里双击一个单词、或拖选一个短语，即可查看释义并收藏到我的生词。鼠标在字幕上停留一秒后视频会暂停，移开后继续播放。",
   "Saved while watching": "看视频时收藏",
   "Watched today": "今天观看",
   "This video can't be played on this computer.": "这个视频无法在这台电脑上播放。",

@@ -910,7 +910,7 @@ export const es: Record<string, string> = {
   "Show this subtitle": "Mostrar este subtítulo",
   "Press S to show": "Pulsa S para mostrar",
   "More sentences arrive as the video is transcribed.": "Llegan más frases a medida que se transcribe el vídeo.",
-  "Show a subtitle, then click a word or drag across a phrase, on the video or in the sentences below, to see its meaning and save it to My words. The video pauses while your mouse is on the subtitle, and carries on when you move away.": "Muestra un subtítulo y haz clic en una palabra o arrastra sobre una expresión, en el vídeo o en las frases de abajo, para ver su significado y guardarla en Mis palabras. El vídeo se pausa mientras el ratón está sobre el subtítulo y sigue cuando lo apartas.",
+  "Show a subtitle, then double-click a word or drag across a phrase, on the video or in the sentences below, to see its meaning and save it to My words. The video pauses when your mouse stays on the subtitle for a second, and carries on when you move away.": "Muestra un subtítulo y haz doble clic en una palabra o arrastra sobre una expresión, en el vídeo o en las frases de abajo, para ver su significado y guardarla en Mis palabras. El vídeo se pausa cuando el ratón se queda un segundo sobre el subtítulo y sigue cuando lo apartas.",
   "Saved while watching": "Guardadas al ver",
   "Watched today": "Visto hoy",
   "This video can't be played on this computer.": "Este vídeo no se puede reproducir en este ordenador.",
