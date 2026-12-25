@@ -1660,6 +1660,10 @@ body.watch-full .statusbar {
   text-align: center;
   cursor: text;
 }
+/* A click on a word opens its card. */
+[data-i] {
+  cursor: pointer;
+}
 .subtitle p [data-i]:hover {
   text-decoration: underline;
   text-decoration-color: rgba(247, 248, 248, 0.6);

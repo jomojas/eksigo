@@ -32,6 +32,9 @@ export type Selection = {
   fromAi?: boolean;
 };
 
+/** The words the open card is about were picked once more, as the second click of a double-click does. */
+export const samePick = (open: Selection | null, s: Selection) => !!open && open.idx === s.idx && open.from === s.from && open.to === s.to && open.sentence === s.sentence;
+
 const WIDTH = 360;
 
 /** The translation of a selection of several words. */
@@ -236,6 +239,8 @@ export function LookupCard({
     // Floating by the selection, a click elsewhere closes it; in the side panel (Listen) it stays until
     // another selection replaces it, or Esc.
     const onDown = (e: MouseEvent) => {
+      // The second press of a double-click on a word: the first click just opened this card.
+      if (e.detail > 1) return;
       if (!docked && card.current && !card.current.contains(e.target as Node)) onClose();
     };
     window.addEventListener("keydown", onKey, true);

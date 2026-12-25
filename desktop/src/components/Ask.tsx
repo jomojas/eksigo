@@ -113,7 +113,7 @@ export function UseChatGpt({ onDone }: { onDone?: () => void }) {
   );
 }
 
-/** English words picked in an AI answer (a double-click, or a drag), and the sentence of the answer they're in. */
+/** English words picked in an AI answer (a click, or a drag), and the sentence of the answer they're in. */
 export type AnswerPick = { text: string; sentence: string; rect: DOMRect };
 
 const WORD_CHAR = /[\p{L}\p{N}'’-]/u;
@@ -149,17 +149,49 @@ export function pickInAnswer(root: HTMLElement): AnswerPick | null {
   return { text, sentence, rect: range.getBoundingClientRect() };
 }
 
-/** An AI answer whose English words look up like a sentence's: a double-click, or a drag across a phrase. */
+/** Selects the English word at a point inside `root`, for a click. False when there is none. */
+function selectWordAt(root: HTMLElement, x: number, y: number): boolean {
+  const at = document.caretRangeFromPoint(x, y);
+  const node = at?.startContainer;
+  if (!at || !(node instanceof Text) || !root.contains(node)) return false;
+  const full = node.data;
+  let a = at.startOffset;
+  let b = a;
+  while (a > 0 && WORD_CHAR.test(full[a - 1])) a--;
+  while (b < full.length && WORD_CHAR.test(full[b])) b++;
+  if (!ENGLISH.test(full.slice(a, b))) return false;
+  const word = document.createRange();
+  word.setStart(node, a);
+  word.setEnd(node, b);
+  // In the empty space beside a line, the nearest word is found: that's not a click on it.
+  if (![...word.getClientRects()].some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)) return false;
+  const sel = window.getSelection();
+  sel?.removeAllRanges();
+  sel?.addRange(word);
+  return true;
+}
+
+/** A click waits this long for a second one: a card opened by the first would take the place of what's clicked. */
+const DOUBLE_CLICK_MS = 250;
+let clicking = 0;
+window.addEventListener("mousedown", () => window.clearTimeout(clicking), true);
+
+/** An AI answer whose English words look up like a sentence's: a click, or a drag across a phrase. */
 export function AnswerText({ text, onPick, style }: { text: string; onPick: (p: AnswerPick) => void; style?: CSSProperties }) {
   return (
     <div
       className="ai-text selectable"
       style={{ cursor: "text", ...style }}
       onMouseUp={(e) => {
-        const root = e.currentTarget;
-        window.setTimeout(() => {
+        const { currentTarget: root, clientX: x, clientY: y } = e;
+        const plain = e.button === 0 && !e.ctrlKey;
+        const pick = () => {
           const p = pickInAnswer(root);
           if (p) onPick(p);
+        };
+        window.setTimeout(() => {
+          if (!window.getSelection()?.isCollapsed) pick();
+          else if (plain) clicking = window.setTimeout(() => selectWordAt(root, x, y) && pick(), DOUBLE_CLICK_MS);
         }, 0);
       }}
     >
@@ -322,7 +354,7 @@ export function AskPanel({
         ))}
         {hint && !pending && (messages?.length ?? 0) > 0 && (
           <div className="lookup-sub" style={{ fontSize: 12 }}>
-            {t("Double-click an English word in an answer, or drag across a phrase, to see its meaning and save it to My words.")}
+            {t("Click an English word in an answer, or drag across a phrase, to see its meaning and save it to My words.")}
           </div>
         )}
         {pending && (

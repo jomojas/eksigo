@@ -812,7 +812,7 @@ export const ko: Record<string, string> = {
   "Replay the sentence": "문장 다시 재생",
   "Look the words up (in a shown sentence)": "단어 찾아보기(보이는 문장에서)",
   "Review and looking up": "돌아보기와 단어 찾기",
-  "Look the words up (double-click a word, or drag over a phrase)": "단어 찾아보기(단어를 더블클릭하거나 구문을 드래그)",
+  "Look the words up (click a word, or drag over a phrase)": "단어 찾아보기(단어를 클릭하거나 구문을 드래그)",
   "Close the card": "카드 닫기",
   "Word practice": "단어 연습",
   "Practise (on My words)": "연습(내 단어에서)",
@@ -910,7 +910,7 @@ export const ko: Record<string, string> = {
   "Show this subtitle": "이 자막 보기",
   "Press S to show": "S를 눌러 보기",
   "More sentences arrive as the video is transcribed.": "동영상을 받아적는 대로 문장이 더 나옵니다.",
-  "Show a subtitle, then double-click a word or drag across a phrase, on the video or in the sentences below, to see its meaning and save it to My words. The video pauses when your mouse stays on the subtitle for a second, and carries on when you move away.": "자막을 보이게 한 뒤, 동영상 위나 아래 문장에서 단어를 더블클릭하거나 구문을 드래그하면 뜻을 보고 내 단어에 저장할 수 있습니다. 마우스를 자막 위에 1초 동안 두면 동영상이 멈추고, 떼면 이어집니다.",
+  "Show a subtitle, then click a word or drag across a phrase, on the video or in the sentences below, to see its meaning and save it to My words. The video pauses when your mouse stays on the subtitle for a second, and carries on when you move away.": "자막을 보이게 한 뒤, 동영상 위나 아래 문장에서 단어를 클릭하거나 구문을 드래그하면 뜻을 보고 내 단어에 저장할 수 있습니다. 마우스를 자막 위에 1초 동안 두면 동영상이 멈추고, 떼면 이어집니다.",
   "Saved while watching": "시청하며 저장",
   "Watched today": "오늘 시청 시간",
   "This video can't be played on this computer.": "이 동영상은 이 컴퓨터에서 재생할 수 없습니다.",
@@ -937,7 +937,7 @@ export const ko: Record<string, string> = {
   "Subtitles file": "자막 파일",
   "From an AI answer": "AI 답변에서",
   "Read by your computer's voice: from an AI answer": "컴퓨터 음성으로 읽기: AI 답변에서",
-  "Double-click an English word in an answer, or drag across a phrase, to see its meaning and save it to My words.": "답변의 영어 단어를 두 번 클릭하거나 구절을 드래그하면 뜻을 보고 내 단어에 추가할 수 있어요.",
+  "Click an English word in an answer, or drag across a phrase, to see its meaning and save it to My words.": "답변의 영어 단어를 클릭하거나 구절을 드래그하면 뜻을 보고 내 단어에 추가할 수 있어요.",
 
   // Speak (designs D21–D25)
   "In dictation, {when}": "받아쓰기에서, {when}",

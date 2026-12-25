@@ -893,7 +893,7 @@ export const zh: Record<string, string> = {
   "Replay the sentence": "重播这句话",
   "Look the words up (in a shown sentence)": "查词（在显示的句子中）",
   "Review and looking up": "回顾与查词",
-  "Look the words up (double-click a word, or drag over a phrase)": "查词（双击单词，或拖选短语）",
+  "Look the words up (click a word, or drag over a phrase)": "查词（点单词，或拖选短语）",
   "Close the card": "关闭卡片",
   "Word practice": "单词练习",
   "Practise (on My words)": "练习（在“我的单词”）",
@@ -997,8 +997,8 @@ export const zh: Record<string, string> = {
   "Show this subtitle": "显示这条字幕",
   "Press S to show": "按 S 显示",
   "More sentences arrive as the video is transcribed.": "视频转写过程中，更多句子会陆续出现。",
-  "Show a subtitle, then double-click a word or drag across a phrase, on the video or in the sentences below, to see its meaning and save it to My words. The video pauses when your mouse stays on the subtitle for a second, and carries on when you move away.":
-    "先显示字幕，再在视频上或下方句子里双击一个单词、或拖选一个短语，即可查看释义并收藏到我的生词。鼠标在字幕上停留一秒后视频会暂停，移开后继续播放。",
+  "Show a subtitle, then click a word or drag across a phrase, on the video or in the sentences below, to see its meaning and save it to My words. The video pauses when your mouse stays on the subtitle for a second, and carries on when you move away.":
+    "先显示字幕，再在视频上或下方句子里点一个单词、或拖选一个短语，即可查看释义并收藏到我的生词。鼠标在字幕上停留一秒后视频会暂停，移开后继续播放。",
   "Saved while watching": "看视频时收藏",
   "Watched today": "今天观看",
   "This video can't be played on this computer.": "这个视频无法在这台电脑上播放。",
@@ -1029,7 +1029,7 @@ export const zh: Record<string, string> = {
   "Subtitles file": "字幕文件",
   "From an AI answer": "从 AI 的回答中",
   "Read by your computer's voice: from an AI answer": "由电脑语音朗读：来自 AI 的回答",
-  "Double-click an English word in an answer, or drag across a phrase, to see its meaning and save it to My words.": "双击回答中的英文单词，或拖选一个短语，即可查看意思并加入我的单词。",
+  "Click an English word in an answer, or drag across a phrase, to see its meaning and save it to My words.": "点击回答中的英文单词，或拖选一个短语，即可查看意思并加入我的单词。",
 
   // Speak (designs D21–D25)
   "In dictation, {when}": "听写过，{when}",

@@ -9,8 +9,8 @@ import { useLocation, useNavigate, useParams } from "react-router";
 import { MissingFile } from "../components/MissingFile";
 import { AskPanel } from "../components/Ask";
 import { Icon } from "../components/Icon";
-import { LookupCard, type Selection } from "../components/LookupCard";
-import { IndexedText, selectedWords } from "../components/Marks";
+import { LookupCard, samePick, type Selection } from "../components/LookupCard";
+import { IndexedText, pickedWords } from "../components/Marks";
 import { Kbd, Page } from "../components/Shell";
 import { useAi } from "../lib/ai";
 import { backend, inApp, type Item, type Sentence, type Show, type TranscriptStatus } from "../lib/backend";
@@ -266,9 +266,9 @@ function ListenPage() {
     if (!lookup && asking === null) playFrom(pos);
   };
   const onSelect = (i: number, e: MouseEvent<HTMLElement>) => {
-    const root = e.currentTarget;
+    const { currentTarget: root, target } = e;
     window.setTimeout(() => {
-      const range = selectedWords(root);
+      const range = pickedWords(root, target);
       const r = window.getSelection()?.rangeCount ? window.getSelection()?.getRangeAt(0) : null;
       if (!range || !r) return;
       const words = sentences[i].text.split(/\s+/).filter(Boolean);
@@ -278,7 +278,7 @@ function ListenPage() {
         setHeld(false);
       }
       setAsking(null);
-      setLookup({
+      const picked = {
         itemId,
         idx: sentences[i].idx,
         from: range[0],
@@ -287,7 +287,8 @@ function ListenPage() {
         typed: "",
         sentence: sentences[i].text,
         rect: r.getBoundingClientRect(),
-      });
+      };
+      setLookup((open) => (samePick(open, picked) ? open : picked));
       // The picked words are marked in the subtitle and in the sentence list alike, instead of the selection.
       if (video) window.getSelection()?.removeAllRanges();
     }, 0);
@@ -715,7 +716,7 @@ function ListenPage() {
             <p style={{ fontSize: 13, lineHeight: 1.5 }}>
               {t(
                 video
-                  ? "Show a subtitle, then double-click a word or drag across a phrase, on the video or in the sentences below, to see its meaning and save it to My words. The video pauses when your mouse stays on the subtitle for a second, and carries on when you move away."
+                  ? "Show a subtitle, then click a word or drag across a phrase, on the video or in the sentences below, to see its meaning and save it to My words. The video pauses when your mouse stays on the subtitle for a second, and carries on when you move away."
                   : "Show a sentence, then select a word or phrase in it to see its meaning and save it to My words. Playback pauses while you look, and carries on when you close the card.",
               )}
             </p>
