@@ -812,7 +812,7 @@ export const fr: Record<string, string> = {
   "Replay the sentence": "Relire la phrase",
   "Look the words up (in a shown sentence)": "Chercher les mots (dans une phrase affichée)",
   "Review and looking up": "Bilan et recherche",
-  "Look the words up (double-click a word, or drag over a phrase)": "Chercher les mots (double-cliquez sur un mot, ou glissez sur une expression)",
+  "Look the words up (click a word, or drag over a phrase)": "Chercher les mots (cliquez sur un mot, ou glissez sur une expression)",
   "Close the card": "Fermer la carte",
   "Word practice": "Entraînement sur les mots",
   "Practise (on My words)": "S’entraîner (dans Mes mots)",
@@ -910,7 +910,7 @@ export const fr: Record<string, string> = {
   "Show this subtitle": "Afficher ce sous-titre",
   "Press S to show": "Appuyez sur S pour afficher",
   "More sentences arrive as the video is transcribed.": "D’autres phrases arrivent au fil de la transcription de la vidéo.",
-  "Show a subtitle, then double-click a word or drag across a phrase, on the video or in the sentences below, to see its meaning and save it to My words. The video pauses when your mouse stays on the subtitle for a second, and carries on when you move away.": "Affichez un sous-titre, puis double-cliquez sur un mot ou glissez sur une expression, sur la vidéo ou dans les phrases en dessous, pour voir son sens et l’enregistrer dans Mes mots. La vidéo se met en pause quand la souris reste une seconde sur le sous-titre, et reprend quand vous l’en éloignez.",
+  "Show a subtitle, then click a word or drag across a phrase, on the video or in the sentences below, to see its meaning and save it to My words. The video pauses when your mouse stays on the subtitle for a second, and carries on when you move away.": "Affichez un sous-titre, puis cliquez sur un mot ou glissez sur une expression, sur la vidéo ou dans les phrases en dessous, pour voir son sens et l’enregistrer dans Mes mots. La vidéo se met en pause quand la souris reste une seconde sur le sous-titre, et reprend quand vous l’en éloignez.",
   "Saved while watching": "Enregistrés en regardant",
   "Watched today": "Regardé aujourd’hui",
   "This video can't be played on this computer.": "Cette vidéo ne peut pas être lue sur cet ordinateur.",
@@ -937,7 +937,7 @@ export const fr: Record<string, string> = {
   "Subtitles file": "Fichier de sous-titres",
   "From an AI answer": "D’une réponse de l’IA",
   "Read by your computer's voice: from an AI answer": "Lu par la voix de votre ordinateur : d’une réponse de l’IA",
-  "Double-click an English word in an answer, or drag across a phrase, to see its meaning and save it to My words.": "Double-cliquez sur un mot anglais d’une réponse, ou faites glisser sur une expression, pour voir son sens et l’ajouter à Mes mots.",
+  "Click an English word in an answer, or drag across a phrase, to see its meaning and save it to My words.": "Cliquez sur un mot anglais d’une réponse, ou faites glisser sur une expression, pour voir son sens et l’ajouter à Mes mots.",
 
   // Speak (designs D21–D25)
   "In dictation, {when}": "En dictée, {when}",

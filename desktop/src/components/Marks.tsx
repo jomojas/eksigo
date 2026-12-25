@@ -45,10 +45,23 @@ export function IndexedText({ text }: { text: string }) {
   );
 }
 
-/** The words a selection inside `root` covers, by their `data-i`. */
-export function selectedWords(root: HTMLElement | null): [number, number] | null {
+const wordAt = (target: EventTarget | null) => (target instanceof Element ? target.closest("[data-i]") : null);
+
+/** The word the mouse was last pressed on: released on the same one, it's a click on that word. */
+let pressed: Element | null = null;
+window.addEventListener("mousedown", (e) => (pressed = e.button === 0 && !e.ctrlKey ? wordAt(e.target) : null), true);
+
+/** The words picked inside `root`, by their `data-i`: those a selection covers, or the one clicked, which is then
+ * selected. `target` is where the mouse was released. */
+export function pickedWords(root: HTMLElement | null, target: EventTarget | null): [number, number] | null {
   const sel = window.getSelection();
-  if (!root || !sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
+  if (!root || !sel) return null;
+  if (sel.isCollapsed) {
+    const word = wordAt(target);
+    if (!word || word !== pressed || !root.contains(word) || !/[\p{L}\p{N}]/u.test(word.textContent ?? "")) return null;
+    sel.selectAllChildren(word);
+  }
+  if (sel.rangeCount === 0) return null;
   const range = sel.getRangeAt(0);
   if (!root.contains(range.commonAncestorContainer)) return null;
   const idx = [...root.querySelectorAll<HTMLElement>("[data-i]")]

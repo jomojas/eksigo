@@ -808,7 +808,7 @@ const SHORTCUTS: [string, [string, string][]][] = [
   [
     "Review and looking up",
     [
-      ["Select", "Look the words up (double-click a word, or drag over a phrase)"],
+      ["Select", "Look the words up (click a word, or drag over a phrase)"],
       ["A", "Add to My words"],
       ["Esc", "Close the card"],
     ],

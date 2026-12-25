@@ -10,8 +10,8 @@ import { saveWordFrom, SETTINGS_AI, useAi } from "../lib/ai";
 import { AiProblemLine, AiSource, AskPanel, ReasonTag } from "../components/Ask";
 import { useMeaningLanguage } from "../lib/words";
 import { Icon } from "../components/Icon";
-import { LookupCard, type Selection } from "../components/LookupCard";
-import { IndexedText, MarkedText, selectedWords } from "../components/Marks";
+import { LookupCard, samePick, type Selection } from "../components/LookupCard";
+import { IndexedText, MarkedText, pickedWords } from "../components/Marks";
 import { Kbd, Page } from "../components/Shell";
 import { aiProblem, backend, on, type AiProblem, type AiStatus, type Answer, type EpisodeReview, type Item, type ReviewPattern, type Sentence, type Session, type Summary } from "../lib/backend";
 import { dictationPath, percent, useDictationSettings } from "../lib/dictation";
@@ -131,17 +131,18 @@ export function Review({
     setFilter("mistakes");
     window.requestAnimationFrame(() => document.getElementById(`review-row-${n - 1}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
   };
-  // Selecting words (a double-click, or a drag) looks them up, as on the Listen page.
+  // Picking words (a click, or a drag across a phrase) looks them up, as on the Listen page.
   const onSelect = (i: number, e: MouseEvent<HTMLElement>) => {
-    const root = e.currentTarget;
+    const { currentTarget: root, target } = e;
     window.setTimeout(() => {
-      const range = selectedWords(root);
+      const range = pickedWords(root, target);
       const r = window.getSelection()?.rangeCount ? window.getSelection()?.getRangeAt(0) : null;
       if (!range || !r) return;
       const text = answers.get(i)?.original ?? sentences[i]?.text ?? "";
       const words = text.split(/\s+/).filter(Boolean);
       setTouched(i);
-      setLookup({ itemId: item.id, idx: i, from: range[0], to: range[1], text: words.slice(range[0], range[1] + 1).join(" "), typed: answers.get(i)?.typed ?? "", sentence: text, rect: r.getBoundingClientRect() });
+      const picked = { itemId: item.id, idx: i, from: range[0], to: range[1], text: words.slice(range[0], range[1] + 1).join(" "), typed: answers.get(i)?.typed ?? "", sentence: text, rect: r.getBoundingClientRect() };
+      setLookup((open) => (samePick(open, picked) ? open : picked));
     }, 0);
   };
 

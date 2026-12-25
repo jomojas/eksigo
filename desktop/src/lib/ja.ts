@@ -812,7 +812,7 @@ export const ja: Record<string, string> = {
   "Replay the sentence": "文をもう一度再生",
   "Look the words up (in a shown sentence)": "単語を調べる（表示した文で）",
   "Review and looking up": "振り返りと単語の検索",
-  "Look the words up (double-click a word, or drag over a phrase)": "単語を調べる（単語をダブルクリック、またはフレーズをドラッグ）",
+  "Look the words up (click a word, or drag over a phrase)": "単語を調べる（単語をクリック、またはフレーズをドラッグ）",
   "Close the card": "カードを閉じる",
   "Word practice": "単語の練習",
   "Practise (on My words)": "練習（マイ単語で）",
@@ -910,7 +910,7 @@ export const ja: Record<string, string> = {
   "Show this subtitle": "この字幕を表示",
   "Press S to show": "S で表示",
   "More sentences arrive as the video is transcribed.": "動画の文字起こしが進むと、さらに文が追加されます。",
-  "Show a subtitle, then double-click a word or drag across a phrase, on the video or in the sentences below, to see its meaning and save it to My words. The video pauses when your mouse stays on the subtitle for a second, and carries on when you move away.": "字幕を表示し、動画の上か下の文で単語をダブルクリック、またはフレーズをドラッグすると、意味を見てマイ単語に保存できます。マウスを字幕の上に1秒置くと動画が止まり、離れると続きます。",
+  "Show a subtitle, then click a word or drag across a phrase, on the video or in the sentences below, to see its meaning and save it to My words. The video pauses when your mouse stays on the subtitle for a second, and carries on when you move away.": "字幕を表示し、動画の上か下の文で単語をクリック、またはフレーズをドラッグすると、意味を見てマイ単語に保存できます。マウスを字幕の上に1秒置くと動画が止まり、離れると続きます。",
   "Saved while watching": "視聴中に保存",
   "Watched today": "今日の視聴時間",
   "This video can't be played on this computer.": "この動画はこのコンピュータでは再生できません。",
@@ -937,7 +937,7 @@ export const ja: Record<string, string> = {
   "Subtitles file": "字幕ファイル",
   "From an AI answer": "AI の回答から",
   "Read by your computer's voice: from an AI answer": "コンピュータの音声で読み上げ：AI の回答から",
-  "Double-click an English word in an answer, or drag across a phrase, to see its meaning and save it to My words.": "回答の英単語をダブルクリックするか、フレーズをドラッグすると、意味を確認してマイ単語に追加できます。",
+  "Click an English word in an answer, or drag across a phrase, to see its meaning and save it to My words.": "回答の英単語をクリックするか、フレーズをドラッグすると、意味を確認してマイ単語に追加できます。",
 
   // Speak (designs D21–D25)
   "In dictation, {when}": "ディクテーションで、{when}",
