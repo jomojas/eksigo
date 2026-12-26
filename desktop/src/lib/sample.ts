@@ -516,6 +516,8 @@ const speakTitles = ["Why we all think we sleep badly", "What happens in the fir
 let speakSplit = false;
 const speakTries: SpeakTry[] = [];
 let recordTimer: number | null = null;
+let voiceTimer = 0;
+let voiceModel = false;
 let recording = { ms: 0, paused: false, itemId: 0, part: 0, expressions: null as SpeakExpression[] | null };
 
 function speakPartsOf(itemId: number): SpeakParts {
@@ -569,6 +571,38 @@ export const speakSample = {
     await new Promise((r) => setTimeout(r, 1200));
     return sampleExpressions;
   },
+  voiceReady: () => voiceModel,
+  voicePrepare(): Promise<void> {
+    const total = 190_085_487;
+    let received = 0;
+    return new Promise((done) => {
+      const timer = window.setInterval(() => {
+        received = Math.min(total, received + total / 8);
+        voiceModel = received >= total;
+        emit("model-download", { id: "small", received, total, state: voiceModel ? "done" : "downloading", error: null });
+        if (!voiceModel) return;
+        window.clearInterval(timer);
+        done();
+      }, 250);
+    });
+  },
+  voiceStart() {
+    let ms = 0;
+    window.clearInterval(voiceTimer);
+    voiceTimer = window.setInterval(() => {
+      ms += 100;
+      emit("voice-question", { ms, level: Math.random() * 0.5, paused: false, silent: false, failed: false });
+    }, 100);
+  },
+  async voiceStop(): Promise<string> {
+    window.clearInterval(voiceTimer);
+    await new Promise((r) => setTimeout(r, 700));
+    return "Can I use it with people too?";
+  },
+  voiceCancel() {
+    window.clearInterval(voiceTimer);
+  },
+
   recordStart(itemId: number, part: number, expressions: SpeakExpression[] | null) {
     recording = { ms: 0, paused: false, itemId, part, expressions };
     if (recordTimer) window.clearInterval(recordTimer);

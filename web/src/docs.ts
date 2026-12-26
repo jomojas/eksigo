@@ -13,7 +13,7 @@ export type DocName = "privacy" | "terms" | "support";
 
 const privacyEn: Doc = {
   title: "Privacy policy",
-  updated: "Last updated: 16 December 2026",
+  updated: "Last updated: 26 December 2026",
   intro:
     "In short: Eksigo runs on your computer and your phone. Your audio, transcripts and practice stay on your devices. An account is optional. So is the AI, which gets text, never your recordings. No ads, no tracking, no data sold.",
   sections: [
@@ -40,7 +40,7 @@ const privacyEn: Doc = {
     {
       h: "4. AI",
       p: [
-        "AI features are optional and only in the computer app. They send text, never your recordings: the sentence or word you ask about and the sentences around it, what you typed, an episode's transcript (for Speak), and what you said once it's written down (for Speak and Real Talk). Who gets it depends on the AI you pick in Settings › AI:",
+        "AI features are optional and only in the computer app. They send text, never your recordings: the sentence or word you ask about and the sentences around it, what you typed, an episode's transcript (for Speak), and what you said once it's written down (for Speak, Real Talk and questions you ask by voice). Who gets it depends on the AI you pick in Settings › AI:",
         [
           "ChatGPT: the text goes straight from your computer to OpenAI, under your own ChatGPT account and OpenAI's terms. Our server sees neither the text nor your sign-in, which is kept in the macOS Keychain or the Windows Credential Manager.",
           "Eksigo AI: the text goes through our server to DeepSeek, an AI company in China.",
@@ -113,7 +113,7 @@ const privacyEn: Doc = {
 
 const privacyZh: Doc = {
   title: "隐私政策",
-  updated: "更新日期：2026 年 12 月 16 日",
+  updated: "更新日期：2026 年 12 月 26 日",
   intro: "简单来说：Eksigo 在你的电脑和手机上运行。你的音频、文字稿和练习记录都保存在你的设备上。账户是可选的。AI 也是可选的，它只会收到文字，不会收到你的录音。我们不投放广告，不追踪你，也不出售任何数据。",
   sections: [
     {
@@ -135,7 +135,7 @@ const privacyZh: Doc = {
     {
       h: "4. AI",
       p: [
-        "AI 功能是可选的，只在电脑版 App 中提供。它只发送文字，从不发送你的录音：你问到的句子或单词和前后几句、你打的内容、单集的文字稿（用于口述），以及你说的话转成的文字（用于口述和实战对话）。谁会收到这些文字，取决于你在「设置 › AI」里选择的 AI：",
+        "AI 功能是可选的，只在电脑版 App 中提供。它只发送文字，从不发送你的录音：你问到的句子或单词和前后几句、你打的内容、单集的文字稿（用于口述），以及你说的话转成的文字（用于口述、实战对话和语音提问）。谁会收到这些文字，取决于你在「设置 › AI」里选择的 AI：",
         [
           "ChatGPT：文字从你的电脑直接发送给 OpenAI，使用你自己的 ChatGPT 账户，适用 OpenAI 的条款。我们的服务器看不到这些文字，也看不到你的登录信息；登录信息保存在 macOS 钥匙串或 Windows 凭据管理器中。",
           "Eksigo AI：文字经我们的服务器发送给中国的 AI 公司 DeepSeek。",

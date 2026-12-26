@@ -30,6 +30,7 @@ mod translate;
 mod tray;
 mod video_files;
 mod voice;
+mod voice_question;
 pub mod whisper;
 
 use std::{
@@ -403,6 +404,52 @@ async fn ai_ask(
 async fn ai_review(app: AppHandle, db: State<'_, Db>, lang: String, attempt_id: i64) -> Result<Option<ai::Review>, ai::AiError> {
     let r = ai::review(&db, &lang, attempt_id).await;
     ai_result(&app, &db, r)
+}
+
+// ---------- a question spoken to the AI (voice_question.rs) ----------
+
+/// Whether the model that writes spoken questions down is on this computer.
+#[tauri::command]
+fn voice_ready(app: AppHandle) -> CmdResult<bool> {
+    Ok(voice_question::model(&transcribe::model_dir(&app).map_err(err)?).is_some())
+}
+
+/// Downloads that model, once; progress arrives as `model-download` events.
+#[tauri::command]
+async fn voice_prepare(app: AppHandle) -> CmdResult<()> {
+    let dir = transcribe::model_dir(&app).map_err(err)?;
+    let m = models::QUESTIONS;
+    let a = app.clone();
+    let result = models::download(&dir, m, &AtomicBool::new(false), &move |p| drop(a.emit("model-download", p))).await;
+    if let Err(e) = &result {
+        let _ = app.emit("model-download", models::ModelProgress { id: m.id, received: 0, total: m.bytes, state: "failed", error: Some(format!("{e:#}")) });
+    }
+    result.map(|_| ()).map_err(err)
+}
+
+/// Turns the microphone on; how it goes arrives as `voice-question` events.
+#[tauri::command]
+async fn voice_start(app: AppHandle) -> CmdResult<()> {
+    let model = voice_question::model(&transcribe::model_dir(&app).map_err(err)?).ok_or_else(|| err("The speech model isn't on this computer yet."))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        // Nothing plays into the microphone.
+        app.state::<Player>().stop();
+        let a = app.clone();
+        app.state::<voice_question::VoiceQuestion>().start(model, move |s| drop(a.emit("voice-question", s))).map_err(err)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Turns the microphone off and returns what was said, written down on this computer; empty when nothing was.
+#[tauri::command]
+async fn voice_stop(app: AppHandle, lang: String, about: String) -> CmdResult<String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<voice_question::VoiceQuestion>().stop(&lang, &about).map_err(err)).await.map_err(err)?
+}
+
+#[tauri::command]
+fn voice_cancel(app: AppHandle) {
+    app.state::<voice_question::VoiceQuestion>().cancel();
 }
 
 // ---------- Speak (speak.rs, recorder.rs) ----------
@@ -1529,6 +1576,7 @@ pub fn run() {
             app.manage(ai::Connect::default());
             app.manage(recorder::Recorder::default());
             app.manage(Speaking::default());
+            app.manage(voice_question::VoiceQuestion::default());
             app.manage(speak::Submitting::default());
             app.manage(dictionary::Dictionaries::default());
             app.manage(TranslationDownload::default());
@@ -1581,6 +1629,9 @@ pub fn run() {
                 if let Some(done) = finish_speaking(window.app_handle()) {
                     let _ = window.emit("recording-finished", Finished::from(done));
                 }
+                // A question being spoken isn't asked.
+                window.state::<voice_question::VoiceQuestion>().cancel();
+                let _ = window.emit("voice-question-cancelled", ());
                 if tray::shown(window.app_handle()) {
                     api.prevent_close();
                     let _ = window.hide();
@@ -1621,6 +1672,11 @@ pub fn run() {
             speak_parts,
             speak_split,
             speak_expressions,
+            voice_ready,
+            voice_prepare,
+            voice_start,
+            voice_stop,
+            voice_cancel,
             speak_record_start,
             speak_record_pause,
             speak_record_stop,

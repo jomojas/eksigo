@@ -1276,4 +1276,13 @@ export const zh: Record<string, string> = {
   // The look-up card: the word as selected, and where its meanings come from
   "from “{word}”": "源自“{word}”",
   "Meanings: {source}": "释义来源：{source}",
+  // Asking by voice
+  "Ask by voice": "用语音提问",
+  "Your voice stays on this computer. Only its text is sent.": "你的声音只留在这台电脑上，只发送文字。",
+  "Writing it down…": "正在转成文字…",
+  "Getting voice questions ready. This is needed only once.": "正在准备语音提问，只需要这一次。",
+  "Ready. Click the microphone and ask.": "准备好了。点一下麦克风，然后提问。",
+  "Voice questions couldn't be set up. Check your connection, then try again.": "语音提问没能准备好。请检查网络，然后重试。",
+  "Nothing was heard. Click the microphone and try again.": "没有听到声音。点一下麦克风再试一次。",
+  "Two minutes is the longest. Check your question, then send it.": "最长两分钟。请检查你的问题，然后发送。",
 };

@@ -2181,6 +2181,32 @@ body.watch-full .statusbar {
 .ask-head .h2 {
   white-space: nowrap;
 }
+/* A question being spoken: how loud it is, or what the field is doing. */
+.ask-levels {
+  flex-grow: 1;
+  min-width: 0;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  overflow: hidden;
+}
+.ask-levels i {
+  flex: 1 1 0;
+  max-width: 4px;
+  min-width: 2px;
+  border-radius: 2px;
+  background: var(--primary);
+}
+.ask-voice {
+  flex-grow: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--ink-subtle);
+}
 .lookup-ask {
   height: 32px;
 }
