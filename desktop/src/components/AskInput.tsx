@@ -204,7 +204,9 @@ export function AskInput({
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    e.stopPropagation();
+    // Another field may still be writing its question down: a key is for the one being spoken in, and for one only.
+    if (speaker && speaker !== me) return;
+    e.stopImmediatePropagation();
     // A key held down is one press: it doesn't finish what it started.
     if (e.key === "Enter" && (e.repeat || e.shiftKey)) return e.preventDefault();
     if (e.key === "Escape") {
