@@ -190,7 +190,8 @@ export function LookupCard({
     );
     grown.observe(el);
     return () => grown.disconnect();
-  }, [docked]);
+    // Another card takes this one's place while `inner` is open, and it comes back as a new element.
+  }, [docked, !!inner]);
 
   const save = async () => {
     if (!result || savedId) return;
@@ -234,6 +235,8 @@ export function LookupCard({
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e) => {
     if (inner || speaking.current) return;
+    // Esc closes the list of a Chinese, Japanese or Korean keyboard, not the card. WebKit says so only with 229.
+    if (e.isComposing || e.keyCode === 229) return;
     const typing = (e.target as HTMLElement | null)?.closest?.("input, textarea");
     if (e.key === "Escape") {
       e.preventDefault();

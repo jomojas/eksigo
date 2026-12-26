@@ -24,7 +24,7 @@ use crate::{
     models,
     realtalk::{self, Backlog, Pieces, WhisperEar},
     realtalk_feedback::{self, Sending},
-    recorder::{self, Recorder},
+    recorder::{self, Private, Recorder},
     transcribe, tray,
 };
 
@@ -342,6 +342,7 @@ pub fn start(app: &AppHandle) -> Result<(), Blocked> {
             })?;
             Ok(Box::new(p) as Box<dyn recorder::Output>)
         },
+        None,
         move |s| *note.lock().unwrap() = s,
     );
     if let Err(e) = started {
@@ -366,7 +367,8 @@ fn watch(app: AppHandle, id: i64, status: Arc<Mutex<recorder::Status>>) {
             return;
         }
         let s = status.lock().unwrap().clone();
-        stalled = if !s.paused && s.ms == last_ms { stalled + 1 } else { 0 };
+        // A question spoken to the AI is left out: the length stands still meanwhile.
+        stalled = if !s.paused && !Private::now() && s.ms == last_ms { stalled + 1 } else { 0 };
         last_ms = s.ms;
         let why = if s.ms >= realtalk::LONGEST_MS {
             Some(Why::Longest)

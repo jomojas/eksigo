@@ -202,7 +202,8 @@ impl Engine {
         p.set_print_timestamps(false);
         p.set_suppress_nst(true);
         if !prompt.is_empty() {
-            p.set_initial_prompt(prompt);
+            // Whisper can't be given a zero character, which a subtitle file may hold.
+            p.set_initial_prompt(&prompt.replace('\0', " "));
         }
         state.full(p, samples).map_err(|e| anyhow!("transcribing: {e}"))?;
         // As bytes first: a character can be split between two segments.
