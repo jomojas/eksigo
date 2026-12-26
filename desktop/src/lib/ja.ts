@@ -1187,6 +1187,8 @@ export const ja: Record<string, string> = {
   "Meanings: {source}": "意味の出典：{source}",
   // Asking by voice
   "Ask by voice": "声で質問",
+  "Read it before you send it": "送信する前に確認",
+  "Send now": "すぐに送信",
   "Your voice stays on this computer. Only its text is sent.": "声はこのコンピュータから出ません。送られるのは文字だけです。",
   "Writing it down…": "文字にしています…",
   "Getting voice questions ready. This is needed only once.": "音声での質問を準備しています。必要なのは初回だけです。",

@@ -178,6 +178,19 @@ export function LookupCard({
     const left = Math.min(Math.max(12, sel.rect.left), window.innerWidth - WIDTH - 12);
     setPos({ top, left });
   }, [sel.rect, result, error, docked, machine, talk.length, !!asking]);
+  // It moves up when an answer or a question makes it higher than the room below.
+  useEffect(() => {
+    const el = card.current;
+    if (docked || !el) return;
+    const grown = new ResizeObserver(() =>
+      setPos((p) => {
+        const top = Math.max(12, Math.min(p.top, window.innerHeight - 12 - el.offsetHeight));
+        return top === p.top ? p : { ...p, top };
+      }),
+    );
+    grown.observe(el);
+    return () => grown.disconnect();
+  }, [docked]);
 
   const save = async () => {
     if (!result || savedId) return;

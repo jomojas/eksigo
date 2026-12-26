@@ -1,8 +1,8 @@
 // The field for a question to the AI, typed or spoken: under a sentence and in the word card. The microphone writes
-// what the learner says down on this computer (voice_question.rs in the Rust core), then it's sent like a typed
-// question.
+// what the learner says down on this computer (voice_question.rs in the Rust core). The words land in the field, to be
+// read and changed before they're sent, or are sent at once.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { backend, on, QUESTIONS_MODEL, type RecordingStatus } from "../lib/backend";
 import { bytes, clock } from "../lib/format";
 import { t } from "../lib/i18n";
@@ -10,7 +10,7 @@ import { useMeaningLanguage } from "../lib/words";
 import { Icon } from "./Icon";
 import { Kbd } from "./Shell";
 
-/** A question takes no longer than this. Whoever left the microphone on sees what it heard before it's sent. */
+/** A question takes no longer than this: then what was said waits in the field, like after Done. */
 const LONGEST_MS = 120_000;
 const LEVELS = 24;
 const QUIET: RecordingStatus = { ms: 0, level: 0, paused: false, silent: false, failed: false };
@@ -49,8 +49,8 @@ export function AskInput({
   const [levels, setLevels] = useState<number[]>([]);
   const [got, setGot] = useState<{ received: number; total: number } | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const field = useRef<HTMLInputElement>(null);
-  const sendButton = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const doneButton = useRef<HTMLButtonElement>(null);
   /** Each use of the microphone has its number: what comes back for one that was cancelled is dropped. */
   const turn = useRef(0);
   const live = useRef<Phase>("typing");
@@ -119,7 +119,8 @@ export function AskInput({
     type();
   };
 
-  const finish = async (sendIt: boolean) => {
+  /** The microphone turns off and the words are written into the field, or sent at once. */
+  const finish = async (sendIt: boolean, why: string | null = null) => {
     if (live.current !== "on") return;
     live.current = "writing";
     const mine = turn.current;
@@ -134,7 +135,7 @@ export function AskInput({
         send(question);
       } else {
         setText(question);
-        type(sendIt ? null : t("Two minutes is the longest. Check your question, then send it."));
+        type(why);
       }
     } catch (e) {
       if (turn.current === mine) type(String(e));
@@ -159,11 +160,11 @@ export function AskInput({
   }, [phase]);
   const tooLong = phase === "on" && status.ms >= LONGEST_MS;
   useEffect(() => {
-    if (tooLong) finish(false);
+    if (tooLong) finish(false, t("Two minutes is the longest. Check your question, then send it."));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tooLong]);
 
-  // While the learner speaks, Enter sends and Esc cancels; the page's own keys (Space, R, A …) wait.
+  // While the learner speaks, Enter is Done (Enter again sends) and Esc cancels; the page's own keys (Space, R, A …) wait.
   const speaking = phase === "starting" || phase === "on" || phase === "writing";
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e) => {
@@ -174,7 +175,7 @@ export function AskInput({
       cancel();
     } else if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) {
       e.preventDefault();
-      finish(true);
+      finish(false);
     }
   };
   useEffect(() => {
@@ -189,9 +190,15 @@ export function AskInput({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [speaking]);
   const before = useRef<Phase>("typing");
-  useEffect(() => {
-    if (phase === "on") sendButton.current?.focus();
-    if (phase === "typing" && before.current !== "typing") field.current?.focus();
+  useLayoutEffect(() => {
+    if (phase === "on") doneButton.current?.focus();
+    const f = field.current;
+    if (phase === "typing" && before.current !== "typing" && f) {
+      // The cursor goes behind the words, ready to change them or to add some.
+      f.focus();
+      f.setSelectionRange(f.value.length, f.value.length);
+      f.scrollTop = f.scrollHeight;
+    }
     before.current = phase;
   }, [phase]);
 
@@ -217,28 +224,39 @@ export function AskInput({
       >
         {phase === "typing" ? (
           <>
-            <input
-              ref={field}
-              type="text"
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape" && onEscape) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onEscape();
-                }
-              }}
-              placeholder={placeholder}
-              aria-label={label}
-            />
-            {!small && text.trim() && <Kbd keys="Enter" />}
-            <button type="button" className="btn btn-sm btn-ghost" style={{ height, padding: "0 6px" }} aria-label={t("Ask by voice")} title={t("Ask by voice")} disabled={busy} onClick={speak}>
-              <Icon name="podcasts" size={14} stroke={1.8} />
-            </button>
-            <button type="submit" className={small ? "btn btn-sm btn-ghost" : "btn btn-sm btn-primary"} style={{ height, padding: small ? "0 6px" : "0 8px" }} aria-label={t("Send")} disabled={!text.trim() || busy}>
-              {sendIcon}
-            </button>
+            {/* As high as its text, and the buttons go below when they'd squeeze it (app.css): a spoken question is often
+                longer than one line. */}
+            <span className="ask-text" data-text={text}>
+              <textarea
+                ref={field}
+                rows={1}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  // Enter and Esc that belong to the Chinese, Japanese or Korean keyboard. WebKit says so only with 229.
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    send(text);
+                  } else if (e.key === "Escape" && onEscape) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onEscape();
+                  }
+                }}
+                placeholder={placeholder}
+                aria-label={label}
+              />
+            </span>
+            <span className="ask-buttons">
+              {!small && text.trim() && <Kbd keys="Enter" />}
+              <button type="button" className="btn btn-sm btn-ghost" style={{ height, padding: "0 6px" }} aria-label={t("Ask by voice")} title={t("Ask by voice")} disabled={busy} onClick={speak}>
+                <Icon name="podcasts" size={14} stroke={1.8} />
+              </button>
+              <button type="submit" className={small ? "btn btn-sm btn-ghost" : "btn btn-sm btn-primary"} style={{ height, padding: small ? "0 6px" : "0 8px" }} aria-label={t("Send")} disabled={!text.trim() || busy}>
+                {sendIcon}
+              </button>
+            </span>
           </>
         ) : (
           <>
@@ -247,7 +265,7 @@ export function AskInput({
                 {phase === "writing" ? t("Writing it down…") : got ? `${bytes(got.received)} / ${bytes(got.total)}` : "…"}
               </span>
             ) : (
-              <>
+              <span className="ask-meter">
                 <span className="sp-recdot" role="img" aria-label={t("Recording")} />
                 <span className="ask-levels" aria-hidden="true">
                   {[...Array(Math.max(0, LEVELS - levels.length)).fill(0), ...levels].map((l, i) => (
@@ -257,16 +275,23 @@ export function AskInput({
                 <span className="mono" style={{ fontSize: 12, color: "var(--ink-subtle)" }} role="timer" aria-live="off">
                   {clock(status.ms / 1000)}
                 </span>
-              </>
+              </span>
             )}
-            <button type="button" className="btn btn-sm btn-ghost" style={{ height, padding: "0 6px" }} aria-label={t("Cancel")} title={t("Cancel")} onClick={cancel}>
-              <Icon name="x" size={13} />
-            </button>
-            {(phase === "on" || phase === "starting") && (
-              <button ref={sendButton} type="button" className="btn btn-sm btn-primary" style={{ height, padding: "0 8px" }} aria-label={t("Send")} title={t("Send")} disabled={phase !== "on"} onClick={() => finish(true)}>
-                {sendIcon}
+            <span className="ask-buttons">
+              <button type="button" className="btn btn-sm btn-ghost" style={{ height, padding: "0 6px" }} aria-label={t("Cancel")} title={t("Cancel")} onClick={cancel}>
+                <Icon name="x" size={13} />
               </button>
-            )}
+              {(phase === "on" || phase === "starting") && (
+                <>
+                  <button ref={doneButton} type="button" className="btn btn-sm btn-primary" style={{ height, padding: "0 10px" }} title={t("Read it before you send it")} disabled={phase !== "on"} onClick={() => finish(false)}>
+                    {t("Done")}
+                  </button>
+                  <button type="button" className="btn btn-sm btn-ghost" style={{ height, padding: "0 6px" }} aria-label={t("Send now")} title={t("Send now")} disabled={phase !== "on"} onClick={() => finish(true)}>
+                    {sendIcon}
+                  </button>
+                </>
+              )}
+            </span>
           </>
         )}
       </form>

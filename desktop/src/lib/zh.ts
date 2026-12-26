@@ -1278,6 +1278,8 @@ export const zh: Record<string, string> = {
   "Meanings: {source}": "释义来源：{source}",
   // Asking by voice
   "Ask by voice": "用语音提问",
+  "Read it before you send it": "先看一看再发送",
+  "Send now": "直接发送",
   "Your voice stays on this computer. Only its text is sent.": "你的声音只留在这台电脑上，只发送文字。",
   "Writing it down…": "正在转成文字…",
   "Getting voice questions ready. This is needed only once.": "正在准备语音提问，只需要这一次。",

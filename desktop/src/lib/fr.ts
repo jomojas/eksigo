@@ -1187,6 +1187,8 @@ export const fr: Record<string, string> = {
   "Meanings: {source}": "Sens : {source}",
   // Asking by voice
   "Ask by voice": "Demander à voix haute",
+  "Read it before you send it": "Relisez avant d’envoyer",
+  "Send now": "Envoyer maintenant",
   "Your voice stays on this computer. Only its text is sent.": "Votre voix reste sur cet ordinateur. Seul le texte est envoyé.",
   "Writing it down…": "Transcription…",
   "Getting voice questions ready. This is needed only once.": "Préparation des questions vocales. Une seule fois suffit.",

@@ -1187,6 +1187,8 @@ export const ko: Record<string, string> = {
   "Meanings: {source}": "뜻 출처: {source}",
   // Asking by voice
   "Ask by voice": "음성으로 질문하기",
+  "Read it before you send it": "보내기 전에 확인하기",
+  "Send now": "바로 보내기",
   "Your voice stays on this computer. Only its text is sent.": "목소리는 이 컴퓨터에만 있습니다. 텍스트만 전송됩니다.",
   "Writing it down…": "글로 옮기는 중…",
   "Getting voice questions ready. This is needed only once.": "음성 질문을 준비하고 있습니다. 처음 한 번만 필요합니다.",

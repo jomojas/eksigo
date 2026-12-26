@@ -2155,10 +2155,11 @@ body.watch-full .statusbar {
 }
 .ask-field {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  height: 36px;
-  padding: 0 5px 0 12px;
+  gap: 0 8px;
+  min-height: 36px;
+  padding: 4px 5px 4px 12px;
   border: 1px solid var(--hairline-strong);
   border-radius: 9px;
   background: var(--canvas);
@@ -2166,22 +2167,65 @@ body.watch-full .statusbar {
 .ask-field:focus-within {
   border-color: var(--primary);
 }
-.ask-field input {
-  flex-grow: 1;
+/* The field grows with its text, up to eight lines: an unseen copy of the text holds the place open (`field-sizing`
+   needs macOS 26). The copy's width also moves the buttons below a text that doesn't fit beside them. */
+.ask-text {
+  flex: 1 1 auto;
   min-width: 0;
+  max-width: 100%;
+  display: grid;
+}
+.ask-text::after,
+.ask-field textarea {
+  grid-area: 1 / 1;
+  min-width: 0;
+  margin: 0;
+  padding: 4px 0;
   border: none;
+  font: 400 13px/18px var(--font-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ask-text::after {
+  content: attr(data-text) " ";
+  max-height: 152px;
+  overflow: hidden;
+  visibility: hidden;
+}
+.ask-field textarea {
+  width: 0;
+  min-width: 100%;
+  height: 100%;
+  min-height: 26px;
   outline: none;
+  resize: none;
   background: transparent;
-  font: 400 13px/1 var(--font-text);
   color: var(--ink);
 }
-.ask-field input:focus-visible {
+.ask-field textarea:focus-visible {
   box-shadow: none;
+}
+.ask-field textarea::placeholder {
+  white-space: nowrap;
+}
+.ask-buttons {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
 }
 .ask-head .h2 {
   white-space: nowrap;
 }
-/* A question being spoken: how loud it is, or what the field is doing. */
+/* A question being spoken: how loud it is and how long, or what the field is doing. */
+.ask-meter {
+  flex: 1 1 150px;
+  min-width: 0;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .ask-levels {
   flex-grow: 1;
   min-width: 0;
@@ -2208,7 +2252,8 @@ body.watch-full .statusbar {
   color: var(--ink-subtle);
 }
 .lookup-ask {
-  height: 32px;
+  min-height: 32px;
+  padding-block: 2px;
 }
 .caret {
   display: inline-block;
