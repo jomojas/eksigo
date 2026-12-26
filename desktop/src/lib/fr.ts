@@ -1185,4 +1185,15 @@ export const fr: Record<string, string> = {
   // The look-up card: the word as selected, and where its meanings come from
   "from “{word}”": "de « {word} »",
   "Meanings: {source}": "Sens : {source}",
+  // Asking by voice
+  "Ask by voice": "Demander à voix haute",
+  "Read it before you send it": "Relisez avant d’envoyer",
+  "Send now": "Envoyer maintenant",
+  "Your voice stays on this computer. Only its text is sent.": "Votre voix reste sur cet ordinateur. Seul le texte est envoyé.",
+  "Writing it down…": "Transcription…",
+  "Getting voice questions ready. This is needed only once.": "Préparation des questions vocales. Une seule fois suffit.",
+  "Ready. Click the microphone and ask.": "C’est prêt. Cliquez sur le micro et posez votre question.",
+  "Voice questions couldn't be set up. Check your connection, then try again.": "Les questions vocales n’ont pas pu être préparées. Vérifiez votre connexion, puis réessayez.",
+  "Nothing was heard. Click the microphone and try again.": "Rien n’a été entendu. Cliquez sur le micro et réessayez.",
+  "Two minutes is the longest. Check your question, then send it.": "Deux minutes au maximum. Vérifiez votre question, puis envoyez-la.",
 };

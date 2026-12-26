@@ -1185,4 +1185,15 @@ export const ja: Record<string, string> = {
   // The look-up card: the word as selected, and where its meanings come from
   "from “{word}”": "「{word}」の原形",
   "Meanings: {source}": "意味の出典：{source}",
+  // Asking by voice
+  "Ask by voice": "声で質問",
+  "Read it before you send it": "送信する前に確認",
+  "Send now": "すぐに送信",
+  "Your voice stays on this computer. Only its text is sent.": "声はこのコンピュータから出ません。送られるのは文字だけです。",
+  "Writing it down…": "文字にしています…",
+  "Getting voice questions ready. This is needed only once.": "音声での質問を準備しています。必要なのは初回だけです。",
+  "Ready. Click the microphone and ask.": "準備ができました。マイクをクリックして質問してください。",
+  "Voice questions couldn't be set up. Check your connection, then try again.": "音声での質問を準備できませんでした。接続を確認して、もう一度お試しください。",
+  "Nothing was heard. Click the microphone and try again.": "何も聞こえませんでした。マイクをクリックして、もう一度お試しください。",
+  "Two minutes is the longest. Check your question, then send it.": "最長は2分です。質問を確認してから送信してください。",
 };

@@ -8,9 +8,9 @@ import { useNavigate } from "react-router";
 import { chatGptCanFillIn, chooseAi, canUpgrade, limitOver, problemText, saveWordFrom, SETTINGS_AI, SETTINGS_PLANS, useAi } from "../lib/ai";
 import { aiProblem, backend, type AiMessage, type AiProblem, type AiStatus, type Reason, type WhyItem } from "../lib/backend";
 import { useMeaningLanguage } from "../lib/words";
+import { AskInput } from "./AskInput";
 import { Icon, type IconName } from "./Icon";
 import { LookupCard, type Selection } from "./LookupCard";
-import { Kbd } from "./Shell";
 import { t } from "../lib/i18n";
 
 export const REASONS: Record<Reason, { label: string; many: string; icon: IconName | null }> = {
@@ -252,8 +252,6 @@ export function AskPanel({
   const navigate = useNavigate();
   const [messages, setMessages] = useState<AiMessage[] | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
-  const [input, setInput] = useState("");
-  const field = useRef<HTMLInputElement>(null);
   const thread = useRef<HTMLDivElement>(null);
   // Words looked up in an answer: the card floats over the conversation, which stays as it was.
   const [pick, setPick] = useState<Selection | null>(null);
@@ -285,10 +283,6 @@ export function AskPanel({
     };
   }, [itemId, attemptId, idx]);
 
-  useEffect(() => {
-    field.current?.focus();
-  }, []);
-
   // The newest at the bottom stays in view while it's written.
   useEffect(() => {
     const t = thread.current;
@@ -298,7 +292,6 @@ export function AskPanel({
   const send = (question: string, why: boolean) => {
     const q = question.trim();
     if ((!q && !why) || (pending && !pending.problem)) return;
-    setInput("");
     setPending({ question: why ? WHY : q, why, text: "", problem: null });
     backend
       .aiAsk(lang, itemId, attemptId, idx, q, why, (t) => setPending((p) => (p ? { ...p, text: p.text + t } : p)))
@@ -394,33 +387,15 @@ export function AskPanel({
             ))}
           </div>
         )}
-        <form
-          className="ask-field"
-          onSubmit={(e) => {
-            e.preventDefault();
-            send(input, false);
-          }}
-        >
-          <input
-            ref={field}
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                e.preventDefault();
-                e.stopPropagation();
-                onClose();
-              }
-            }}
-            placeholder={t(messages?.length ? "Ask a follow-up…" : "Ask about this sentence…")}
-            aria-label={label}
-          />
-          {!docked && <Kbd keys="Enter" />}
-          <button type="submit" className="btn btn-sm btn-primary" style={{ height: 26, padding: "0 8px" }} aria-label={t("Send")} disabled={!input.trim() || busy}>
-            <Icon name="send" size={12} stroke={2} />
-          </button>
-        </form>
+        <AskInput
+          about={sentence}
+          placeholder={t(messages?.length ? "Ask a follow-up…" : "Ask about this sentence…")}
+          label={label}
+          busy={busy}
+          onSend={(q) => send(q, false)}
+          onEscape={onClose}
+          autoFocus
+        />
       </div>
       {pick && createPortal(<LookupCard key={`${pick.sentence}|${pick.text}`} sel={pick} path={null} onClose={closePick} />, document.body)}
     </div>

@@ -11,6 +11,7 @@ import { SETTINGS_AI, useAi } from "../lib/ai";
 import { usePlayer } from "../lib/playback";
 import { useActivity } from "../lib/transcripts";
 import { firstLine, speak, useMeaningLanguage } from "../lib/words";
+import { AskInput } from "./AskInput";
 import { AiProblemLine, AiSource, AnswerText, type AnswerPick } from "./Ask";
 import { Icon } from "./Icon";
 import { Kbd } from "./Shell";
@@ -91,8 +92,9 @@ export function LookupCard({
     return known ? [{ question: "", answer: known }] : [];
   });
   const [asking, setAsking] = useState<AskingWords | null>(null);
-  const [question, setQuestion] = useState("");
   const usingAi = !!ai?.using;
+  /** A question is being spoken: the keys are the field's (Esc stops only that). */
+  const speaking = useRef(false);
   const busy = !!asking && !asking.problem;
   // Another selection starts its own conversation; answers still coming for the last one are dropped.
   const generation = useRef(0);
@@ -105,14 +107,12 @@ export function LookupCard({
     const known = explained.get(key);
     setTalk(known ? [{ question: "", answer: known }] : []);
     setAsking(null);
-    setQuestion("");
   }, [key]);
 
   const ask = (q: string | null, again = false) => {
     if (!usingAi || (busy && !again) || (q === null && talk.length > 0)) return;
     const mine = generation.current;
     const mineToo = () => mine === generation.current;
-    setQuestion("");
     setAsking({ question: q ?? "", text: "", problem: null });
     backend.aiExplain(lang, sel.text, sel.sentence, talk, q, (t) => mineToo() && setAsking((a) => (a ? { ...a, text: a.text + t } : a))).then(
       (answer) => {
@@ -178,6 +178,19 @@ export function LookupCard({
     const left = Math.min(Math.max(12, sel.rect.left), window.innerWidth - WIDTH - 12);
     setPos({ top, left });
   }, [sel.rect, result, error, docked, machine, talk.length, !!asking]);
+  // It moves up when an answer or a question makes it higher than the room below.
+  useEffect(() => {
+    const el = card.current;
+    if (docked || !el) return;
+    const grown = new ResizeObserver(() =>
+      setPos((p) => {
+        const top = Math.max(12, Math.min(p.top, window.innerHeight - 12 - el.offsetHeight));
+        return top === p.top ? p : { ...p, top };
+      }),
+    );
+    grown.observe(el);
+    return () => grown.disconnect();
+  }, [docked]);
 
   const save = async () => {
     if (!result || savedId) return;
@@ -220,7 +233,7 @@ export function LookupCard({
   // A adds, E explains, Esc closes; typing in the note is left alone.
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e) => {
-    if (inner) return;
+    if (inner || speaking.current) return;
     const typing = (e.target as HTMLElement | null)?.closest?.("input, textarea");
     if (e.key === "Escape") {
       e.preventDefault();
@@ -410,18 +423,16 @@ export function LookupCard({
             </div>
           )}
           {talk.length > 0 && (
-            <form
-              className="ask-field lookup-ask"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (question.trim()) ask(question.trim());
-              }}
-            >
-              <input type="text" value={question} onChange={(e) => setQuestion(e.target.value)} placeholder={t("Ask about these words…")} aria-label={t("Ask about these words")} />
-              <button type="submit" className="btn btn-sm btn-ghost" style={{ height: 24, padding: "0 6px" }} aria-label={t("Send")} disabled={!question.trim() || busy}>
-                <Icon name="send" size={12} stroke={2} />
-              </button>
-            </form>
+            <AskInput
+              key={key}
+              about={`${sel.text}. ${sel.sentence}`}
+              placeholder={t("Ask about these words…")}
+              label={t("Ask about these words")}
+              busy={busy}
+              onSend={ask}
+              onVoice={(inUse) => (speaking.current = inUse)}
+              small
+            />
           )}
         </div>
       )}

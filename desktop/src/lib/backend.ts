@@ -39,6 +39,8 @@ export type TranslationModel = { id: string; name: string; bytes: number; instal
 /** `text` null: nothing to translate into (meanings in English). `missing`: the model isn't here yet. */
 export type Translation = { text: string | null; missing: boolean };
 export const isTranslationModel = (id: string) => id === "hy-mt-1.5" || id === "qwen-2.5";
+/** The model that writes spoken questions down (Rust: models.rs, `QUESTIONS`). */
+export const QUESTIONS_MODEL = "small";
 export type ModelProgress = { id: string; received: number; total: number; state: "downloading" | "done" | "failed" | "cancelled"; error: string | null };
 
 /** The optional account (account.rs). `provider`: "apple", "google", or "dev" for a development sign-in. */
@@ -638,6 +640,13 @@ export const backend = {
   speakSplit: (itemId: number) => call<SpeakParts>("speak_split", { itemId }, () => sample.speakSplit(itemId)),
   speakExpressions: (lang: string, itemId: number, part: number) =>
     call<SpeakExpression[]>("speak_expressions", { lang, itemId, part }, () => sample.speakExpressions(part)),
+  // A question spoken to the AI: `voiceStop` gives what was said ("" for nothing), written down on this computer.
+  voiceReady: () => call<boolean>("voice_ready", {}, () => sample.voiceReady()),
+  voicePrepare: () => call<void>("voice_prepare", {}, () => sample.voicePrepare()),
+  voiceStart: () => call<void>("voice_start", {}, () => sample.voiceStart()),
+  voiceStop: (lang: string, about: string) => call<string>("voice_stop", { lang, about }, () => sample.voiceStop()),
+  voiceCancel: () => call<void>("voice_cancel", {}, () => sample.voiceCancel()),
+
   recordStart: (itemId: number, part: number, expressions: SpeakExpression[] | null) =>
     call<void>("speak_record_start", { itemId, part, expressions }, () => sample.recordStart(itemId, part, expressions)),
   recordPause: (paused: boolean) => call<void>("speak_record_pause", { paused }, () => sample.recordPause(paused)),
@@ -788,6 +797,9 @@ type Events = {
   activity: null;
   heard: null;
   recording: RecordingStatus;
+  /** The microphone while a question is spoken; and it was turned off because the window was closed. */
+  "voice-question": RecordingStatus;
+  "voice-question-cancelled": null;
   /** The window was closed while Speak recorded: the recording was finished then. */
   "recording-finished": { kept: SpeakTry | null; error: string | null };
   /** Real Talk: the one being listened to, or null when it stops. */

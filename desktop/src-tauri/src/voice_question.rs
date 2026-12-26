@@ -1,0 +1,209 @@
+//! A question to the AI, spoken instead of typed (DESIGN.md, "What AI does"). The learner speaks, Whisper writes it
+//! down on this computer, and the text is asked like a typed question.
+//!
+//! - **Any language.** Questions come in English, in the learner's own language, or in both at once ("这里的 wear off
+//!   是什么意思？"), so this uses a multilingual model of its own, fetched the first time the microphone is used.
+//! - **A hint.** Whisper is shown the sentence the question is about: without it, English words inside another
+//!   language are misheard or left out.
+//! - **Nothing is kept.** The sound stays in memory, never on the disk, and is gone once it is written down.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    thread::JoinHandle,
+};
+
+use anyhow::{anyhow, Result};
+
+use crate::{
+    audio::WHISPER_RATE,
+    dictionary, models,
+    recorder::{Output, Recorder, Status},
+    transcribe::Engine,
+    voice,
+};
+
+/// No question is longer: the page finishes it at two minutes, and if it can't, no more is kept than this.
+const MOST_SAMPLES: usize = WHISPER_RATE as usize * 150;
+/// A language that is neither English nor the learner's own is believed only when it's this likely.
+const ANOTHER_LANGUAGE: f32 = 0.8;
+
+type Samples = Arc<Mutex<Vec<f32>>>;
+
+/// Keeps the sound in memory.
+struct Memory(Samples);
+
+impl Output for Memory {
+    fn write(&mut self, samples: &[f32]) -> Result<()> {
+        let mut kept = self.0.lock().unwrap();
+        let room = MOST_SAMPLES.saturating_sub(kept.len());
+        kept.extend_from_slice(&samples[..samples.len().min(room)]);
+        Ok(())
+    }
+
+    fn finish(self: Box<Self>) -> Result<i64> {
+        self.salvage()
+    }
+
+    fn discard(self: Box<Self>) {
+        self.0.lock().unwrap().clear();
+    }
+
+    fn salvage(self: Box<Self>) -> Result<i64> {
+        Ok(self.0.lock().unwrap().len() as i64 * 1000 / WHISPER_RATE as i64)
+    }
+}
+
+/// A question being spoken. The model is loaded meanwhile, so the text comes soon after the last word.
+struct Speaking {
+    samples: Samples,
+    engine: JoinHandle<Result<Engine>>,
+}
+
+#[derive(Default)]
+pub struct VoiceQuestion {
+    recorder: Recorder,
+    speaking: Mutex<Option<Speaking>>,
+}
+
+impl VoiceQuestion {
+    pub fn start(&self, model: PathBuf, on_status: impl Fn(Status) + Send + 'static) -> Result<()> {
+        let samples = Samples::default();
+        let kept = samples.clone();
+        self.recorder.start_into(PathBuf::new(), move || Ok(Box::new(Memory(kept)) as Box<dyn Output>), on_status)?;
+        let engine = std::thread::spawn(move || Engine::load(&model, models::QUESTIONS.id));
+        *self.speaking.lock().unwrap() = Some(Speaking { samples, engine });
+        Ok(())
+    }
+
+    /// Finishes, and returns what was said: empty when nothing was. `lang` is the learner's own language, `about` what
+    /// the question is about. Takes a second or so: run it off the main thread.
+    pub fn stop(&self, lang: &str, about: &str) -> Result<String> {
+        let speaking = self.speaking.lock().unwrap().take();
+        self.recorder.stop()?;
+        let Speaking { samples, engine } = speaking.ok_or_else(|| anyhow!("Nothing is being recorded."))?;
+        let samples = std::mem::take(&mut *samples.lock().unwrap());
+        // Silence isn't given to Whisper, which would make something up.
+        let Some(samples) = spoken(&samples) else { return Ok(String::new()) };
+        let engine = engine.join().map_err(|_| anyhow!("The speech model couldn't be loaded."))??;
+        write_down(&engine, samples, lang, about)
+    }
+
+    pub fn cancel(&self) {
+        self.recorder.cancel();
+        self.speaking.lock().unwrap().take();
+    }
+}
+
+/// From the first thing said to the last.
+fn spoken(samples: &[f32]) -> Option<&[f32]> {
+    let said = voice::utterances(samples);
+    let all = said.first()?.start..said.last()?.end;
+    Some(&samples[voice::with_margin(&all, samples.len())])
+}
+
+fn write_down(engine: &Engine, samples: &[f32], lang: &str, about: &str) -> Result<String> {
+    // Whisper takes nothing shorter than a second.
+    let mut samples = samples.to_vec();
+    samples.resize(samples.len().max(WHISPER_RATE as usize * 11 / 10), 0.0);
+    let mut state = engine.state()?;
+    let spoken_in = language(&engine.languages(&mut state, &samples)?, lang);
+    let mut text = engine.text(&mut state, &samples, &spoken_in, &hint(&spoken_in, about))?;
+    if repeats(&text, about) {
+        // Noise, for which Whisper says its hint back, or the learner really reading the sentence out.
+        text = engine.text(&mut state, &samples, &spoken_in, "")?;
+    }
+    Ok(if text.chars().any(char::is_alphanumeric) { text } else { String::new() })
+}
+
+/// The language to write down: English or the learner's own, unless it is clearly another one. A short question is
+/// easily taken for a language close to the one it's in.
+fn language(likely: &[(&'static str, f32)], own: &str) -> String {
+    let own = own.split(['-', '_']).next().unwrap_or("en").to_ascii_lowercase();
+    let of = |l: &str| likely.iter().find(|x| x.0 == l).map_or(0.0, |x| x.1);
+    match likely.iter().max_by(|a, b| a.1.total_cmp(&b.1)) {
+        Some(&(l, p)) if p >= ANOTHER_LANGUAGE => l.to_string(),
+        _ if of(&own) > of("en") => own,
+        _ => "en".to_string(),
+    }
+}
+
+/// What Whisper is shown before the question. For Chinese also a question in simplified characters, or it may write
+/// traditional ones.
+fn hint(lang: &str, about: &str) -> String {
+    let about: String = about.chars().take(600).collect();
+    if lang == "zh" { format!("这个词是什么意思？为什么这样说？{about}") } else { about }
+}
+
+/// Whether `text` is a stretch of `about`, four words or more.
+fn repeats(text: &str, about: &str) -> bool {
+    let (said, about) = (dictionary::tokens(text), dictionary::tokens(about));
+    said.len() >= 4 && about.windows(said.len()).any(|w| w == said.as_slice())
+}
+
+/// The model, if it is on this computer.
+pub fn model(dir: &Path) -> Option<PathBuf> {
+    models::installed(dir, models::QUESTIONS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn english_or_the_learners_own_language_unless_clearly_another() {
+        assert_eq!(language(&[("en", 0.5), ("cy", 0.3), ("zh", 0.1)], "zh"), "en");
+        assert_eq!(language(&[("en", 0.2), ("nn", 0.44), ("zh", 0.3)], "zh-CN"), "zh");
+        assert_eq!(language(&[("en", 0.05), ("gl", 0.6), ("es", 0.3)], "es"), "es");
+        assert_eq!(language(&[("en", 0.02), ("de", 0.95), ("es", 0.01)], "es"), "de");
+        assert_eq!(language(&[], "ja"), "en");
+    }
+
+    #[test]
+    fn the_hint_said_back_is_noticed() {
+        let about = "He was supposed to be here, but the effect will wear off after a while.";
+        assert!(repeats("He was supposed to be here, but the effect will wear off after a while.", about));
+        assert!(repeats("the effect will wear off", about));
+        assert!(!repeats("wear off", about), "asking about the words themselves");
+        assert!(!repeats("What does the effect will wear off mean?", about));
+        assert!(!repeats("", about));
+    }
+
+    #[test]
+    fn silence_is_nothing_said_and_the_ends_are_cut() {
+        assert!(spoken(&vec![0.0; 32_000]).is_none());
+        let mut s = vec![0.0f32; 48_000];
+        for (i, x) in s[16_000..32_000].iter_mut().enumerate() {
+            *x = (i as f32 * 0.2).sin() * 0.3;
+        }
+        let kept = spoken(&s).unwrap().len();
+        assert!((16_000..26_000).contains(&kept), "{kept}");
+    }
+
+    #[test]
+    fn a_forgotten_microphone_doesnt_fill_the_memory() {
+        let kept = Samples::default();
+        let mut m = Memory(kept.clone());
+        for _ in 0..200 {
+            m.write(&[0.1; WHISPER_RATE as usize]).unwrap();
+        }
+        assert_eq!(kept.lock().unwrap().len(), MOST_SAMPLES);
+        Box::new(m).discard();
+        assert!(kept.lock().unwrap().is_empty());
+    }
+
+    /// The real model on recordings: `EKSIGO_TEST_MODEL=… EKSIGO_TEST_WAVS=a.wav,b.wav EKSIGO_TEST_ABOUT=… cargo test
+    /// --release -- --ignored --nocapture writes_down_questions`.
+    #[test]
+    #[ignore = "needs the model and recordings"]
+    fn writes_down_questions() {
+        let env = |k: &str| std::env::var(k).unwrap();
+        let engine = Engine::load(Path::new(&env("EKSIGO_TEST_MODEL")), "test").unwrap();
+        for f in env("EKSIGO_TEST_WAVS").split(',') {
+            let samples = crate::audio::load_for_whisper(Path::new(f)).unwrap();
+            let t = std::time::Instant::now();
+            let text = spoken(&samples).map(|s| write_down(&engine, s, "zh", &env("EKSIGO_TEST_ABOUT")).unwrap());
+            println!("{f}: {text:?} in {:?}", t.elapsed());
+        }
+    }
+}

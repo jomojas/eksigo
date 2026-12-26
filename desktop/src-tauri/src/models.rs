@@ -68,6 +68,18 @@ pub const LANGUAGE: &Model = &Model {
     sources: WHISPER,
 };
 
+/// Writes down the questions spoken to the AI (voice_question.rs), in any language. Tested 2026-12-26 on spoken
+/// questions in six languages: the *base* one of the same kind misheard too much of them.
+pub const QUESTIONS: &Model = &Model {
+    id: "small",
+    name: "Spoken questions",
+    file: "ggml-small-q5_1.bin",
+    bytes: 190_085_487,
+    sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+    available: true,
+    sources: WHISPER,
+};
+
 const WHISPER: &[&str] = &[
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/",
     // A mirror that is reachable from mainland China, where huggingface.co is blocked.
@@ -101,7 +113,7 @@ pub const TRANSLATION: &[Model] = &[
 ];
 
 pub fn find(id: &str) -> Result<&'static Model> {
-    MODELS.iter().chain(TRANSLATION).chain([LANGUAGE]).find(|m| m.id == id).ok_or_else(|| anyhow!("unknown model {id}"))
+    MODELS.iter().chain(TRANSLATION).chain([LANGUAGE, QUESTIONS]).find(|m| m.id == id).ok_or_else(|| anyhow!("unknown model {id}"))
 }
 
 pub fn path(dir: &Path, m: &Model) -> PathBuf {
@@ -238,7 +250,8 @@ mod tests {
     fn the_language_model_is_multilingual_and_apart_from_the_speech_models() {
         assert_eq!(find("tiny").unwrap().file, "ggml-tiny.bin");
         assert_eq!(LANGUAGE.sha256.len(), 64);
-        assert!(MODELS.iter().all(|m| m.id != LANGUAGE.id), "never offered for transcribing");
+        assert_eq!(QUESTIONS.sha256.len(), 64);
+        assert!(MODELS.iter().all(|m| m.id != LANGUAGE.id && m.id != QUESTIONS.id), "never offered for transcribing");
     }
 
     #[test]

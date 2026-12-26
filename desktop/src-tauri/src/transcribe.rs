@@ -191,6 +191,28 @@ impl Engine {
         Ok(words)
     }
 
+    /// What is said in `samples`, as text in `lang`, without times. For a model that knows the language.
+    pub fn text(&self, state: &mut WhisperState, samples: &[f32], lang: &str, prompt: &str) -> Result<String> {
+        let mut p = FullParams::new(SamplingStrategy::BeamSearch { beam_size: 5, patience: -1.0 });
+        p.set_n_threads(self.threads);
+        p.set_language(Some(lang));
+        p.set_print_special(false);
+        p.set_print_progress(false);
+        p.set_print_realtime(false);
+        p.set_print_timestamps(false);
+        p.set_suppress_nst(true);
+        if !prompt.is_empty() {
+            p.set_initial_prompt(prompt);
+        }
+        state.full(p, samples).map_err(|e| anyhow!("transcribing: {e}"))?;
+        // As bytes first: a character can be split between two segments.
+        let mut out = Vec::new();
+        for seg in state.as_iter() {
+            out.extend_from_slice(seg.to_bytes().map_err(|e| anyhow!("transcribing: {e}"))?);
+        }
+        Ok(String::from_utf8_lossy(&out).trim().to_string())
+    }
+
     /// How likely each language is for what is said in `samples`. Needs a multilingual model: an English-only one
     /// can't tell languages apart.
     pub fn languages(&self, state: &mut WhisperState, samples: &[f32]) -> Result<Vec<(&'static str, f32)>> {
