@@ -12,6 +12,7 @@
 //!   one that was left behind (the page was loaded again).
 
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -81,12 +82,29 @@ struct Speaking {
     engine: Option<JoinHandle<Result<Engine>>>,
 }
 
+/// The questions that were cancelled: each by its own number (another one may still be being written down), or all up
+/// to a number when the window was closed.
+#[derive(Default)]
+struct Cancelled {
+    up_to: AtomicU64,
+    ids: Mutex<HashSet<u64>>,
+}
+
+impl Cancelled {
+    fn has(&self, id: u64) -> bool {
+        self.up_to.load(Ordering::SeqCst) >= id || self.ids.lock().unwrap().contains(&id)
+    }
+
+    fn add(&self, id: u64) {
+        self.ids.lock().unwrap().insert(id);
+    }
+}
+
 #[derive(Default)]
 pub struct VoiceQuestion {
     /// The last number given out.
     last: AtomicU64,
-    /// Questions up to this number are over.
-    cancelled: Arc<AtomicU64>,
+    cancelled: Arc<Cancelled>,
     speaking: Mutex<Option<Speaking>>,
 }
 
@@ -101,7 +119,7 @@ impl VoiceQuestion {
     }
 
     fn is_over(&self, id: u64) -> bool {
-        self.cancelled.load(Ordering::SeqCst) >= id
+        self.cancelled.has(id)
     }
 
     pub fn start(&self, id: u64, model: PathBuf, on_status: impl Fn(Status) + Send + 'static) -> Result<()> {
@@ -112,7 +130,7 @@ impl VoiceQuestion {
                 return Err(over());
             }
             if let Some(old) = speaking.take() {
-                self.cancelled.fetch_max(old.id, Ordering::SeqCst);
+                self.cancelled.add(old.id);
                 old.recorder.cancel();
             }
             *speaking = Some(Speaking { id, recorder: recorder.clone(), samples: samples.clone(), engine: None });
@@ -120,13 +138,13 @@ impl VoiceQuestion {
         let (before, during) = (self.cancelled.clone(), self.cancelled.clone());
         let open = move || {
             // Cancelled meanwhile: the microphone doesn't turn on.
-            if before.load(Ordering::SeqCst) >= id {
+            if before.has(id) {
                 return Err(over());
             }
             Ok(Box::new(Memory(samples, Some(Private::begin()))) as Box<dyn Output>)
         };
         let started = recorder.start_into(PathBuf::new(), open, Some(LONGEST), move |s| {
-            if during.load(Ordering::SeqCst) < id {
+            if !during.has(id) {
                 on_status(s);
             }
         });
@@ -162,15 +180,18 @@ impl VoiceQuestion {
 
     /// Ends question `id`, started or not yet.
     pub fn cancel(&self, id: u64) {
-        self.cancelled.fetch_max(id, Ordering::SeqCst);
-        if let Some(s) = self.speaking.lock().unwrap().take_if(|s| s.id <= id) {
+        self.cancelled.add(id);
+        if let Some(s) = self.speaking.lock().unwrap().take_if(|s| s.id == id) {
             s.recorder.cancel();
         }
     }
 
     /// Ends every question there is, also one that is about to start or being written down: the window was closed.
     pub fn cancel_all(&self) {
-        self.cancel(self.last.load(Ordering::SeqCst));
+        self.cancelled.up_to.fetch_max(self.last.load(Ordering::SeqCst), Ordering::SeqCst);
+        if let Some(s) = self.speaking.lock().unwrap().take_if(|s| self.is_over(s.id)) {
+            s.recorder.cancel();
+        }
     }
 }
 
@@ -296,6 +317,9 @@ mod tests {
         assert!(still());
         assert!(q.stop(old, "zh", "").is_err() && still(), "stopping the old one doesn't stop it either");
         assert!(q.start(old, PathBuf::new(), |_| ()).is_err() && still(), "nor does a late start");
+        let next = q.number();
+        q.cancel(next);
+        assert!(!q.is_over(new), "an older one may still be being written down");
         let next = q.number();
         q.cancel_all();
         assert!(!still());
