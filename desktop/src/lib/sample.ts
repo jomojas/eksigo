@@ -518,6 +518,7 @@ const speakTries: SpeakTry[] = [];
 let recordTimer: number | null = null;
 let voiceTimer = 0;
 let voiceModel = false;
+let voiceQuestions = 0;
 let recording = { ms: 0, paused: false, itemId: 0, part: 0, expressions: null as SpeakExpression[] | null };
 
 function speakPartsOf(itemId: number): SpeakParts {
@@ -571,7 +572,7 @@ export const speakSample = {
     await new Promise((r) => setTimeout(r, 1200));
     return sampleExpressions;
   },
-  voiceReady: () => voiceModel,
+  voiceReady: () => (voiceModel ? ++voiceQuestions : null),
   voicePrepare(): Promise<void> {
     const total = 190_085_487;
     let received = 0;

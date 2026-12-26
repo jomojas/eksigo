@@ -5,12 +5,21 @@
 //!   是什么意思？"), so this uses a multilingual model of its own, fetched the first time the microphone is used.
 //! - **A hint.** Whisper is shown the sentence the question is about: without it, English words inside another
 //!   language are misheard or left out.
-//! - **Nothing is kept.** The sound stays in memory, never on the disk, and is gone once it is written down.
+//! - **Nothing is kept.** The sound stays in memory, never on the disk, and is gone once it is written down. Real Talk,
+//!   when it listens at the same time, doesn't hear it (`Private`).
+//! - **Each question has a number and a recorder of its own.** Starting takes a moment, so a cancel can come before its
+//!   start or after the next question's: it ends its own question, and never a later one. A new question ends an older
+//!   one that was left behind (the page was loaded again).
 
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
     thread::JoinHandle,
+    time::Duration,
 };
 
 use anyhow::{anyhow, Result};
@@ -18,20 +27,22 @@ use anyhow::{anyhow, Result};
 use crate::{
     audio::WHISPER_RATE,
     dictionary, models,
-    recorder::{Output, Recorder, Status},
+    recorder::{Output, Private, Recorder, Status},
     transcribe::Engine,
     voice,
 };
 
-/// No question is longer: the page finishes it at two minutes, and if it can't, no more is kept than this.
+/// No question is longer: the microphone goes off, and the page writes down what was said.
+const LONGEST: Duration = Duration::from_secs(120);
+/// No more is kept than this.
 const MOST_SAMPLES: usize = WHISPER_RATE as usize * 150;
 /// A language that is neither English nor the learner's own is believed only when it's this likely.
 const ANOTHER_LANGUAGE: f32 = 0.8;
 
 type Samples = Arc<Mutex<Vec<f32>>>;
 
-/// Keeps the sound in memory.
-struct Memory(Samples);
+/// Keeps the sound in memory, and out of any other recording.
+struct Memory(Samples, Option<Private>);
 
 impl Output for Memory {
     fn write(&mut self, samples: &[f32]) -> Result<()> {
@@ -52,46 +63,135 @@ impl Output for Memory {
     fn salvage(self: Box<Self>) -> Result<i64> {
         Ok(self.0.lock().unwrap().len() as i64 * 1000 / WHISPER_RATE as i64)
     }
+
+    fn private(&self) -> bool {
+        true
+    }
+
+    fn microphone_off(&mut self) {
+        self.1 = None;
+    }
 }
 
-/// A question being spoken. The model is loaded meanwhile, so the text comes soon after the last word.
+/// A question being spoken.
 struct Speaking {
+    id: u64,
+    recorder: Arc<Recorder>,
     samples: Samples,
-    engine: JoinHandle<Result<Engine>>,
+    /// The model is loaded meanwhile, so the text comes soon after the last word. None until the microphone is on.
+    engine: Option<JoinHandle<Result<Engine>>>,
+}
+
+/// The questions that were cancelled: each by its own number (another one may still be being written down), or all up
+/// to a number when the window was closed.
+#[derive(Default)]
+struct Cancelled {
+    up_to: AtomicU64,
+    ids: Mutex<HashSet<u64>>,
+}
+
+impl Cancelled {
+    fn has(&self, id: u64) -> bool {
+        self.up_to.load(Ordering::SeqCst) >= id || self.ids.lock().unwrap().contains(&id)
+    }
+
+    fn add(&self, id: u64) {
+        self.ids.lock().unwrap().insert(id);
+    }
 }
 
 #[derive(Default)]
 pub struct VoiceQuestion {
-    recorder: Recorder,
+    /// The last number given out.
+    last: AtomicU64,
+    cancelled: Arc<Cancelled>,
     speaking: Mutex<Option<Speaking>>,
 }
 
+fn over() -> anyhow::Error {
+    anyhow!("The recording was cancelled.")
+}
+
 impl VoiceQuestion {
-    pub fn start(&self, model: PathBuf, on_status: impl Fn(Status) + Send + 'static) -> Result<()> {
-        let samples = Samples::default();
-        let kept = samples.clone();
-        self.recorder.start_into(PathBuf::new(), move || Ok(Box::new(Memory(kept)) as Box<dyn Output>), on_status)?;
-        let engine = std::thread::spawn(move || Engine::load(&model, models::QUESTIONS.id));
-        *self.speaking.lock().unwrap() = Some(Speaking { samples, engine });
+    /// The number for a new question, higher than any before.
+    pub fn number(&self) -> u64 {
+        self.last.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    fn is_over(&self, id: u64) -> bool {
+        self.cancelled.has(id)
+    }
+
+    pub fn start(&self, id: u64, model: PathBuf, on_status: impl Fn(Status) + Send + 'static) -> Result<()> {
+        let (recorder, samples) = (Arc::new(Recorder::default()), Samples::default());
+        {
+            let mut speaking = self.speaking.lock().unwrap();
+            if self.is_over(id) || speaking.as_ref().is_some_and(|s| s.id >= id) {
+                return Err(over());
+            }
+            if let Some(old) = speaking.take() {
+                self.cancelled.add(old.id);
+                old.recorder.cancel();
+            }
+            *speaking = Some(Speaking { id, recorder: recorder.clone(), samples: samples.clone(), engine: None });
+        }
+        let (before, during) = (self.cancelled.clone(), self.cancelled.clone());
+        let open = move || {
+            // Cancelled meanwhile: the microphone doesn't turn on.
+            if before.has(id) {
+                return Err(over());
+            }
+            Ok(Box::new(Memory(samples, Some(Private::begin()))) as Box<dyn Output>)
+        };
+        let started = recorder.start_into(PathBuf::new(), open, Some(LONGEST), move |s| {
+            if !during.has(id) {
+                on_status(s);
+            }
+        });
+        let mut speaking = self.speaking.lock().unwrap();
+        if let Err(e) = started {
+            speaking.take_if(|s| s.id == id);
+            return Err(e);
+        }
+        let Some(mine) = speaking.as_mut().filter(|s| s.id == id) else {
+            recorder.cancel();
+            return Err(over());
+        };
+        mine.engine = Some(std::thread::spawn(move || Engine::load(&model, models::QUESTIONS.id)));
         Ok(())
     }
 
     /// Finishes, and returns what was said: empty when nothing was. `lang` is the learner's own language, `about` what
     /// the question is about. Takes a second or so: run it off the main thread.
-    pub fn stop(&self, lang: &str, about: &str) -> Result<String> {
-        let speaking = self.speaking.lock().unwrap().take();
-        self.recorder.stop()?;
-        let Speaking { samples, engine } = speaking.ok_or_else(|| anyhow!("Nothing is being recorded."))?;
+    pub fn stop(&self, id: u64, lang: &str, about: &str) -> Result<String> {
+        let mine = self.speaking.lock().unwrap().take_if(|s| s.id == id && s.engine.is_some());
+        let Some(Speaking { recorder, samples, engine: Some(engine), .. }) = mine else {
+            return Err(anyhow!("Nothing is being recorded."));
+        };
+        recorder.stop()?;
         let samples = std::mem::take(&mut *samples.lock().unwrap());
         // Silence isn't given to Whisper, which would make something up.
         let Some(samples) = spoken(&samples) else { return Ok(String::new()) };
         let engine = engine.join().map_err(|_| anyhow!("The speech model couldn't be loaded."))??;
-        write_down(&engine, samples, lang, about)
+        let text = write_down(&engine, samples, lang, about)?;
+        // The window was closed meanwhile: it isn't asked.
+        if self.is_over(id) { Err(over()) } else { Ok(text) }
     }
 
-    pub fn cancel(&self) {
-        self.recorder.cancel();
-        self.speaking.lock().unwrap().take();
+    /// Ends question `id`, started or not yet.
+    pub fn cancel(&self, id: u64) {
+        self.cancelled.add(id);
+        if let Some(s) = self.speaking.lock().unwrap().take_if(|s| s.id == id) {
+            s.recorder.cancel();
+        }
+    }
+
+    /// Ends every question there is, also one that is about to start or being written down: the window was closed.
+    pub fn cancel_all(&self) {
+        self.cancelled.up_to.fetch_max(self.last.load(Ordering::SeqCst), Ordering::SeqCst);
+        if let Some(s) = self.speaking.lock().unwrap().take_if(|s| self.is_over(s.id)) {
+            s.recorder.cancel();
+        }
     }
 }
 
@@ -183,13 +283,48 @@ mod tests {
     #[test]
     fn a_forgotten_microphone_doesnt_fill_the_memory() {
         let kept = Samples::default();
-        let mut m = Memory(kept.clone());
+        let mut m = Memory(kept.clone(), Some(Private::begin()));
         for _ in 0..200 {
             m.write(&[0.1; WHISPER_RATE as usize]).unwrap();
         }
         assert_eq!(kept.lock().unwrap().len(), MOST_SAMPLES);
+        // Other recordings leave out what is said until this one is over. (No other test holds a `Private`.)
+        assert!(m.private() && Private::now());
         Box::new(m).discard();
         assert!(kept.lock().unwrap().is_empty());
+        assert!(Private::now(), "its last words may still be on their way to another recording");
+        std::thread::sleep(Duration::from_millis(350));
+        assert!(!Private::now());
+    }
+
+    #[test]
+    fn a_question_cancelled_before_it_started_never_turns_the_microphone_on() {
+        let q = VoiceQuestion::default();
+        q.cancel(7);
+        assert!(q.start(7, PathBuf::new(), |_| panic!("no sound is taken")).is_err());
+        assert!(q.speaking.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_question_is_ended_only_by_its_own_number_or_the_window() {
+        let q = VoiceQuestion::default();
+        let (old, new) = (q.number(), q.number());
+        assert!(new > old);
+        *q.speaking.lock().unwrap() =
+            Some(Speaking { id: new, recorder: Arc::default(), samples: Samples::default(), engine: Some(std::thread::spawn(|| Err(anyhow!("none")))) });
+        let still = || q.speaking.lock().unwrap().is_some();
+        q.cancel(old);
+        assert!(still());
+        assert!(q.stop(old, "zh", "").is_err() && still(), "stopping the old one doesn't stop it either");
+        assert!(q.start(old, PathBuf::new(), |_| ()).is_err() && still(), "nor does a late start");
+        let next = q.number();
+        q.cancel(next);
+        assert!(!q.is_over(new), "an older one may still be being written down");
+        let next = q.number();
+        q.cancel_all();
+        assert!(!still());
+        assert!(q.start(next, PathBuf::new(), |_| ()).is_err(), "about to start when the window closed");
+        assert!(!q.is_over(q.number()), "the next one can start");
     }
 
     /// The real model on recordings: `EKSIGO_TEST_MODEL=… EKSIGO_TEST_WAVS=a.wav,b.wav EKSIGO_TEST_ABOUT=… cargo test

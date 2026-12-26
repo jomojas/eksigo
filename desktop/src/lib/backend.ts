@@ -641,11 +641,12 @@ export const backend = {
   speakExpressions: (lang: string, itemId: number, part: number) =>
     call<SpeakExpression[]>("speak_expressions", { lang, itemId, part }, () => sample.speakExpressions(part)),
   // A question spoken to the AI: `voiceStop` gives what was said ("" for nothing), written down on this computer.
-  voiceReady: () => call<boolean>("voice_ready", {}, () => sample.voiceReady()),
+  // `voiceReady` gives the question's number, or null when the speech model has to be downloaded first.
+  voiceReady: () => call<number | null>("voice_ready", {}, () => sample.voiceReady()),
   voicePrepare: () => call<void>("voice_prepare", {}, () => sample.voicePrepare()),
-  voiceStart: () => call<void>("voice_start", {}, () => sample.voiceStart()),
-  voiceStop: (lang: string, about: string) => call<string>("voice_stop", { lang, about }, () => sample.voiceStop()),
-  voiceCancel: () => call<void>("voice_cancel", {}, () => sample.voiceCancel()),
+  voiceStart: (id: number) => call<void>("voice_start", { id }, () => sample.voiceStart()),
+  voiceStop: (id: number, lang: string, about: string) => call<string>("voice_stop", { id, lang, about }, () => sample.voiceStop()),
+  voiceCancel: (id: number) => call<void>("voice_cancel", { id }, () => sample.voiceCancel()),
 
   recordStart: (itemId: number, part: number, expressions: SpeakExpression[] | null) =>
     call<void>("speak_record_start", { itemId, part, expressions }, () => sample.recordStart(itemId, part, expressions)),

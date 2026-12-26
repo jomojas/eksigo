@@ -2,7 +2,7 @@
 // what the learner says down on this computer (voice_question.rs in the Rust core). The words land in the field, to be
 // read and changed before they're sent, or are sent at once.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
 import { backend, on, QUESTIONS_MODEL, type RecordingStatus } from "../lib/backend";
 import { bytes, clock } from "../lib/format";
 import { t } from "../lib/i18n";
@@ -14,6 +14,26 @@ import { Kbd } from "./Shell";
 const LONGEST_MS = 120_000;
 const LEVELS = 24;
 const QUIET: RecordingStatus = { ms: 0, level: 0, paused: false, silent: false, failed: false };
+
+/** For a button: the second click of a double-click is not for what has appeared under the mouse meanwhile. */
+const once = (act: () => void) => (e: MouseEvent) => {
+  if (e.detail < 2) act();
+};
+
+/** The field whose question is being spoken: there may be several on the page, and one microphone. */
+let speaker: object | null = null;
+const waiting = new Set<() => void>();
+const speakerIs = (who: object | null) => {
+  speaker = who;
+  waiting.forEach((tell) => tell());
+};
+const speakerWas = (who: object) => {
+  if (speaker === who) speakerIs(null);
+};
+const onSpeaker = (tell: () => void) => {
+  waiting.add(tell);
+  return () => void waiting.delete(tell);
+};
 
 /** `getting`: the speech model is on its way (once). `on`: the microphone listens. `writing`: turning it into text. */
 type Phase = "typing" | "getting" | "starting" | "on" | "writing";
@@ -53,31 +73,40 @@ export function AskInput({
   const doneButton = useRef<HTMLButtonElement>(null);
   /** Each use of the microphone has its number: what comes back for one that was cancelled is dropped. */
   const turn = useRef(0);
+  /** The question being spoken, as the Rust core knows it: it never ends one question for another. */
+  const question = useRef(0);
   const live = useRef<Phase>("typing");
   live.current = phase;
   const taken = useRef(busy);
   taken.current = busy;
+  const sendIt = useRef(onSend);
+  sendIt.current = onSend;
+  /** Another field on the page has the microphone. */
+  const [me] = useState(() => ({}));
+  const elsewhere = useSyncExternalStore(onSpeaker, () => speaker !== null && speaker !== me);
 
   useEffect(() => {
     if (autoFocus) field.current?.focus();
     return () => {
       // Closed while speaking: nothing is asked.
       turn.current++;
-      if (live.current === "starting" || live.current === "on") backend.voiceCancel();
+      if (live.current === "starting" || live.current === "on") backend.voiceCancel(question.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const send = (q: string) => {
-    if (!q.trim() || busy) return;
+    // As it is now: a spoken question comes here a moment after its click.
+    if (!q.trim() || taken.current) return;
     setText("");
     setNote(null);
-    onSend(q.trim());
+    sendIt.current(q.trim());
   };
 
   /** Back to typing (the cursor goes to the field, below). */
   const type = (why: string | null = null) => {
     turn.current++;
+    speakerWas(me);
     setPhase("typing");
     setNote(why);
   };
@@ -89,7 +118,8 @@ export function AskInput({
     setStatus(QUIET);
     setLevels([]);
     try {
-      if (!(await backend.voiceReady())) {
+      const id = await backend.voiceReady();
+      if (id === null) {
         if (over()) return;
         setGot(null);
         setPhase("getting");
@@ -102,12 +132,15 @@ export function AskInput({
         return over() ? undefined : type(t("Ready. Click the microphone and ask."));
       }
       if (over()) return;
+      if (speaker && speaker !== me) return type();
+      question.current = id;
+      speakerIs(me);
       setPhase("starting");
       // Nothing plays into the microphone (the Rust core stops the audio).
       document.querySelectorAll("video").forEach((v) => v.pause());
       window.speechSynthesis?.cancel();
-      await backend.voiceStart();
-      if (over()) return backend.voiceCancel();
+      await backend.voiceStart(id);
+      if (over()) return backend.voiceCancel(id);
       setPhase("on");
     } catch (e) {
       if (!over()) type(String(e));
@@ -115,26 +148,26 @@ export function AskInput({
   };
 
   const cancel = () => {
-    if (phase === "starting" || phase === "on") backend.voiceCancel();
+    if (phase === "starting" || phase === "on") backend.voiceCancel(question.current);
     type();
   };
 
   /** The microphone turns off and the words are written into the field, or sent at once. */
-  const finish = async (sendIt: boolean, why: string | null = null) => {
+  const finish = async (atOnce: boolean, why: string | null = null) => {
     if (live.current !== "on") return;
     live.current = "writing";
     const mine = turn.current;
     setPhase("writing");
     try {
-      const said = await backend.voiceStop(lang, about);
+      const said = await backend.voiceStop(question.current, lang, about);
       if (turn.current !== mine) return;
       if (!said) return type(t("Nothing was heard. Click the microphone and try again."));
-      const question = [text.trim(), said].filter(Boolean).join(" ");
-      if (sendIt && !taken.current) {
+      const whole = [text.trim(), said].filter(Boolean).join(" ");
+      if (atOnce && !taken.current) {
         type();
-        send(question);
+        send(whole);
       } else {
-        setText(question);
+        setText(whole);
         type(why);
       }
     } catch (e) {
@@ -144,20 +177,22 @@ export function AskInput({
 
   useEffect(() => {
     if (phase !== "starting" && phase !== "on") return;
-    const offs = [
-      on("voice-question", (s) => {
-        setStatus(s);
-        setLevels((l) => [...l.slice(1 - LEVELS), s.level]);
-      }),
-      // The window was closed: the microphone is off.
-      on("voice-question-cancelled", () => type()),
-    ];
-    return () => offs.forEach((off) => off());
+    return on("voice-question", (s) => {
+      setStatus(s);
+      setLevels((l) => [...l.slice(1 - LEVELS), s.level]);
+    });
   }, [phase]);
+  // The window was closed: the microphone is off or doesn't turn on, and what is still being written down isn't asked.
+  // The page may live on behind the menu bar icon. (With `typing` this ends a click that is still on its way.)
+  useEffect(() => on("voice-question-cancelled", () => (live.current === "typing" ? void turn.current++ : type())), []);
   useEffect(() => {
     if (phase !== "getting") return;
     return on("model-download", (p) => p.id === QUESTIONS_MODEL && p.state === "downloading" && setGot(p));
   }, [phase]);
+  const microphone = phase === "starting" || phase === "on";
+  useEffect(() => {
+    if (microphone) return () => speakerWas(me);
+  }, [microphone, me]);
   const tooLong = phase === "on" && status.ms >= LONGEST_MS;
   useEffect(() => {
     if (tooLong) finish(false, t("Two minutes is the longest. Check your question, then send it."));
@@ -169,7 +204,11 @@ export function AskInput({
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    e.stopPropagation();
+    // Another field may still be writing its question down: a key is for the one being spoken in, and for one only.
+    if (speaker && speaker !== me) return;
+    e.stopImmediatePropagation();
+    // A key held down is one press: it doesn't finish what it started.
+    if (e.key === "Enter" && (e.repeat || e.shiftKey)) return e.preventDefault();
     if (e.key === "Escape") {
       e.preventDefault();
       cancel();
@@ -237,7 +276,8 @@ export function AskInput({
                   if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
-                    send(text);
+                    // Still held down from Done: the words are to be read first.
+                    if (!e.repeat) send(text);
                   } else if (e.key === "Escape" && onEscape) {
                     e.preventDefault();
                     e.stopPropagation();
@@ -250,7 +290,7 @@ export function AskInput({
             </span>
             <span className="ask-buttons">
               {!small && text.trim() && <Kbd keys="Enter" />}
-              <button type="button" className="btn btn-sm btn-ghost" style={{ height, padding: "0 6px" }} aria-label={t("Ask by voice")} title={t("Ask by voice")} disabled={busy} onClick={speak}>
+              <button type="button" className="btn btn-sm btn-ghost" style={{ height, padding: "0 6px" }} aria-label={t("Ask by voice")} title={t("Ask by voice")} disabled={busy || elsewhere} onClick={once(speak)}>
                 <Icon name="podcasts" size={14} stroke={1.8} />
               </button>
               <button type="submit" className={small ? "btn btn-sm btn-ghost" : "btn btn-sm btn-primary"} style={{ height, padding: small ? "0 6px" : "0 8px" }} aria-label={t("Send")} disabled={!text.trim() || busy}>
@@ -261,7 +301,7 @@ export function AskInput({
         ) : (
           <>
             {phase === "getting" || phase === "writing" ? (
-              <span className="ask-voice" role="status">
+              <span className={phase === "writing" ? "ask-meter ask-voice" : "ask-voice"} role="status">
                 {phase === "writing" ? t("Writing it down…") : got ? `${bytes(got.received)} / ${bytes(got.total)}` : "…"}
               </span>
             ) : (
@@ -281,12 +321,13 @@ export function AskInput({
               <button type="button" className="btn btn-sm btn-ghost" style={{ height, padding: "0 6px" }} aria-label={t("Cancel")} title={t("Cancel")} onClick={cancel}>
                 <Icon name="x" size={13} />
               </button>
-              {(phase === "on" || phase === "starting") && (
+              {/* They stay while it's written down, so × doesn't move under the mouse. */}
+              {phase !== "getting" && (
                 <>
-                  <button ref={doneButton} type="button" className="btn btn-sm btn-primary" style={{ height, padding: "0 10px" }} title={t("Read it before you send it")} disabled={phase !== "on"} onClick={() => finish(false)}>
+                  <button ref={doneButton} type="button" className="btn btn-sm btn-primary" style={{ height, padding: "0 10px" }} title={t("Read it before you send it")} disabled={phase !== "on"} onClick={once(() => finish(false))}>
                     {t("Done")}
                   </button>
-                  <button type="button" className="btn btn-sm btn-ghost" style={{ height, padding: "0 6px" }} aria-label={t("Send now")} title={t("Send now")} disabled={phase !== "on"} onClick={() => finish(true)}>
+                  <button type="button" className="btn btn-sm btn-ghost" style={{ height, padding: "0 6px" }} aria-label={t("Send now")} title={t("Send now")} disabled={phase !== "on"} onClick={once(() => finish(true))}>
                     {sendIcon}
                   </button>
                 </>
