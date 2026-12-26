@@ -263,10 +263,12 @@ function ListenPage() {
     stopWaiting();
     if (!held) return;
     setHeld(false);
-    if (!lookup && asking === null) playFrom(pos);
+    if (!player.playing && !lookup && asking === null) playFrom(pos);
   };
+  const releaseNow = useRef(releaseSubtitle);
+  releaseNow.current = releaseSubtitle;
   const onSelect = (i: number, e: MouseEvent<HTMLElement>) => {
-    const { currentTarget: root, target } = e;
+    const { currentTarget: root, target, detail: clicks } = e;
     window.setTimeout(() => {
       const range = pickedWords(root, target);
       const r = window.getSelection()?.rangeCount ? window.getSelection()?.getRangeAt(0) : null;
@@ -288,7 +290,10 @@ function ListenPage() {
         sentence: sentences[i].text,
         rect: r.getBoundingClientRect(),
       };
-      setLookup((open) => (samePick(open, picked) ? open : picked));
+      // The first click of a double-click opened the card, which in full screen moves the subtitle: the second one
+      // may land on another word of it.
+      const again = (open: Selection | null) => clicks > 1 && range[0] === range[1] && open?.idx === picked.idx;
+      setLookup((open) => (again(open) || samePick(open, picked) ? open : picked));
       // The picked words are marked in the subtitle and in the sentence list alike, instead of the selection.
       if (video) window.getSelection()?.removeAllRanges();
     }, 0);
@@ -465,11 +470,11 @@ function ListenPage() {
   const busy = isBusy(status?.state);
   // The subtitle: the sentence being said, gone in a long pause after it.
   const line = video && current >= 0 && sentences[current] && pos <= sentences[current].endMs + 1500 ? current : -1;
-  // A subtitle that goes away or is hidden under the mouse doesn't tell that the mouse left it.
+  // A subtitle that goes away or is hidden under the mouse (S) doesn't tell that the mouse left it.
   const readable = line >= 0 && isShown(line);
   useEffect(() => {
-    if (!readable) stopWaiting();
-  }, [readable, stopWaiting]);
+    if (!readable) releaseNow.current();
+  }, [readable]);
   const picked = (idx: number): [number, number] | null => (lookup && lookup.idx === idx ? [lookup.from, lookup.to] : null);
   const shownCount = allShown ? sentences.length : shown.size;
 

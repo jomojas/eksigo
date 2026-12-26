@@ -149,26 +149,26 @@ export function pickInAnswer(root: HTMLElement): AnswerPick | null {
   return { text, sentence, rect: range.getBoundingClientRect() };
 }
 
-/** Selects the English word at a point inside `root`, for a click. False when there is none. */
-function selectWordAt(root: HTMLElement, x: number, y: number): boolean {
+/** The English word at a point inside `root`, for a click. */
+function wordAtPoint(root: HTMLElement, x: number, y: number): Range | null {
   const at = document.caretRangeFromPoint(x, y);
   const node = at?.startContainer;
-  if (!at || !(node instanceof Text) || !root.contains(node)) return false;
+  if (!at || !(node instanceof Text) || !root.contains(node)) return null;
   const full = node.data;
   let a = at.startOffset;
   let b = a;
   while (a > 0 && WORD_CHAR.test(full[a - 1])) a--;
   while (b < full.length && WORD_CHAR.test(full[b])) b++;
-  if (!ENGLISH.test(full.slice(a, b))) return false;
+  // A word in quotes, without them.
+  while (a < b && /['’-]/.test(full[a])) a++;
+  while (b > a && /['’-]/.test(full[b - 1])) b--;
+  if (!ENGLISH.test(full.slice(a, b))) return null;
   const word = document.createRange();
   word.setStart(node, a);
   word.setEnd(node, b);
   // In the empty space beside a line, the nearest word is found: that's not a click on it.
-  if (![...word.getClientRects()].some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)) return false;
-  const sel = window.getSelection();
-  sel?.removeAllRanges();
-  sel?.addRange(word);
-  return true;
+  if (![...word.getClientRects()].some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)) return null;
+  return word;
 }
 
 /** A click waits this long for a second one: a card opened by the first would take the place of what's clicked. */
@@ -190,8 +190,16 @@ export function AnswerText({ text, onPick, style }: { text: string; onPick: (p: 
           if (p) onPick(p);
         };
         window.setTimeout(() => {
-          if (!window.getSelection()?.isCollapsed) pick();
-          else if (plain) clicking = window.setTimeout(() => selectWordAt(root, x, y) && pick(), DOUBLE_CLICK_MS);
+          const sel = window.getSelection();
+          if (!sel?.isCollapsed) return pick();
+          // Found now, not after the wait: scrolling meanwhile puts another word under the same point.
+          const word = plain ? wordAtPoint(root, x, y) : null;
+          if (!word) return;
+          clicking = window.setTimeout(() => {
+            sel.removeAllRanges();
+            sel.addRange(word);
+            pick();
+          }, DOUBLE_CLICK_MS);
         }, 0);
       }}
     >
