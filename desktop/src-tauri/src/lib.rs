@@ -427,15 +427,15 @@ async fn voice_prepare(app: AppHandle) -> CmdResult<()> {
     result.map(|_| ()).map_err(err)
 }
 
-/// Turns the microphone on; how it goes arrives as `voice-question` events.
+/// Turns the microphone on for question `id` (voice_question.rs says what the number is for); how it goes arrives as `voice-question` events.
 #[tauri::command]
-async fn voice_start(app: AppHandle) -> CmdResult<()> {
+async fn voice_start(app: AppHandle, id: u64) -> CmdResult<()> {
     let model = voice_question::model(&transcribe::model_dir(&app).map_err(err)?).ok_or_else(|| err("The speech model isn't on this computer yet."))?;
     tauri::async_runtime::spawn_blocking(move || {
         // Nothing plays into the microphone.
         app.state::<Player>().stop();
         let a = app.clone();
-        app.state::<voice_question::VoiceQuestion>().start(model, move |s| drop(a.emit("voice-question", s))).map_err(err)
+        app.state::<voice_question::VoiceQuestion>().start(id, model, move |s| drop(a.emit("voice-question", s))).map_err(err)
     })
     .await
     .map_err(err)?
@@ -443,13 +443,13 @@ async fn voice_start(app: AppHandle) -> CmdResult<()> {
 
 /// Turns the microphone off and returns what was said, written down on this computer; empty when nothing was.
 #[tauri::command]
-async fn voice_stop(app: AppHandle, lang: String, about: String) -> CmdResult<String> {
-    tauri::async_runtime::spawn_blocking(move || app.state::<voice_question::VoiceQuestion>().stop(&lang, &about).map_err(err)).await.map_err(err)?
+async fn voice_stop(app: AppHandle, id: u64, lang: String, about: String) -> CmdResult<String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<voice_question::VoiceQuestion>().stop(id, &lang, &about).map_err(err)).await.map_err(err)?
 }
 
 #[tauri::command]
-fn voice_cancel(app: AppHandle) {
-    app.state::<voice_question::VoiceQuestion>().cancel();
+fn voice_cancel(app: AppHandle, id: u64) {
+    app.state::<voice_question::VoiceQuestion>().cancel(id);
 }
 
 // ---------- Speak (speak.rs, recorder.rs) ----------
@@ -1630,7 +1630,7 @@ pub fn run() {
                     let _ = window.emit("recording-finished", Finished::from(done));
                 }
                 // A question being spoken isn't asked.
-                window.state::<voice_question::VoiceQuestion>().cancel();
+                window.state::<voice_question::VoiceQuestion>().cancel_any();
                 let _ = window.emit("voice-question-cancelled", ());
                 if tray::shown(window.app_handle()) {
                     api.prevent_close();

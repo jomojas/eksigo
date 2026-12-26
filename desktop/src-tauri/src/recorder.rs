@@ -11,7 +11,7 @@ use std::{
     io::{BufWriter, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc, Arc, Mutex,
     },
     time::{Duration, Instant},
@@ -57,6 +57,10 @@ pub trait Output {
     fn discard(self: Box<Self>);
     /// Keeps what was saved before writing failed, and returns its length in ms; an error when nothing can be kept.
     fn salvage(self: Box<Self>) -> Result<i64>;
+    /// Whether it hears what is `Private`: only the output that holds it does.
+    fn private(&self) -> bool {
+        false
+    }
 }
 
 /// One WAV file.
@@ -93,6 +97,30 @@ impl Output for OneFile {
         drop(self.writer);
         // Only the sizes at the start of the file are written again, which needs no more room.
         repair(&path)
+    }
+}
+
+/// How many things are being said that no recording may hear.
+static PRIVATE: AtomicUsize = AtomicUsize::new(0);
+
+/// While one exists, what is said is for the recorder whose output holds it: any other recording (Real Talk
+/// listening in the background) leaves it out. It ends with the output, after the microphone is off.
+pub struct Private(());
+
+impl Private {
+    pub fn begin() -> Self {
+        PRIVATE.fetch_add(1, Ordering::SeqCst);
+        Private(())
+    }
+
+    pub fn now() -> bool {
+        PRIVATE.load(Ordering::SeqCst) > 0
+    }
+}
+
+impl Drop for Private {
+    fn drop(&mut self) {
+        PRIVATE.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -158,20 +186,22 @@ impl Recorder {
     pub fn start(&self, path: PathBuf, on_status: impl Fn(Status) + Send + 'static) -> Result<()> {
         let file = path.clone();
         let open = move || WavWriter::create(&file).map(|writer| Box::new(OneFile { writer, path: file }) as Box<dyn Output>);
-        self.start_into(path, open, on_status)
+        self.start_into(path, open, None, on_status)
     }
 
     /// Opens the microphone and tells how it goes, keeping nothing. `cancel` ends it.
     pub fn listen(&self, on_status: impl Fn(Status) + Send + 'static) -> Result<()> {
-        self.start_into(PathBuf::new(), || Ok(Box::new(Nowhere) as Box<dyn Output>), on_status)
+        self.start_into(PathBuf::new(), || Ok(Box::new(Nowhere) as Box<dyn Output>), None, on_status)
     }
 
     /// As `start`, into whatever `open` makes (made on the recording thread, once the microphone is open). `path` is
-    /// what `stop` hands back.
+    /// what `stop` hands back. After `longest` the microphone goes off by itself, whether or not any sound came or the
+    /// page still answers; `stop` then hands back what there is.
     pub fn start_into(
         &self,
         path: PathBuf,
         open: impl FnOnce() -> Result<Box<dyn Output>> + Send + 'static,
+        longest: Option<Duration>,
         on_status: impl Fn(Status) + Send + 'static,
     ) -> Result<()> {
         {
@@ -203,12 +233,13 @@ impl Recorder {
                         return;
                     }
                 };
+                input.private.store(output.private(), Ordering::Relaxed);
                 if let Err(e) = stream.play() {
                     let _ = ready_tx.send(Err(microphone_error(e)));
                     return;
                 }
                 let _ = ready_tx.send(Ok(()));
-                run(stream, input, output, &path, rx, on_status);
+                run(stream, input, output, &path, rx, longest, on_status);
             })
             .context("starting the recording")?;
         ready_rx.recv().unwrap_or_else(|_| Err(anyhow!("The recording couldn't start.")))?;
@@ -269,6 +300,8 @@ struct Input {
     rate: u32,
     samples: Arc<Mutex<Vec<f32>>>,
     paused: Arc<AtomicBool>,
+    /// This recording is the private one.
+    private: Arc<AtomicBool>,
 }
 
 fn microphone_error(e: impl std::fmt::Display) -> anyhow::Error {
@@ -288,22 +321,24 @@ fn open_microphone() -> Result<(cpal::Stream, Input)> {
     let rate = config.sample_rate();
     let samples = Arc::new(Mutex::new(Vec::<f32>::new()));
     let paused = Arc::new(AtomicBool::new(false));
+    let private = Arc::new(AtomicBool::new(false));
     let format = config.sample_format();
     let stream_config: cpal::StreamConfig = config.into();
-    let (s, p) = (samples.clone(), paused.clone());
+    let (s, p, own) = (samples.clone(), paused.clone(), private.clone());
+    let deaf = move || p.load(Ordering::Relaxed) || (Private::now() && !own.load(Ordering::Relaxed));
     let stream = match format {
-        SampleFormat::F32 => build::<f32>(&device, stream_config, channels, s, p),
-        SampleFormat::I16 => build::<i16>(&device, stream_config, channels, s, p),
-        SampleFormat::I32 => build::<i32>(&device, stream_config, channels, s, p),
-        SampleFormat::U16 => build::<u16>(&device, stream_config, channels, s, p),
-        SampleFormat::I8 => build::<i8>(&device, stream_config, channels, s, p),
-        SampleFormat::U8 => build::<u8>(&device, stream_config, channels, s, p),
+        SampleFormat::F32 => build::<f32>(&device, stream_config, channels, s, deaf),
+        SampleFormat::I16 => build::<i16>(&device, stream_config, channels, s, deaf),
+        SampleFormat::I32 => build::<i32>(&device, stream_config, channels, s, deaf),
+        SampleFormat::U16 => build::<u16>(&device, stream_config, channels, s, deaf),
+        SampleFormat::I8 => build::<i8>(&device, stream_config, channels, s, deaf),
+        SampleFormat::U8 => build::<u8>(&device, stream_config, channels, s, deaf),
         other => return Err(anyhow!("The microphone gives sound in a form Eksigo can't read ({other}).")),
     }?;
-    Ok((stream, Input { rate, samples, paused }))
+    Ok((stream, Input { rate, samples, paused, private }))
 }
 
-fn build<T>(device: &cpal::Device, config: cpal::StreamConfig, channels: usize, out: Arc<Mutex<Vec<f32>>>, paused: Arc<AtomicBool>) -> Result<cpal::Stream>
+fn build<T>(device: &cpal::Device, config: cpal::StreamConfig, channels: usize, out: Arc<Mutex<Vec<f32>>>, deaf: impl Fn() -> bool + Send + 'static) -> Result<cpal::Stream>
 where
     T: SizedSample,
     f32: FromSample<T>,
@@ -312,7 +347,7 @@ where
         .build_input_stream(
             config,
             move |data: &[T], _: &cpal::InputCallbackInfo| {
-                if paused.load(Ordering::Relaxed) {
+                if deaf() {
                     return;
                 }
                 let mut buf = out.lock().unwrap();
@@ -336,7 +371,15 @@ where
     }
 }
 
-fn run(stream: cpal::Stream, input: Input, mut output: Box<dyn Output>, path: &Path, rx: mpsc::Receiver<Cmd>, on_status: impl Fn(Status)) {
+fn run(
+    stream: cpal::Stream,
+    input: Input,
+    mut output: Box<dyn Output>,
+    path: &Path,
+    rx: mpsc::Receiver<Cmd>,
+    longest: Option<Duration>,
+    on_status: impl Fn(Status),
+) {
     let mut pending: Vec<f32> = Vec::new();
     let block = input.rate as usize * BLOCK_S;
     let mut paused = false;
@@ -375,7 +418,11 @@ fn run(stream: cpal::Stream, input: Input, mut output: Box<dyn Output>, path: &P
                 pending = Vec::new();
             }
         }
-        let ms = (received as i64 * 1000) / input.rate.max(1) as i64;
+        let mut ms = (received as i64 * 1000) / input.rate.max(1) as i64;
+        if let Some(l) = longest.filter(|l| started.elapsed() >= *l) {
+            stream = None;
+            ms = ms.max(l.as_millis() as i64);
+        }
         match cmd {
             Ok(Cmd::Pause(p)) => {
                 paused = p;
@@ -407,7 +454,7 @@ fn run(stream: cpal::Stream, input: Input, mut output: Box<dyn Output>, path: &P
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
-        let silent = failed.is_none() && !heard_any && (ms >= SILENT_AFTER_MS || (received == 0 && !paused && started.elapsed().as_millis() as i64 >= SILENT_AFTER_MS));
+        let silent = failed.is_none() && !heard_any && (output.private() || !Private::now()) && (ms >= SILENT_AFTER_MS || (received == 0 && !paused && started.elapsed().as_millis() as i64 >= SILENT_AFTER_MS));
         on_status(Status { ms, level, paused, silent, failed: failed.is_some() });
     }
 }
