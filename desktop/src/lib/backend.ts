@@ -641,7 +641,8 @@ export const backend = {
   speakExpressions: (lang: string, itemId: number, part: number) =>
     call<SpeakExpression[]>("speak_expressions", { lang, itemId, part }, () => sample.speakExpressions(part)),
   // A question spoken to the AI: `voiceStop` gives what was said ("" for nothing), written down on this computer.
-  voiceReady: () => call<boolean>("voice_ready", {}, () => sample.voiceReady()),
+  // `voiceReady` gives the question's number, or null when the speech model has to be downloaded first.
+  voiceReady: () => call<number | null>("voice_ready", {}, () => sample.voiceReady()),
   voicePrepare: () => call<void>("voice_prepare", {}, () => sample.voicePrepare()),
   voiceStart: (id: number) => call<void>("voice_start", { id }, () => sample.voiceStart()),
   voiceStop: (id: number, lang: string, about: string) => call<string>("voice_stop", { id, lang, about }, () => sample.voiceStop()),

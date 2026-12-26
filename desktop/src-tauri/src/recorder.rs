@@ -61,6 +61,8 @@ pub trait Output {
     fn private(&self) -> bool {
         false
     }
+    /// The microphone went off by itself, and `finish` is still to come: nothing private is being said any more.
+    fn microphone_off(&mut self) {}
 }
 
 /// One WAV file.
@@ -102,9 +104,13 @@ impl Output for OneFile {
 
 /// How many things are being said that no recording may hear.
 static PRIVATE: AtomicUsize = AtomicUsize::new(0);
+/// When the last of them was over.
+static PRIVATE_ENDED: Mutex<Option<Instant>> = Mutex::new(None);
+/// Another microphone stream hands over its sound a moment later: its last words are left out too.
+const PRIVATE_TAIL: Duration = Duration::from_millis(300);
 
 /// While one exists, what is said is for the recorder whose output holds it: any other recording (Real Talk
-/// listening in the background) leaves it out. It ends with the output, after the microphone is off.
+/// listening in the background) leaves it out. It ends once the microphone is off.
 pub struct Private(());
 
 impl Private {
@@ -114,12 +120,15 @@ impl Private {
     }
 
     pub fn now() -> bool {
-        PRIVATE.load(Ordering::SeqCst) > 0
+        PRIVATE.load(Ordering::SeqCst) > 0 || PRIVATE_ENDED.lock().is_ok_and(|e| e.is_some_and(|e| e.elapsed() < PRIVATE_TAIL))
     }
 }
 
 impl Drop for Private {
     fn drop(&mut self) {
+        if let Ok(mut ended) = PRIVATE_ENDED.lock() {
+            *ended = Some(Instant::now());
+        }
         PRIVATE.fetch_sub(1, Ordering::SeqCst);
     }
 }
@@ -420,7 +429,9 @@ fn run(
         }
         let mut ms = (received as i64 * 1000) / input.rate.max(1) as i64;
         if let Some(l) = longest.filter(|l| started.elapsed() >= *l) {
-            stream = None;
+            if stream.take().is_some() {
+                output.microphone_off();
+            }
             ms = ms.max(l.as_millis() as i64);
         }
         match cmd {

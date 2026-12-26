@@ -15,10 +15,6 @@ const LONGEST_MS = 120_000;
 const LEVELS = 24;
 const QUIET: RecordingStatus = { ms: 0, level: 0, paused: false, silent: false, failed: false };
 
-/** Each question has a number, higher than the one before, also after the page was loaded again: the Rust core never
- * ends one question for another. */
-let lastQuestion = Date.now();
-
 /** For a button: the second click of a double-click is not for what has appeared under the mouse meanwhile. */
 const once = (act: () => void) => (e: MouseEvent) => {
   if (e.detail < 2) act();
@@ -62,7 +58,7 @@ export function AskInput({
   const doneButton = useRef<HTMLButtonElement>(null);
   /** Each use of the microphone has its number: what comes back for one that was cancelled is dropped. */
   const turn = useRef(0);
-  /** The question being spoken, as the Rust core knows it. */
+  /** The question being spoken, as the Rust core knows it: it never ends one question for another. */
   const question = useRef(0);
   const live = useRef<Phase>("typing");
   live.current = phase;
@@ -100,7 +96,8 @@ export function AskInput({
     setStatus(QUIET);
     setLevels([]);
     try {
-      if (!(await backend.voiceReady())) {
+      const id = await backend.voiceReady();
+      if (id === null) {
         if (over()) return;
         setGot(null);
         setPhase("getting");
@@ -113,7 +110,7 @@ export function AskInput({
         return over() ? undefined : type(t("Ready. Click the microphone and ask."));
       }
       if (over()) return;
-      const id = (question.current = ++lastQuestion);
+      question.current = id;
       setPhase("starting");
       // Nothing plays into the microphone (the Rust core stops the audio).
       document.querySelectorAll("video").forEach((v) => v.pause());
@@ -161,12 +158,9 @@ export function AskInput({
       setLevels((l) => [...l.slice(1 - LEVELS), s.level]);
     });
   }, [phase]);
-  // The window was closed: the microphone is off, and what is still being written down isn't asked. The page may live on
-  // behind the menu bar icon.
-  useEffect(
-    () => on("voice-question-cancelled", () => (live.current === "starting" || live.current === "on" || live.current === "writing") && type()),
-    [],
-  );
+  // The window was closed: the microphone is off or doesn't turn on, and what is still being written down isn't asked.
+  // The page may live on behind the menu bar icon. (With `typing` this ends a click that is still on its way.)
+  useEffect(() => on("voice-question-cancelled", () => (live.current === "typing" ? void turn.current++ : type())), []);
   useEffect(() => {
     if (phase !== "getting") return;
     return on("model-download", (p) => p.id === QUESTIONS_MODEL && p.state === "downloading" && setGot(p));
@@ -184,7 +178,7 @@ export function AskInput({
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     e.stopPropagation();
     // A key held down is one press: it doesn't finish what it started.
-    if (e.key === "Enter" && e.repeat) return e.preventDefault();
+    if (e.key === "Enter" && (e.repeat || e.shiftKey)) return e.preventDefault();
     if (e.key === "Escape") {
       e.preventDefault();
       cancel();
