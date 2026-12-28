@@ -943,14 +943,37 @@ select.btn {
   background: var(--surface-2);
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-lg);
-  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 24px);
+  overflow: hidden;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.lookup-body {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  max-height: calc(100vh - 24px);
+  padding: 16px;
+}
+.lookup-foot {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--hairline);
+}
+/* The part of a conversation that scrolls (ChatScroll.tsx): it takes what room there is, and the question field below
+   it stays in sight. */
+.chat-scroll {
+  flex: 0 1 auto;
+  min-height: 0;
   overflow-y: auto;
-  user-select: text;
-  -webkit-user-select: text;
+  outline: none;
+}
+:is(.lookup, .ask):has(> .chat-scroll:focus-visible) {
+  border-color: var(--primary);
 }
 .lookup-sub {
   font-size: 12px;
@@ -1454,7 +1477,16 @@ select.btn {
 .lookup-docked {
   position: static;
   max-height: none;
-  overflow: visible;
+  flex: 0 1 auto;
+  min-height: 0;
+}
+/* Look up with a word open: the page is as high as the window, and the card takes what the field above leaves. */
+.look-up {
+  height: 100cqh;
+  padding-bottom: 24px;
+}
+.look-up > :not(.lookup) {
+  flex-shrink: 0;
 }
 .listen {
   list-style: none;
@@ -1618,8 +1650,9 @@ body.watch-full .statusbar {
   top: 56px;
   right: 16px;
   bottom: 16px;
+  display: flex;
+  flex-direction: column;
   width: min(360px, 40vw);
-  overflow-y: auto;
   padding: 16px;
   border-radius: var(--radius-lg);
   background: var(--canvas);
@@ -2054,12 +2087,21 @@ body.watch-full .statusbar {
   border-radius: 12px;
   display: flex;
   flex-direction: column;
+  /* Never higher than the page's visible part, so all of it can be in sight. */
+  max-height: calc(100cqh - 24px);
   overflow: hidden;
   cursor: auto;
+}
+.ask-head,
+.ask-composer {
+  flex-shrink: 0;
 }
 .ask-docked {
   grid-column: auto;
   margin-top: 0;
+  max-height: none;
+  flex: 0 1 auto;
+  min-height: 0;
 }
 .ask-off {
   flex-direction: row;
@@ -2092,11 +2134,6 @@ body.watch-full .statusbar {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  max-height: 420px;
-  overflow-y: auto;
-}
-.ask-docked .ask-thread {
-  max-height: 55vh;
 }
 .ask-me {
   align-self: flex-end;

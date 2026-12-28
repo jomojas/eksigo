@@ -472,6 +472,8 @@ function ListenPage() {
   const line = video && current >= 0 && sentences[current] && pos <= sentences[current].endMs + 1500 ? current : -1;
   // A subtitle that goes away or is hidden under the mouse (S) doesn't tell that the mouse left it.
   const readable = line >= 0 && isShown(line);
+  /** The side panel shows a conversation: about a sentence, or a word (over the picture in full screen). */
+  const talking = (asking !== null && !!sentences[asking]) || (!!lookup && !full);
   useEffect(() => {
     if (!readable) releaseNow.current();
   }, [readable]);
@@ -715,7 +717,7 @@ function ListenPage() {
               onClose={closeAsk}
               docked
             />
-          ) : lookup && !full ? (
+          ) : talking && lookup ? (
             <LookupCard key={`${lookup.idx}-${lookup.from}-${lookup.to}`} sel={lookup} path={item?.path ?? null} docked onClose={closeLookup} onSaved={(t) => setSaved((s) => (s.includes(t) ? s : [...s, t]))} />
           ) : (
             <p style={{ fontSize: 13, lineHeight: 1.5 }}>
@@ -726,29 +728,34 @@ function ListenPage() {
               )}
             </p>
           )}
-          {saved.length > 0 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <div className="eyebrow">{t(video ? "Saved while watching" : "Saved while listening")}</div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                {saved.map((t) => (
-                  <span key={t} className="badge">
-                    {t}
-                  </span>
-                ))}
+          {/* An open conversation has the whole height of the panel. */}
+          {!talking && (
+            <>
+              {saved.length > 0 && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  <div className="eyebrow">{t(video ? "Saved while watching" : "Saved while listening")}</div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    {saved.map((t) => (
+                      <span key={t} className="badge">
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div style={{ flexGrow: 1 }} />
+              <div style={{ display: "flex", flexDirection: "column" }}>
+                <div className="prop">
+                  {t("Shown so far")}
+                  <b className="mono">{allShown ? t("All") : t("{a} of {b}", { a: shownCount, b: sentences.length })}</b>
+                </div>
+                <div className="prop">
+                  {t(video ? "Watched today" : "Listened today")}
+                  <b className="mono">{today === null ? "—" : t("{n} min", { n: Math.round(today / 60) })}</b>
+                </div>
               </div>
-            </div>
+            </>
           )}
-          <div style={{ flexGrow: 1 }} />
-          <div style={{ display: "flex", flexDirection: "column" }}>
-            <div className="prop">
-              {t("Shown so far")}
-              <b className="mono">{allShown ? t("All") : t("{a} of {b}", { a: shownCount, b: sentences.length })}</b>
-            </div>
-            <div className="prop">
-              {t(video ? "Watched today" : "Listened today")}
-              <b className="mono">{today === null ? "—" : t("{n} min", { n: Math.round(today / 60) })}</b>
-            </div>
-          </div>
         </aside>
       </div>
     </Page>

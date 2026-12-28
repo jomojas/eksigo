@@ -40,7 +40,8 @@ export function LookUp() {
   useEffect(() => {
     const back = () => {
       const at = document.activeElement;
-      if (!at || at === document.body || at === field.current) toField();
+      // Unless they were writing a question.
+      if (at === field.current || !at?.closest("input, textarea")) toField();
     };
     window.addEventListener("focus", back);
     return () => window.removeEventListener("focus", back);
@@ -49,7 +50,7 @@ export function LookUp() {
   const open = (words: string) => {
     remember(words, lang);
     navigate(lookUpPath(words));
-    // So that A adds the word and the arrow keys scroll.
+    // So that A adds the word.
     field.current?.blur();
   };
   const submit = (e: FormEvent) => {
@@ -61,14 +62,16 @@ export function LookUp() {
   return (
     <Page crumbs={["Look up"]} keys={[["Enter", "Look up"], ["A", "Add to My words"], ["Mod L", "Next word"]]}>
       <div style={{ display: "flex", minHeight: "100%" }}>
-        <div className="page" style={{ flexGrow: 1, minWidth: 0 }}>
+        <div className={asked ? "page look-up" : "page"} style={{ flexGrow: 1, minWidth: 0 }}>
           <div>
             <h1 className="h1">{t("Look up")}</h1>
-            <p className="muted" style={{ marginTop: 8, fontSize: 14, lineHeight: 1.5, maxWidth: 640 }}>
-              {t("Watching or reading something outside Eksigo? Type a word, a phrase or a whole line from the subtitles.")}
-            </p>
+            {!asked && (
+              <p className="muted" style={{ marginTop: 8, fontSize: 14, lineHeight: 1.5 }}>
+                {t("Watching or reading something outside Eksigo? Type a word, a phrase or a whole line from the subtitles.")}
+              </p>
+            )}
           </div>
-          <form onSubmit={submit} style={{ display: "flex", gap: 8, maxWidth: 640 }}>
+          <form onSubmit={submit} style={{ display: "flex", gap: 8 }}>
             <label className="input input-lg" style={{ flexGrow: 1, minWidth: 0 }}>
               <Icon name="search" size={15} />
               <input
@@ -89,11 +92,7 @@ export function LookUp() {
               {t("Look up")}
             </button>
           </form>
-          {asked && lately && (
-            <div style={{ maxWidth: 640 }}>
-              <LookupCard key={asked} sel={typed(asked)} path={null} docked onClose={toField} onInstead={open} />
-            </div>
-          )}
+          {asked && lately && <LookupCard key={asked} sel={typed(asked)} path={null} docked onClose={toField} onInstead={open} />}
         </div>
         {!!lately?.length && (
           <aside className="insp" aria-label={t("Looked up lately")}>
