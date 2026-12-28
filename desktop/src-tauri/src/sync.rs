@@ -622,8 +622,7 @@ fn merge_contexts(conn: &Connection, d: &Value, changed_at: i64) -> Result<()> {
             }
         }
     }
-    // Another device may still have had the word itself as its sentence.
-    saved::drop_stand_in(conn, id)
+    Ok(())
 }
 
 /// Starts over with another account (or after the server lost its data): everything is sent again.

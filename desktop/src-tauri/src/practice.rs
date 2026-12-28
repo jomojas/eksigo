@@ -172,7 +172,7 @@ fn item(conn: &Connection, all: &[SavedWord], id: i64, now: i64, rng: &mut Shuff
     let word = all.iter().find(|w| w.id == id).cloned().ok_or_else(|| anyhow!("That word is no longer in My words."))?;
     // The sentence practised longest ago (or never).
     let (item_id, idx): (Option<i64>, i64) = conn.query_row(
-        "SELECT item_id, idx FROM word_contexts WHERE word_id = ?1 ORDER BY COALESCE(practised_at, 0), added_at DESC LIMIT 1",
+        &format!("SELECT item_id, idx FROM word_contexts c WHERE word_id = ?1 AND {} ORDER BY COALESCE(practised_at, 0), added_at DESC LIMIT 1", words::SHOWN),
         [id],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;

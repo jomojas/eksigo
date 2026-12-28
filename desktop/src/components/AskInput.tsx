@@ -23,6 +23,8 @@ const once = (act: () => void) => (e: MouseEvent) => {
 
 /** The field whose question is being spoken: there may be several on the page, and one microphone. */
 let speaker: object | null = null;
+/** Waits for the speech model so far, in every field. */
+let prepared = 0;
 const waiting = new Set<() => void>();
 const speakerIs = (who: object | null) => {
   speaker = who;
@@ -76,6 +78,7 @@ export function AskInput({
   const turn = useRef(0);
   /** The question being spoken, as the Rust core knows it: it never ends one question for another. */
   const question = useRef(0);
+  const preparing = useRef(0);
   const live = useRef<Phase>("typing");
   live.current = phase;
   const taken = useRef(busy);
@@ -125,7 +128,7 @@ export function AskInput({
         setGot(null);
         setPhase("getting");
         try {
-          await backend.voicePrepare();
+          await backend.voicePrepare((preparing.current = ++prepared));
         } catch {
           return over() ? undefined : type(t("Voice questions couldn't be set up. Check your connection, then try again."));
         }
@@ -150,7 +153,7 @@ export function AskInput({
 
   const cancel = () => {
     if (phase === "starting" || phase === "on") backend.voiceCancel(question.current);
-    if (phase === "getting") backend.voicePrepareCancel();
+    if (phase === "getting") backend.voicePrepareCancel(preparing.current);
     type();
   };
 

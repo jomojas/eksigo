@@ -250,20 +250,16 @@ pub fn add_looked_up(conn: &Connection, w: &LookedUpWord) -> Result<SavedWord> {
              VALUES (?1, NULL, (SELECT MAX(?3, COALESCE(MAX(idx), -1) + 1) FROM word_contexts WHERE word_id = ?1 AND item_id IS NULL), ?2, '', 0, 0, ?3, 1, ?4)",
             params![id, sentence, t, LOOK_UP],
         )?;
-        drop_stand_in(conn, id)?;
+        conn.execute("DELETE FROM word_contexts WHERE word_id = ?1 AND source = ?2 AND sentence = ?3 AND sentence != ?4", params![id, LOOK_UP, text, sentence])?;
     }
     get(conn, id)
 }
 
-/// The word itself stood in for a sentence until there was a real one.
-pub fn drop_stand_in(conn: &Connection, id: i64) -> Result<()> {
-    conn.execute(
-        "DELETE FROM word_contexts WHERE word_id = ?1 AND source = ?2 AND sentence = (SELECT text FROM saved_words WHERE id = ?1)
-           AND EXISTS (SELECT 1 FROM word_contexts o WHERE o.word_id = ?1 AND o.source = ?2 AND o.sentence != word_contexts.sentence)",
-        params![id, LOOK_UP],
-    )?;
-    Ok(())
-}
+/// Which sentences of a word (`c`) are shown and practised: the word itself, which stood in for one, no longer when there
+/// is a real one. It can come back from another device. It then stays in the table: taken out, an older Eksigo on
+/// another computer would send it again, and the two would never be done syncing.
+pub const SHOWN: &str = "NOT (c.item_id IS NULL AND COALESCE(c.source, '') = 'Look up' AND c.sentence = (SELECT text FROM saved_words WHERE id = c.word_id)
+    AND EXISTS (SELECT 1 FROM word_contexts o WHERE o.word_id = c.word_id AND o.item_id IS NULL AND o.source = 'Look up' AND o.sentence != c.sentence))";
 
 pub fn set_note(conn: &Connection, id: i64, note: &str) -> Result<()> {
     conn.execute("UPDATE saved_words SET note = ?2, updated_at = ?3 WHERE id = ?1", params![id, note.trim(), now()])?;
@@ -279,11 +275,11 @@ pub fn remove(conn: &Connection, id: i64) -> Result<()> {
 }
 
 fn contexts(conn: &Connection, id: i64) -> Result<Vec<Context>> {
-    let mut st = conn.prepare(
+    let mut st = conn.prepare(&format!(
         "SELECT c.item_id, i.title, i.path, c.idx, c.sentence, c.typed, c.start_ms, c.end_ms, c.sentence_start_ms, c.sentence_end_ms, c.added_at, c.from_ai,
                 COALESCE(c.item_id IS NULL AND c.source = 'Real Talk', 0), COALESCE(c.item_id IS NULL AND c.source = 'Look up', 0)
-         FROM word_contexts c LEFT JOIN items i ON i.id = c.item_id WHERE c.word_id = ?1 ORDER BY c.added_at DESC",
-    )?;
+         FROM word_contexts c LEFT JOIN items i ON i.id = c.item_id WHERE c.word_id = ?1 AND {SHOWN} ORDER BY c.added_at DESC",
+    ))?;
     let rows = st
         .query_map([id], |r| {
             let from_ai: bool = r.get(11)?;
@@ -454,10 +450,13 @@ mod tests {
         assert_eq!((w.explanation.as_str(), w.contexts.len()), ("delayed", 2));
         assert_ne!(w.contexts[0].idx, w.contexts[1].idx);
         assert!(add_looked_up(&c, &looked("  ", "", "")).is_err());
-        // The word itself comes back from another device that had it before the example: it goes again.
+        // The word itself comes back from another device that had it before the example: it isn't shown or practised.
         c.execute("INSERT INTO word_contexts (word_id, item_id, idx, sentence, typed, start_ms, end_ms, added_at, from_ai, source) VALUES (?1, NULL, 0, 'held up', '', 0, 0, 0, 1, ?2)", params![w.id, LOOK_UP]).unwrap();
-        drop_stand_in(&c, w.id).unwrap();
         assert_eq!(get(&c, w.id).unwrap().contexts.len(), 2);
+        assert_ne!(crate::practice::queue(&c, now(), 0, 1).unwrap()[0].context.sentence, "held up");
+        assert_eq!(c.query_row("SELECT COUNT(*) FROM word_contexts WHERE word_id = ?1", [w.id], |r| r.get::<_, i64>(0)).unwrap(), 3, "but it stays for syncing");
+        c.execute("UPDATE word_contexts SET practised_at = 9 WHERE word_id = ?1 AND idx != 0", [w.id]).unwrap();
+        assert_ne!(crate::practice::queue(&c, now(), 0, 1).unwrap()[0].context.sentence, "held up");
         // Slang no dictionary knows: practice shows how the AI's explanation begins, but never among choices.
         remove(&c, w.id).unwrap();
         add_looked_up(&c, &LookedUpWord { meaning: String::new(), ..looked("delulu", "“delulu” 是“妄想”的意思。\n\n年轻人常用。", "") }).unwrap();

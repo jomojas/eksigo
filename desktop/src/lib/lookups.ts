@@ -14,7 +14,7 @@ const MOST = 50;
 export const explained = new Map<string, string>();
 export const explainedKey = (lang: string, sentence: string, text: string) => `${lang}|${sentence}|${text}`;
 
-/** First answers on their way, by the same key. */
+/** First answers on their way, by who answers and the same key. */
 const coming = new Map<string, { text: string; tell: Set<(piece: string) => void>; answer: Promise<string> }>();
 
 /** Asks with `start`, unless the same is being answered already (its card was closed and opened again): then it
@@ -70,7 +70,7 @@ export const remember = (text: string, lang: string) =>
     return [was?.lang === lang ? was : { text, lang, answer: "" }, ...l.filter((x) => x.text !== text)];
   });
 
-export const keepAnswer = (text: string, lang: string, answer: string) => change((l) => l.map((x) => (x.text === text ? { text, lang, answer } : x)));
+export const keepAnswer = (text: string, lang: string, answer: string) => change((l) => l.map((x) => (x.text === text && x.lang === lang ? { text, lang, answer } : x)));
 
 export const clearLookups = () => {
   // Those that have left the list too: a key without a sentence is from Look up.

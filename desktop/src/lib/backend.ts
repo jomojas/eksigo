@@ -651,8 +651,9 @@ export const backend = {
   // A question spoken to the AI: `voiceStop` gives what was said ("" for nothing), written down on this computer.
   // `voiceReady` gives the question's number, or null when the speech model has to be downloaded first.
   voiceReady: () => call<number | null>("voice_ready", {}, () => sample.voiceReady()),
-  voicePrepare: () => call<void>("voice_prepare", {}, () => sample.voicePrepare()),
-  voicePrepareCancel: () => call<void>("voice_prepare_cancel", {}, () => sample.voicePrepareCancel()),
+  /** `id`: which wait for the download this is, to stop that one. */
+  voicePrepare: (id: number) => call<void>("voice_prepare", { id }, () => sample.voicePrepare()),
+  voicePrepareCancel: (id: number) => call<void>("voice_prepare_cancel", { id }, () => sample.voicePrepareCancel()),
   voiceStart: (id: number) => call<void>("voice_start", { id }, () => sample.voiceStart()),
   voiceStop: (id: number, lang: string, about: string) => call<string>("voice_stop", { id, lang, about }, () => sample.voiceStop()),
   voiceCancel: (id: number) => call<void>("voice_cancel", { id }, () => sample.voiceCancel()),

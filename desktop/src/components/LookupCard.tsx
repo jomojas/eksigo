@@ -136,7 +136,7 @@ export function LookupCard({
     if (q) setQuestions((n) => n + 1);
     const onText = (t: string) => mineToo() && setAsking((a) => (a ? { ...a, text: a.text + t } : a));
     const start = (onText: (t: string) => void) => (alone ? backend.aiLookUp(lang, sel.text, talk, q, onText) : backend.aiExplain(lang, sel.text, sel.sentence, talk, q, onText));
-    (q === null ? askOnce(key, onText, start) : start(onText)).then(
+    (q === null ? askOnce(`${ai?.using}|${key}`, onText, start) : start(onText)).then(
       (answer) => {
         if (talk.length === 0) {
           explained.set(key, answer);
