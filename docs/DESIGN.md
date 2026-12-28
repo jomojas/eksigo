@@ -135,6 +135,7 @@ The **review** (after stopping or finishing, and from each attempt on the Episod
 - **A word clicked in the line or in the answer** opens its own card, read in that sentence.
 - **Add to My words** keeps a sentence to practise with: the line the word was clicked in, else the AI's first example with the words in it, else the word itself. The computer's voice reads it. Added before the AI has finished, the word gets the explanation and the example when they come. On the phone it shows like a word from an AI answer.
 - **Looked up lately:** the last 50 with their answers, so going back costs nothing. Only on this computer, not synced; *Clear* empties it.
+- **Practice (2026-12-28):** a word with no meaning but the AI's explanation (slang no dictionary knows) shows the explanation's first line as its answer, on the computer. It isn't offered among the choices of *Pick the meaning*, since an explanation names the word.
 - **Later, if wanted:** a shortcut that opens a small Look up window over another app, also over a film in full screen.
 
 **My words.** Each saved word or phrase keeps its meaning, every sentence it was heard in (with the original audio and what the learner typed) and a level: *New → Learning → Familiar → Known*, moved by spaced repetition (FSRS, shared with the iPhone), or **I know this** to take it out of practice. **Practice, without AI:**

@@ -30,6 +30,7 @@ import { dictationPath } from "../lib/dictation";
 import { useLibraryChanged } from "../lib/downloads";
 import { clock, practised, whenDay } from "../lib/format";
 import { t, tn } from "../lib/i18n";
+import { isMac } from "../lib/platform";
 import { usePlayer } from "../lib/playback";
 import { GOOD_LENGTH_MS, marks, saveExpression, saveNative, speakPartPath, speakPath, speakTryPath, unmarked } from "../lib/speak";
 import { isBusy, transcribed, useTranscript } from "../lib/transcripts";
@@ -979,7 +980,7 @@ function Recording({
             {status.silent && (
               <div className="notice notice-error" role="alert" style={{ maxWidth: 560 }}>
                 <Icon name="alert" size={14} />
-                {t("Eksigo can't hear the microphone. Check that it's allowed in System Settings › Privacy & Security › Microphone and not muted, then record again.")}
+                {t(isMac ? "Eksigo can't hear the microphone. Check that it's allowed in System Settings › Privacy & Security › Microphone and not muted, then record again." : "Eksigo can't hear the microphone. Check that it's allowed in Settings › Privacy & security › Microphone and not muted, then record again.")}
               </div>
             )}
             {status.ms >= GOOD_LENGTH_MS && (

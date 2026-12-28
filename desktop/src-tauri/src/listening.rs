@@ -534,9 +534,11 @@ pub fn allow_microphone(app: &AppHandle) -> anyhow::Result<()> {
     }
     recorder.cancel();
     if !heard {
-        return Err(anyhow::anyhow!(
+        return Err(anyhow::anyhow!(if cfg!(windows) {
+            "Eksigo can't hear the microphone. Check that it's allowed in Settings › Privacy & security › Microphone and not muted, then try again."
+        } else {
             "Eksigo can't hear the microphone. Check that it's allowed in System Settings › Privacy & Security › Microphone and not muted, then try again."
-        ));
+        }));
     }
     app.state::<Db>().set_setting(SET_UP, "1")?;
     Ok(())

@@ -20,6 +20,15 @@ use crate::{
 const SETTING: &str = "ai.eksigo";
 /// The server takes at most this many turns, and ends an answer after four minutes.
 const MOST_TURNS: usize = 24;
+
+/// And this much text in a conversation (FEATURES in backend/app/ai.py). The other features take one turn.
+fn most_text(feature: &str) -> usize {
+    match feature {
+        "explain" | "look-up" => 12_000,
+        "sentence" => 24_000,
+        _ => usize::MAX,
+    }
+}
 const LONGEST: Duration = Duration::from_secs(270);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -179,8 +188,14 @@ fn problem(code: &str) -> AiError {
 }
 
 /// At most `MOST_TURNS`: the first turn says what it's about, so the oldest ones after it are left out.
-fn recent(turns: &[Turn]) -> Vec<&Turn> {
-    let extra = turns.len().saturating_sub(MOST_TURNS).div_ceil(2) * 2;
+fn recent(turns: &[Turn], most_text: usize) -> Vec<&Turn> {
+    let mut extra = turns.len().saturating_sub(MOST_TURNS).div_ceil(2) * 2;
+    let long = |t: &Turn| t.text.chars().count();
+    let mut text: usize = turns.iter().take(1).chain(turns.iter().skip(1 + extra)).map(long).sum();
+    while text > most_text && 1 + extra + 2 < turns.len() {
+        text -= turns[1 + extra..3 + extra].iter().map(long).sum::<usize>();
+        extra += 2;
+    }
     turns.iter().take(1).chain(turns.iter().skip(1 + extra)).collect()
 }
 
@@ -223,7 +238,7 @@ pub(crate) async fn ask(db: &Db, a: &Ask<'_>, on_text: OnText<'_>) -> Result<Str
 }
 
 async fn ask_as(db: &Db, token: &str, account: i64, a: &Ask<'_>, on_text: OnText<'_>) -> Result<String, AiError> {
-    let turns: Vec<Value> = recent(&a.turns).iter().map(|t| json!({ "role": t.role, "text": t.text })).collect();
+    let turns: Vec<Value> = recent(&a.turns, most_text(a.feature)).iter().map(|t| json!({ "role": t.role, "text": t.text })).collect();
     let mut body = json!({ "lang": a.lang, "turns": turns });
     if let Some((part, parts)) = a.part {
         body["part"] = json!(part);
@@ -341,12 +356,17 @@ mod tests {
     #[test]
     fn a_long_conversation_keeps_its_start_and_its_end() {
         let turns: Vec<Turn> = (0..31).map(|i| Turn { role: if i % 2 == 0 { "user" } else { "assistant" }, text: i.to_string() }).collect();
-        let r = recent(&turns);
+        let r = recent(&turns, 12_000);
         assert!(r.len() <= MOST_TURNS);
         assert_eq!((r[0].text.as_str(), r[1].text.as_str(), r.last().unwrap().text.as_str()), ("0", "9", "30"));
         assert!(r.windows(2).all(|w| w[0].role != w[1].role), "they still take turns");
-        assert_eq!(recent(&turns[..5]).len(), 5);
-        assert_eq!(recent(&[user("only")]).len(), 1);
+        assert_eq!(recent(&turns[..5], 12_000).len(), 5);
+        // Too much text: the oldest questions go, never the first turn or the last.
+        let long: Vec<Turn> = (0..7).map(|i| Turn { role: if i % 2 == 0 { "user" } else { "assistant" }, text: "é".repeat(10) }).collect();
+        assert_eq!(recent(&long, 70).len(), 7);
+        assert_eq!(recent(&long, 69).len(), 5);
+        assert_eq!(recent(&long, 5).len(), 3);
+        assert_eq!(recent(&[user("only")], 12_000).len(), 1);
     }
 
     /// Every feature against a server with the real AI (normally a local one, with made-up text). Skipped in normal

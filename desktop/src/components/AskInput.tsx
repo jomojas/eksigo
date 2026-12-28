@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { backend, on, QUESTIONS_MODEL, type RecordingStatus } from "../lib/backend";
 import { bytes, clock } from "../lib/format";
 import { t } from "../lib/i18n";
+import { isMac } from "../lib/platform";
 import { useMeaningLanguage } from "../lib/words";
 import { Icon } from "./Icon";
 import { Kbd } from "./Shell";
@@ -149,6 +150,7 @@ export function AskInput({
 
   const cancel = () => {
     if (phase === "starting" || phase === "on") backend.voiceCancel(question.current);
+    if (phase === "getting") backend.voicePrepareCancel();
     type();
   };
 
@@ -245,7 +247,7 @@ export function AskInput({
   const sendIcon = <Icon name="send" size={12} stroke={2} />;
   const under =
     speaking && status.silent
-      ? t("Eksigo can't hear the microphone. Check that it's allowed in System Settings › Privacy & Security › Microphone and not muted, then try again.")
+      ? t(isMac ? "Eksigo can't hear the microphone. Check that it's allowed in System Settings › Privacy & Security › Microphone and not muted, then try again." : "Eksigo can't hear the microphone. Check that it's allowed in Settings › Privacy & security › Microphone and not muted, then try again.")
       : speaking
         ? t("Your voice stays on this computer. Only its text is sent.")
         : phase === "getting"
