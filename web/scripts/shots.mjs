@@ -26,6 +26,20 @@ const PAGES = {
   today: ["today"],
   podcasts: ["podcasts"],
   library: ["library"],
+  // The last word is the one shown; the others are in "Looked up lately".
+  lookup: [
+    "look-up",
+    async (page) => {
+      for (const words of ["call it a day", "on the fence", "I can't put my finger on it", "held up"]) {
+        await page.locator(".input-lg input").fill(words);
+        await page.keyboard.press("Enter");
+        await page.waitForTimeout(400);
+      }
+      // The field to ask more comes when the answer is complete.
+      await page.locator(".lookup-foot textarea").waitFor();
+      await page.evaluate(() => document.activeElement?.blur());
+    },
+  ],
   words: ["words"],
   progress: ["progress"],
   realtalk: ["real-talk/2"],

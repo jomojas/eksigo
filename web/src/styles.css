@@ -693,6 +693,10 @@ h4 {
   grid-column: span 4;
 }
 
+.c6 {
+  grid-column: span 6;
+}
+
 @media (max-width: 900px) {
   .bento {
     grid-template-columns: 1fr;
@@ -700,7 +704,8 @@ h4 {
 
   .c2,
   .c3,
-  .c4 {
+  .c4,
+  .c6 {
     grid-column: auto;
   }
 }

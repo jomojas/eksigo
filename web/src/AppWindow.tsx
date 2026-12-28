@@ -7,7 +7,7 @@ import shots from "./shots.json";
 // window scrolls under its top bar, as in the app (<page>-full.webp). Nothing else on the screenshot does anything:
 // a click there is only a click.
 
-export const PAGES = ["today", "podcasts", "library", "dictation", "listen", "watch", "speak", "realtalk", "words", "progress"] as const;
+export const PAGES = ["today", "podcasts", "library", "dictation", "listen", "watch", "speak", "realtalk", "lookup", "words", "progress"] as const;
 export type Page = (typeof PAGES)[number];
 
 /** The sidebar items, by where the app draws them in its 1280 × 800 window (the middle of each row). */
@@ -15,10 +15,11 @@ const SIDEBAR: [Page, number][] = [
   ["today", 128],
   ["podcasts", 159],
   ["library", 190],
-  ["words", 221],
-  ["progress", 252],
-  ["realtalk", 283],
-  ["dictation", 349], // "In progress": the episode being dictated
+  ["lookup", 221],
+  ["words", 252],
+  ["progress", 283],
+  ["realtalk", 314],
+  ["dictation", 380], // "In progress": the episode being dictated
 ];
 
 export function pageName(t: Strings, p: Page): string {
@@ -31,6 +32,7 @@ export function pageName(t: Strings, p: Page): string {
     watch: t.watchT,
     speak: t.spT,
     realtalk: t.rtT,
+    lookup: t.pgLookup,
     words: t.pgWords,
     progress: t.pgProgress,
   };
