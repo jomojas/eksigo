@@ -89,7 +89,7 @@ export function App() {
   );
 }
 
-const TABS: Page[] = ["today", "dictation", "listen", "watch", "speak", "realtalk", "words", "progress"];
+const TABS: Page[] = ["today", "dictation", "listen", "watch", "speak", "lookup", "realtalk", "words", "progress"];
 
 /** The app's screens: tabs above a window whose sidebar also switches them, and a line about each. */
 function Tour({ lang, t }: { lang: Lang; t: Strings }) {
@@ -104,6 +104,7 @@ function Tour({ lang, t }: { lang: Lang; t: Strings }) {
     watch: t.capWatch,
     speak: t.capSpeak,
     realtalk: t.capRealtalk,
+    lookup: t.capLookup,
     words: t.capWords,
     progress: t.capProgress,
   };
@@ -235,6 +236,10 @@ function Features({ lang, t }: { lang: Lang; t: Strings }) {
               <span key={f} className="chip">{f}</span>
             ))}
           </div>
+        </article>
+        <article className="card c6">
+          <div className="txt"><h3>{t.pgLookup}</h3><p>{t.lookP}</p></div>
+          <Crop lang={lang} page="lookup" x={204} y={110} w={1076} h={392} />
         </article>
         <article className="card c3">
           <div className="txt"><h3>{t.rtT}</h3><p>{t.rtShort}</p></div>

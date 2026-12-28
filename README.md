@@ -41,6 +41,12 @@ Free and open source. No account needed.
     </td>
   </tr>
   <tr>
+    <td colspan="2" valign="top">
+      <img src="web/public/shots/en/lookup.webp" width="100%" alt="Look up: the meaning of “held up”, when people say it, and examples">
+      <p><b>Look up</b> (uses AI)<br>Heard something in a film or series outside Eksigo? Type the word, or the whole subtitle. The AI tells you what it means, when people say it, and gives examples. Ask more, then add it to <i>My words</i>.</p>
+    </td>
+  </tr>
+  <tr>
     <td width="50%" valign="top">
       <img src="web/public/shots/en/speak.webp" alt="Speak: an episode split into parts to retell">
       <p><b>Speak</b> (uses AI)<br>Retell an episode topic by topic. The AI marks it and shows how a native speaker would say it.</p>
