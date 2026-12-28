@@ -14,6 +14,7 @@ import { useActivity } from "../lib/transcripts";
 import { exampleOf, explained, explainedKey, keepAnswer, meantBy, withoutDash } from "../lib/lookups";
 import { firstLine, speak, useMeaningLanguage } from "../lib/words";
 import { AskInput } from "./AskInput";
+import { ChatScroll } from "./ChatScroll";
 import { AiProblemLine, AiSource, AnswerText, type AnswerPick } from "./Ask";
 import { Icon } from "./Icon";
 import { Kbd } from "./Shell";
@@ -99,6 +100,9 @@ export function LookupCard({
     return known ? [{ question: "", answer: known }] : [];
   });
   const [asking, setAsking] = useState<AskingWords | null>(null);
+  /** Questions sent from here, and how far the card was scrolled when another took its place. */
+  const [questions, setQuestions] = useState(0);
+  const place = useRef(0);
   const usingAi = !!ai?.using;
   /** A question is being spoken: the keys are the field's (Esc stops only that). */
   const speaking = useRef(false);
@@ -129,6 +133,7 @@ export function LookupCard({
     const mine = generation.current;
     const mineToo = () => mine === generation.current;
     setAsking({ question: q ?? "", text: "", problem: null });
+    if (q) setQuestions((n) => n + 1);
     const onText = (t: string) => mineToo() && setAsking((a) => (a ? { ...a, text: a.text + t } : a));
     (alone ? backend.aiLookUp(lang, sel.text, talk, q, onText) : backend.aiExplain(lang, sel.text, sel.sentence, talk, q, onText)).then(
       (answer) => {
@@ -351,182 +356,187 @@ export function LookupCard({
 
   return (
     <div ref={card} className={docked ? "lookup lookup-docked" : "lookup"} role="dialog" aria-label={title} style={docked ? undefined : { top: pos.top, left: pos.left, width: WIDTH }}>
-      <div>
-        {onBack && (
-          <button type="button" className="btn btn-sm btn-ghost" style={{ marginLeft: -8, marginBottom: 6 }} onClick={onBack}>
-            <Icon name="chevron-left" size={12} />
-            {backTo}
-          </button>
-        )}
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <div className="h2" style={{ fontSize: 18, minWidth: 0, overflowWrap: "anywhere" }}>
-            {alone && title.includes(" ") ? <AnswerText text={dictionary && result?.whole ? title : sel.text} onPick={pickInner} style={{ font: "inherit", color: "inherit" }} /> : title}
-          </div>
-          <CopyButton text={title} />
-        </div>
-        {dictionary && result?.whole && entry && entry.headword !== result.query && <div className="lookup-sub">{t("from “{word}”", { word: result.query })}</div>}
-        {dictionary && result?.whole && entry?.ipa && <div className="lookup-sub mono">{entry.ipa}</div>}
-        {dictionary && result && !result.whole && !single && !line && <div className="lookup-sub">{t("Not in the dictionary as a phrase · each word")}</div>}
-      </div>
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-        {!sel.fromAi && (
-          <button type="button" className="btn btn-sm" onClick={asSaid} disabled={!path || times.length === 0}>
-            <Icon name="play" size={11} />
-            {t(isVideoPath(path) ? "As said in the video" : "As said in the episode")}
-          </button>
-        )}
-        <button type="button" className="btn btn-sm btn-ghost" onClick={() => speak(sel.text)} title={t("Read by your computer's voice")}>
-          <Icon name="speaker" size={14} />
-          {t("Slow voice")}
-        </button>
-      </div>
-
-      {error && (
-        <div className="notice notice-error" role="alert" style={{ fontSize: 13 }}>
-          {error}
-        </div>
-      )}
-      {!result && !error && <div className="lookup-sub">Looking it up… (the dictionary downloads once, about 5 MB)</div>}
-
-      {machine && !dictionary && (
-        <div aria-live="polite">
-          {machine.state === "done" ? (
-            <div className="lookup-translation">{machine.text}</div>
-          ) : machine.state === "loading" ? (
-            <div className="lookup-sub">{t(translatorWarm ? "Translating…" : "Translating… the first one takes a few seconds")}</div>
-          ) : (
-            <div className="lookup-sub">
-              {translatorProgress
-                ? t("The translator is downloading · {pct}%. The translation shows here when it's ready.", { pct: Math.round((translatorProgress.received / translatorProgress.total) * 100) })
-                : t("The translator is downloading. The translation shows here when it's ready.")}
-            </div>
-          )}
-        </div>
-      )}
-      {dictionary && result.whole && entry && <Meaning entry={entry} />}
-      {dictionary && !result.whole && entry && (
-        <div className="lookup-found">
-          <div className="lookup-sub">{t("Phrase inside")}</div>
-          <b>{entry.headword}</b>
-          <span>{firstLine(entry.meaning)}</span>
-        </div>
-      )}
-      {dictionary && single && !entry && (
-        <div className="lookup-sub">{t(aiExplains ? "Not in the dictionary · explained by AI" : "Not in the dictionary. Add it with your own note.")}</div>
-      )}
-      {dictionary && result.words.length > 0 && !line && !(alone && result.whole) && (
+      <ChatScroll className="lookup-body" asked={questions} place={place}>
         <div>
-          {result.words.map((w, i) => (
-            <div key={i} className="wordline">
-              <b>{w.text}</b>
-              <span>
-                {w.entry ? (
-                  <>
-                    <span className="mono lookup-ipa">
-                      {w.entry.headword !== w.text && `→ ${w.entry.headword} `}
-                      {w.entry.ipa}
-                    </span>{" "}
-                    {firstLine(w.entry.meaning)}
-                  </>
-                ) : (
-                  <span style={{ color: "var(--ink-tertiary)" }}>{t("not found")}</span>
-                )}
-              </span>
+          {onBack && (
+            <button type="button" className="btn btn-sm btn-ghost" style={{ marginLeft: -8, marginBottom: 6 }} onClick={onBack}>
+              <Icon name="chevron-left" size={12} />
+              {backTo}
+            </button>
+          )}
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <div className="h2" style={{ fontSize: 18, minWidth: 0, overflowWrap: "anywhere" }}>
+              {alone && title.includes(" ") ? <AnswerText text={dictionary && result?.whole ? title : sel.text} onPick={pickInner} style={{ font: "inherit", color: "inherit" }} /> : title}
             </div>
-          ))}
-        </div>
-      )}
-
-      {result && !translated && (!dictionary || !result.whole || !entry) && !savedId && !aiExplains && !line && (
-        <label className="lookup-note">
-          {t("Your note")}
-          <span className="input">
-            <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("Your own meaning, in any language")} />
-          </span>
-        </label>
-      )}
-
-      {(result || alone) && usingAi && explaining && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 8, paddingTop: 12, borderTop: "1px solid var(--hairline)" }} aria-live="polite">
-          <div style={{ display: "flex", alignItems: "center" }}>
-            <span className="eyebrow">{t(alone ? "Meaning and use" : "In this sentence")}</span>
-            <span style={{ flexGrow: 1 }} />
-            <AiSource ai={ai} />
+            <CopyButton text={title} />
           </div>
-          {talk.map((t, i) => (
-            <div key={i} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {t.question && <div className="ask-me">{t.question}</div>}
-              <AnswerText text={t.answer} onPick={pickInner} />
-            </div>
-          ))}
-          {asking && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {asking.question && <div className="ask-me">{asking.question}</div>}
-              {asking.problem ? (
-                <AiProblemLine problem={asking.problem} onRetry={() => ask(asking.question || null, true)} onLeave={onClose} />
-              ) : asking.text ? (
-                <div className="ai-text">
-                  {asking.text}
-                  <span className="caret" aria-hidden="true" />
-                </div>
-              ) : (
-                <div className="lookup-sub">{t("Explaining…")}</div>
-              )}
-            </div>
-          )}
-          {talk.length > 0 && (
-            <AskInput
-              key={key}
-              about={`${sel.text}. ${sel.sentence}`.trim()}
-              placeholder={t("Ask about these words…")}
-              label={t("Ask about these words")}
-              busy={busy}
-              onSend={ask}
-              onVoice={(inUse) => (speaking.current = inUse)}
-              small
-            />
-          )}
+          {dictionary && result?.whole && entry && entry.headword !== result.query && <div className="lookup-sub">{t("from “{word}”", { word: result.query })}</div>}
+          {dictionary && result?.whole && entry?.ipa && <div className="lookup-sub mono">{entry.ipa}</div>}
+          {dictionary && result && !result.whole && !single && !line && <div className="lookup-sub">{t("Not in the dictionary as a phrase · each word")}</div>}
         </div>
-      )}
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {!sel.fromAi && (
+            <button type="button" className="btn btn-sm" onClick={asSaid} disabled={!path || times.length === 0}>
+              <Icon name="play" size={11} />
+              {t(isVideoPath(path) ? "As said in the video" : "As said in the episode")}
+            </button>
+          )}
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => speak(sel.text)} title={t("Read by your computer's voice")}>
+            <Icon name="speaker" size={14} />
+            {t("Slow voice")}
+          </button>
+        </div>
 
-      <div style={{ display: "flex", alignItems: "center", gap: 8, paddingTop: 12, borderTop: "1px solid var(--hairline)", flexWrap: "wrap" }}>
-        {meant && (
-          <button type="button" className="btn btn-sm btn-primary" onClick={() => onInstead?.(meant)}>
-            {t("Look up “{word}”", { word: meant })}
-          </button>
+        {error && (
+          <div className="notice notice-error" role="alert" style={{ fontSize: 13 }}>
+            {error}
+          </div>
         )}
-        {savedId ? (
-          <span className="flag-label" style={{ color: "var(--semantic-success)" }}>
-            <Icon name="check" size={14} />
-            {t("In My words")}
-          </span>
-        ) : (
-          <button type="button" className={meant ? "btn btn-sm btn-ghost" : "btn btn-sm btn-primary"} onClick={save} disabled={!result || machine?.state === "loading"}>
-            <Icon name="plus" size={13} />
-            {t("Add to My words")} <Kbd keys="A" />
-          </button>
+        {!result && !error && <div className="lookup-sub">Looking it up… (the dictionary downloads once, about 5 MB)</div>}
+
+        {machine && !dictionary && (
+          <div aria-live="polite">
+            {machine.state === "done" ? (
+              <div className="lookup-translation">{machine.text}</div>
+            ) : machine.state === "loading" ? (
+              <div className="lookup-sub">{t(translatorWarm ? "Translating…" : "Translating… the first one takes a few seconds")}</div>
+            ) : (
+              <div className="lookup-sub">
+                {translatorProgress
+                  ? t("The translator is downloading · {pct}%. The translation shows here when it's ready.", { pct: Math.round((translatorProgress.received / translatorProgress.total) * 100) })
+                  : t("The translator is downloading. The translation shows here when it's ready.")}
+              </div>
+            )}
+          </div>
         )}
-        {result && usingAi && !explaining && !alone && (
-          <button type="button" className="btn btn-sm btn-ghost" style={{ color: "var(--ink)" }} onClick={() => ask(null)}>
-            {t("Explain in this sentence")} <Kbd keys="E" />
-          </button>
+        {dictionary && result.whole && entry && <Meaning entry={entry} />}
+        {dictionary && !result.whole && entry && (
+          <div className="lookup-found">
+            <div className="lookup-sub">{t("Phrase inside")}</div>
+            <b>{entry.headword}</b>
+            <span>{firstLine(entry.meaning)}</span>
+          </div>
         )}
-        {result && ai && !usingAi && (
-          <button
-            type="button"
-            className="btn btn-sm btn-ghost"
-            title={t(alone ? "When to use it, with examples, needs AI" : "Explaining words in their sentence needs AI")}
-            onClick={() => {
-              onClose();
-              navigate(SETTINGS_AI);
-            }}
-          >
-            {t("Set up AI to explain")}
-          </button>
+        {dictionary && single && !entry && (
+          <div className="lookup-sub">{t(aiExplains ? "Not in the dictionary · explained by AI" : "Not in the dictionary. Add it with your own note.")}</div>
         )}
-        {!savedId && talk.length > 0 && <span className="lookup-sub">{t("The explanation is saved with it.")}</span>}
+        {dictionary && result.words.length > 0 && !line && !(alone && result.whole) && (
+          <div>
+            {result.words.map((w, i) => (
+              <div key={i} className="wordline">
+                <b>{w.text}</b>
+                <span>
+                  {w.entry ? (
+                    <>
+                      <span className="mono lookup-ipa">
+                        {w.entry.headword !== w.text && `→ ${w.entry.headword} `}
+                        {w.entry.ipa}
+                      </span>{" "}
+                      {firstLine(w.entry.meaning)}
+                    </>
+                  ) : (
+                    <span style={{ color: "var(--ink-tertiary)" }}>{t("not found")}</span>
+                  )}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {dictionary && result?.source && <div className="lookup-credit">{t("Meanings: {source}", { source: result.source })}</div>}
+
+        {result && !translated && (!dictionary || !result.whole || !entry) && !savedId && !aiExplains && !line && (
+          <label className="lookup-note">
+            {t("Your note")}
+            <span className="input">
+              <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("Your own meaning, in any language")} />
+            </span>
+          </label>
+        )}
+
+        {(result || alone) && usingAi && explaining && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8, paddingTop: 12, borderTop: "1px solid var(--hairline)" }} aria-live="polite">
+            <div style={{ display: "flex", alignItems: "center" }}>
+              <span className="eyebrow">{t(alone ? "Meaning and use" : "In this sentence")}</span>
+              <span style={{ flexGrow: 1 }} />
+              <AiSource ai={ai} />
+            </div>
+            {talk.map((t, i) => (
+              <div key={i} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {t.question && <div className="ask-me">{t.question}</div>}
+                <AnswerText text={t.answer} onPick={pickInner} />
+              </div>
+            ))}
+            {asking && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {asking.question && <div className="ask-me">{asking.question}</div>}
+                {asking.problem ? (
+                  <AiProblemLine problem={asking.problem} onRetry={() => ask(asking.question || null, true)} onLeave={onClose} />
+                ) : asking.text ? (
+                  <div className="ai-text">
+                    {asking.text}
+                    <span className="caret" aria-hidden="true" />
+                  </div>
+                ) : (
+                  <div className="lookup-sub">{t("Explaining…")}</div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </ChatScroll>
+
+      <div className="lookup-foot">
+        {(result || alone) && usingAi && talk.length > 0 && (
+          <AskInput
+            key={key}
+            about={`${sel.text}. ${sel.sentence}`.trim()}
+            placeholder={t("Ask about these words…")}
+            label={t("Ask about these words")}
+            busy={busy}
+            onSend={ask}
+            onVoice={(inUse) => (speaking.current = inUse)}
+            small
+          />
+        )}
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          {meant && (
+            <button type="button" className="btn btn-sm btn-primary" onClick={() => onInstead?.(meant)}>
+              {t("Look up “{word}”", { word: meant })}
+            </button>
+          )}
+          {savedId ? (
+            <span className="flag-label" style={{ color: "var(--semantic-success)" }}>
+              <Icon name="check" size={14} />
+              {t("In My words")}
+            </span>
+          ) : (
+            <button type="button" className={meant ? "btn btn-sm btn-ghost" : "btn btn-sm btn-primary"} onClick={save} disabled={!result || machine?.state === "loading"}>
+              <Icon name="plus" size={13} />
+              {t("Add to My words")} <Kbd keys="A" />
+            </button>
+          )}
+          {result && usingAi && !explaining && !alone && (
+            <button type="button" className="btn btn-sm btn-ghost" style={{ color: "var(--ink)" }} onClick={() => ask(null)}>
+              {t("Explain in this sentence")} <Kbd keys="E" />
+            </button>
+          )}
+          {result && ai && !usingAi && (
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              title={t(alone ? "When to use it, with examples, needs AI" : "Explaining words in their sentence needs AI")}
+              onClick={() => {
+                onClose();
+                navigate(SETTINGS_AI);
+              }}
+            >
+              {t("Set up AI to explain")}
+            </button>
+          )}
+          {!savedId && talk.length > 0 && <span className="lookup-sub">{t("The explanation is saved with it.")}</span>}
+        </div>
       </div>
-      {dictionary && result?.source && <div className="lookup-credit">{t("Meanings: {source}", { source: result.source })}</div>}
     </div>
   );
 }

@@ -9,6 +9,7 @@ import { chatGptCanFillIn, chooseAi, canUpgrade, limitOver, problemText, saveWor
 import { aiProblem, backend, type AiMessage, type AiProblem, type AiStatus, type Reason, type WhyItem } from "../lib/backend";
 import { useMeaningLanguage } from "../lib/words";
 import { AskInput } from "./AskInput";
+import { ChatScroll } from "./ChatScroll";
 import { Icon, type IconName } from "./Icon";
 import { LookupCard, type Selection } from "./LookupCard";
 import { t } from "../lib/i18n";
@@ -252,7 +253,8 @@ export function AskPanel({
   const navigate = useNavigate();
   const [messages, setMessages] = useState<AiMessage[] | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
-  const thread = useRef<HTMLDivElement>(null);
+  const [questions, setQuestions] = useState(0);
+  const panel = useRef<HTMLDivElement>(null);
   // Words looked up in an answer: the card floats over the conversation, which stays as it was.
   const [pick, setPick] = useState<Selection | null>(null);
   const [hint, setHint] = useState(() => !hintSeen());
@@ -283,16 +285,29 @@ export function AskPanel({
     };
   }, [itemId, attemptId, idx]);
 
-  // The newest at the bottom stays in view while it's written.
+  // Under a sentence, the page scrolls along when the panel grows past the bottom of the window, so the field for the
+  // next question stays in sight. Not when the learner has scrolled it out of sight themselves.
+  const off = !!ai && !ai.using;
   useEffect(() => {
-    const t = thread.current;
-    if (t) t.scrollTop = t.scrollHeight;
-  }, [messages, pending?.text, pending?.problem]);
+    const el = panel.current;
+    const page = el?.closest(".content");
+    if (docked || !el || !page) return;
+    let height = 0;
+    const grown = new ResizeObserver(() => {
+      const more = el.offsetHeight - height;
+      height = el.offsetHeight;
+      const below = el.getBoundingClientRect().bottom + 12 - page.getBoundingClientRect().bottom;
+      if (more > 0 && below > 0 && below <= more + 12) page.scrollTop += below;
+    });
+    grown.observe(el);
+    return () => grown.disconnect();
+  }, [docked, off]);
 
   const send = (question: string, why: boolean) => {
     const q = question.trim();
     if ((!q && !why) || (pending && !pending.problem)) return;
     setPending({ question: why ? WHY : q, why, text: "", problem: null });
+    setQuestions((n) => n + 1);
     backend
       .aiAsk(lang, itemId, attemptId, idx, q, why, (t) => setPending((p) => (p ? { ...p, text: p.text + t } : p)))
       .then(
@@ -324,7 +339,7 @@ export function AskPanel({
   const busy = !!pending && !pending.problem;
 
   return (
-    <div className={docked ? "ask ask-docked" : "ask"} role="region" aria-label={label}>
+    <div ref={panel} className={docked ? "ask ask-docked" : "ask"} role="region" aria-label={label}>
       <div className="ask-head">
         <span className="h2" style={{ fontSize: 13 }}>
           {docked ? label : t("Ask about this sentence")}
@@ -336,7 +351,7 @@ export function AskPanel({
           <Icon name="x" size={13} />
         </button>
       </div>
-      <div className="ask-thread" ref={thread} aria-live="polite">
+      <ChatScroll className="ask-thread" asked={questions} fromEnd live>
         {empty && (
           <div className="lookup-sub" style={{ fontSize: 13 }}>
             {t(mistakes ? "Ask anything about sentence {n}: why you missed it, what it means, the grammar. In any language." : "Ask anything about sentence {n}: what it means, the grammar. In any language.", { n: idx + 1 })}
@@ -376,7 +391,7 @@ export function AskPanel({
             )}
           </Exchange>
         )}
-      </div>
+      </ChatScroll>
       <div className="ask-composer">
         {chips.length > 0 && (
           <div className="ask-chips">
