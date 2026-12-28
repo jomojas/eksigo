@@ -23,6 +23,7 @@ import { Library } from "./pages/Library";
 import { Progress } from "./pages/Progress";
 import { Today } from "./pages/Today";
 import { Words } from "./pages/Words";
+import { LookUp } from "./pages/LookUp";
 import { Podcasts } from "./pages/Podcasts";
 import { Settings } from "./pages/Settings";
 import { Practice } from "./pages/Practice";
@@ -48,6 +49,7 @@ const router = createHashRouter([
       { path: "library/:itemId/speak", element: <SpeakScreen /> },
       { path: "library/:itemId/speak/:part", element: <SpeakPartScreen /> },
       { path: "library/:itemId/speak/:part/try/:tryId", element: <SpeakPartScreen /> },
+      { path: "look-up", element: <LookUp /> },
       { path: "words", element: <Words /> },
       { path: "words/practice", element: <Practice /> },
       { path: "progress", element: <Progress /> },

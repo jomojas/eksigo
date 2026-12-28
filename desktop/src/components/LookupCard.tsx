@@ -3,6 +3,7 @@
 // said in the episode or read slowly; and Add to My words. With AI set up (design D19), Explain (E) says what they
 // mean in this sentence, and questions about them follow; the AI is asked by itself only when neither the
 // dictionary nor the translator found anything. The explanation is kept with the word when it's added.
+// On Look up (pages/LookUp.tsx) the words were typed, with no sentence around them: the AI is asked at once.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
@@ -10,6 +11,7 @@ import { aiProblem, backend, isTranslationModel, on, type AiProblem, type Entry,
 import { SETTINGS_AI, useAi } from "../lib/ai";
 import { usePlayer } from "../lib/playback";
 import { useActivity } from "../lib/transcripts";
+import { exampleOf, explained, explainedKey, keepAnswer, meantBy, withoutDash } from "../lib/lookups";
 import { firstLine, speak, useMeaningLanguage } from "../lib/words";
 import { AskInput } from "./AskInput";
 import { AiProblemLine, AiSource, AnswerText, type AnswerPick } from "./Ask";
@@ -31,6 +33,8 @@ export type Selection = {
   rect: DOMRect;
   /** Picked in an AI answer about sentence `idx`: `sentence` is the answer's, and no audio has the words. */
   fromAi?: boolean;
+  /** Typed on Look up (`sentence` is empty), or picked there in the line or its explanation: there's no episode. */
+  lookedUp?: boolean;
 };
 
 /** The words the open card is about were picked once more, as the second click of a double-click does. */
@@ -41,21 +45,21 @@ const WIDTH = 360;
 /** The translation of a selection of several words. */
 type Machine = { state: "loading" } | { state: "done"; text: string } | { state: "missing" } | { state: "failed" };
 
-/** What the AI said a selection means in its sentence, by language, sentence and words: asked once per run. */
 type AskingWords = { question: string; text: string; problem: AiProblem | null };
-const explained = new Map<string, string>();
 
 /** Ready to show: the first translation also loads the model, which takes a few seconds. */
 let translatorWarm = false;
 
 /** `docked`: in a side panel (Listen) rather than floating by the selection. `onSaved`: told the text saved.
- * `onBack`: this card is for words picked in another card's explanation, and goes back to it (`backTo`). */
+ * `onInstead`: looks up the right spelling of words typed wrongly. `onBack`: this card is for words picked in
+ * another card's explanation, and goes back to it (`backTo`). */
 export function LookupCard({
   sel,
   path,
   onClose,
   docked = false,
   onSaved,
+  onInstead,
   onBack,
   backTo,
 }: {
@@ -64,13 +68,16 @@ export function LookupCard({
   onClose: () => void;
   docked?: boolean;
   onSaved?: (text: string) => void;
+  onInstead?: (text: string) => void;
   onBack?: () => void;
   backTo?: string;
 }) {
   // Words picked in the explanation open in their own card in this one's place, with a way back.
   const [inner, setInner] = useState<Selection | null>(null);
   const pickInner = (p: AnswerPick) =>
-    setInner({ itemId: sel.itemId, idx: sel.idx, from: 0, to: 0, text: p.text, typed: "", sentence: p.sentence, rect: p.rect, fromAi: true });
+    setInner({ itemId: sel.itemId, idx: sel.idx, from: 0, to: 0, text: p.text, typed: "", sentence: withoutDash(p.sentence), rect: p.rect, fromAi: true, lookedUp: sel.lookedUp });
+  /** Typed on its own, with no sentence to read it in. */
+  const alone = !!sel.lookedUp && !sel.sentence;
   const [lang] = useMeaningLanguage();
   const [result, setResult] = useState<Lookup | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -86,7 +93,7 @@ export function LookupCard({
   const { status: ai } = useAi();
   const navigate = useNavigate();
   // The conversation about these words: the explanation first (no question), then the learner's questions.
-  const key = `${lang}|${sel.sentence}|${sel.text}`;
+  const key = explainedKey(lang, sel.sentence, sel.text);
   const [talk, setTalk] = useState<Exchange[]>(() => {
     const known = explained.get(key);
     return known ? [{ question: "", answer: known }] : [];
@@ -96,6 +103,8 @@ export function LookupCard({
   /** A question is being spoken: the keys are the field's (Esc stops only that). */
   const speaking = useRef(false);
   const busy = !!asking && !asking.problem;
+  /** On Look up, what was added from this card, as it is in My words. */
+  const savedHere = useRef("");
   // Another selection starts its own conversation; answers still coming for the last one are dropped.
   const generation = useRef(0);
   const shownKey = useRef(key);
@@ -109,14 +118,25 @@ export function LookupCard({
     setAsking(null);
   }, [key]);
 
+  /** Added before the answer came: the word gets the explanation now, unless it was removed meanwhile. */
+  const fillIn = (text: string, answer: string) =>
+    backend.wordSaved(text).then((id) => {
+      if (id) backend.addLookedUp({ text, headword: "", ipa: "", meaning: "", note: "", explanation: answer, sentence: sel.sentence || exampleOf(answer, text) });
+    });
+
   const ask = (q: string | null, again = false) => {
     if (!usingAi || (busy && !again) || (q === null && talk.length > 0)) return;
     const mine = generation.current;
     const mineToo = () => mine === generation.current;
     setAsking({ question: q ?? "", text: "", problem: null });
-    backend.aiExplain(lang, sel.text, sel.sentence, talk, q, (t) => mineToo() && setAsking((a) => (a ? { ...a, text: a.text + t } : a))).then(
+    const onText = (t: string) => mineToo() && setAsking((a) => (a ? { ...a, text: a.text + t } : a));
+    (alone ? backend.aiLookUp(lang, sel.text, talk, q, onText) : backend.aiExplain(lang, sel.text, sel.sentence, talk, q, onText)).then(
       (answer) => {
-        if (talk.length === 0) explained.set(key, answer);
+        if (talk.length === 0) {
+          explained.set(key, answer);
+          if (alone) keepAnswer(sel.text, lang, answer);
+          if (savedHere.current) fillIn(savedHere.current, answer);
+        }
         if (!mineToo()) return;
         setTalk((t) => [...t, { question: q ?? "", answer }]);
         setAsking(null);
@@ -145,13 +165,14 @@ export function LookupCard({
   // and the translation follows once it has. Meanings in English have nothing to translate into, so they,
   // and a translation that fails, show the dictionary instead: the phrase, or each word.
   const several = !!result && result.words.length > 0;
-  const wantsMachine = several && lang !== "en";
+  // On its own, a phrase the dictionary has is better explained there.
+  const wantsMachine = several && lang !== "en" && !(alone && result.whole);
   useEffect(() => on("model-download", (p) => isTranslationModel(p.id) && p.state === "done" && setTranslatorReady((n) => n + 1)), []);
   useEffect(() => {
     if (!wantsMachine) return setMachine(null);
     let live = true;
     setMachine({ state: "loading" });
-    backend.translate(lang, sel.itemId, sel.idx, sel.text, sel.fromAi ? sel.sentence : undefined).then(
+    backend.translate(lang, sel.itemId, sel.idx, sel.text, sel.fromAi ? sel.sentence || sel.text : undefined).then(
       (t) => {
         if (!live) return;
         if (t.missing) {
@@ -201,8 +222,28 @@ export function LookupCard({
     const fromDictionary = !translated && !!entry && result.whole;
     const meaning =
       translated ??
+      // On Look up the AI has explained it, or it will be the learner's own note.
+      (sel.lookedUp && nothingFound ? "" : null) ??
       (fromDictionary ? entry.meaning : machine && machine.state !== "failed" ? "" : [entry ? `${entry.headword}: ${firstLine(entry.meaning)}` : null, ...words].filter(Boolean).join("\n"));
     try {
+      if (sel.lookedUp) {
+        const w = await backend.addLookedUp({
+          // A whole line stays as it was typed.
+          text: result.words.length > 5 ? sel.text : result.query || sel.text,
+          headword: fromDictionary ? entry.headword : "",
+          ipa: fromDictionary ? entry.ipa : "",
+          meaning,
+          note,
+          explanation: talk[0]?.answer ?? "",
+          sentence: sel.sentence || exampleOf(talk[0]?.answer ?? "", result.query),
+        });
+        savedHere.current = w.text;
+        const late = explained.get(key);
+        if (late && talk.length === 0) fillIn(w.text, late);
+        setSavedId(w.id);
+        onSaved?.(w.text);
+        return;
+      }
       const w = await backend.addWord({
         text: result.query || sel.text,
         headword: fromDictionary ? entry.headword : "",
@@ -275,11 +316,19 @@ export function LookupCard({
   const title = dictionary && result?.whole && entry ? entry.headword : sel.text.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, "");
   // Neither the dictionary nor the translator has anything: the AI is asked by itself.
   const nothingFound = !!result && !result.entry && result.words.every((w) => !w.entry) && (!wantsMachine || machine?.state === "failed");
+  // On Look up it is asked at once: typing the words was asking.
+  const askNow = nothingFound || alone;
+  const askedFor = useRef("");
   useEffect(() => {
-    if (nothingFound && usingAi && talk.length === 0 && !asking) ask(null);
+    if (!askNow || !usingAi || talk.length > 0 || asking || askedFor.current === key) return;
+    askedFor.current = key;
+    ask(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nothingFound, usingAi]);
+  }, [askNow, usingAi, key]);
   const explaining = talk.length > 0 || !!asking;
+  const meant = alone && onInstead ? meantBy(talk[0]?.answer ?? "") : null;
+  /** A whole line: the AI explains it, a list of its words doesn't help. */
+  const line = alone && usingAi && !!result && result.words.length > 5;
   // Nothing found and the AI explains it instead: no need for the learner's own note.
   const aiExplains = nothingFound && usingAi && explaining && !asking?.problem;
 
@@ -311,13 +360,13 @@ export function LookupCard({
         )}
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           <div className="h2" style={{ fontSize: 18, minWidth: 0, overflowWrap: "anywhere" }}>
-            {title}
+            {alone && title.includes(" ") ? <AnswerText text={dictionary && result?.whole ? title : sel.text} onPick={pickInner} style={{ font: "inherit", color: "inherit" }} /> : title}
           </div>
           <CopyButton text={title} />
         </div>
         {dictionary && result?.whole && entry && entry.headword !== result.query && <div className="lookup-sub">{t("from “{word}”", { word: result.query })}</div>}
         {dictionary && result?.whole && entry?.ipa && <div className="lookup-sub mono">{entry.ipa}</div>}
-        {dictionary && result && !result.whole && !single && <div className="lookup-sub">{t("Not in the dictionary as a phrase · each word")}</div>}
+        {dictionary && result && !result.whole && !single && !line && <div className="lookup-sub">{t("Not in the dictionary as a phrase · each word")}</div>}
       </div>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
         {!sel.fromAi && (
@@ -365,7 +414,7 @@ export function LookupCard({
       {dictionary && single && !entry && (
         <div className="lookup-sub">{t(aiExplains ? "Not in the dictionary · explained by AI" : "Not in the dictionary. Add it with your own note.")}</div>
       )}
-      {dictionary && result.words.length > 0 && (
+      {dictionary && result.words.length > 0 && !line && !(alone && result.whole) && (
         <div>
           {result.words.map((w, i) => (
             <div key={i} className="wordline">
@@ -388,7 +437,7 @@ export function LookupCard({
         </div>
       )}
 
-      {result && !translated && (!dictionary || !result.whole || !entry) && !savedId && !aiExplains && (
+      {result && !translated && (!dictionary || !result.whole || !entry) && !savedId && !aiExplains && !line && (
         <label className="lookup-note">
           {t("Your note")}
           <span className="input">
@@ -397,10 +446,10 @@ export function LookupCard({
         </label>
       )}
 
-      {result && usingAi && explaining && (
+      {(result || alone) && usingAi && explaining && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, paddingTop: 12, borderTop: "1px solid var(--hairline)" }} aria-live="polite">
           <div style={{ display: "flex", alignItems: "center" }}>
-            <span className="eyebrow">{t("In this sentence")}</span>
+            <span className="eyebrow">{t(alone ? "Meaning and use" : "In this sentence")}</span>
             <span style={{ flexGrow: 1 }} />
             <AiSource ai={ai} />
           </div>
@@ -428,7 +477,7 @@ export function LookupCard({
           {talk.length > 0 && (
             <AskInput
               key={key}
-              about={`${sel.text}. ${sel.sentence}`}
+              about={`${sel.text}. ${sel.sentence}`.trim()}
               placeholder={t("Ask about these words…")}
               label={t("Ask about these words")}
               busy={busy}
@@ -441,18 +490,23 @@ export function LookupCard({
       )}
 
       <div style={{ display: "flex", alignItems: "center", gap: 8, paddingTop: 12, borderTop: "1px solid var(--hairline)", flexWrap: "wrap" }}>
+        {meant && (
+          <button type="button" className="btn btn-sm btn-primary" onClick={() => onInstead?.(meant)}>
+            {t("Look up “{word}”", { word: meant })}
+          </button>
+        )}
         {savedId ? (
           <span className="flag-label" style={{ color: "var(--semantic-success)" }}>
             <Icon name="check" size={14} />
             {t("In My words")}
           </span>
         ) : (
-          <button type="button" className="btn btn-sm btn-primary" onClick={save} disabled={!result || machine?.state === "loading"}>
+          <button type="button" className={meant ? "btn btn-sm btn-ghost" : "btn btn-sm btn-primary"} onClick={save} disabled={!result || machine?.state === "loading"}>
             <Icon name="plus" size={13} />
             {t("Add to My words")} <Kbd keys="A" />
           </button>
         )}
-        {result && usingAi && !explaining && (
+        {result && usingAi && !explaining && !alone && (
           <button type="button" className="btn btn-sm btn-ghost" style={{ color: "var(--ink)" }} onClick={() => ask(null)}>
             {t("Explain in this sentence")} <Kbd keys="E" />
           </button>
@@ -461,7 +515,7 @@ export function LookupCard({
           <button
             type="button"
             className="btn btn-sm btn-ghost"
-            title={t("Explaining words in their sentence needs AI")}
+            title={t(alone ? "When to use it, with examples, needs AI" : "Explaining words in their sentence needs AI")}
             onClick={() => {
               onClose();
               navigate(SETTINGS_AI);

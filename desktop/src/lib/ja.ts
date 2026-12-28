@@ -1196,4 +1196,20 @@ export const ja: Record<string, string> = {
   "Voice questions couldn't be set up. Check your connection, then try again.": "音声での質問を準備できませんでした。接続を確認して、もう一度お試しください。",
   "Nothing was heard. Click the microphone and try again.": "何も聞こえませんでした。マイクをクリックして、もう一度お試しください。",
   "Two minutes is the longest. Check your question, then send it.": "最長は2分です。質問を確認してから送信してください。",
+
+  // Look up
+  "Look up": "調べる",
+  "Look up “{word}”": "「{word}」を調べる",
+  "Next word": "次の単語",
+  "Watching or reading something outside Eksigo? Type a word, a phrase or a whole line from the subtitles.": "Eksigo の外で動画を見たり何かを読んだりしていますか？字幕の単語、フレーズ、または 1 行をそのまま入力してください。",
+  "A word, a phrase or a whole line": "単語、フレーズ、または 1 行まるごと",
+  "Looked up lately": "最近調べたもの",
+  "Clear": "消去",
+  "Look up a word": "単語を調べる",
+  "Words from films, videos or books outside Eksigo go in with Look up.": "Eksigo の外の映画、動画、本で出会った単語は「調べる」から追加できます。",
+  "From Look up": "「調べる」より",
+  "Read by your computer's voice: from Look up": "コンピューターの音声で読み上げ：「調べる」より",
+  "Meaning and use": "意味と使い方",
+  "When to use it, with examples, needs AI": "使う場面と例文には AI が必要です",
+  "Look up a word from anywhere": "どこで見た単語でも調べる",
 };

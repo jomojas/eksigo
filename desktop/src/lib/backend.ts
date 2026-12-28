@@ -355,6 +355,8 @@ export type WordContext = {
   addedAt: number;
   /** The sentence is from a Real Talk conversation, so it has no episode and no audio. */
   realTalk?: boolean;
+  /** The words were typed on Look up: the learner's own line, an AI example, or the word itself. No audio either. */
+  lookedUp?: boolean;
   /** The sentence is from an AI answer about the episode's sentence: no audio has it (`path` is null). */
   fromAi?: boolean;
 };
@@ -427,6 +429,9 @@ export type ConversationDetail = Conversation & {
 };
 /** A word or expression from a conversation's feedback, for My words. */
 export type SaidWord = { text: string; headword: string; ipa: string; meaning: string; explanation: string; conversationId: number; sentence: string };
+
+/** A word or phrase typed on Look up. `sentence`: one with the words in it, or empty. */
+export type LookedUpWord = { text: string; headword: string; ipa: string; meaning: string; note: string; explanation: string; sentence: string };
 
 /** Words due now, and new ones that may start today (at most 10 a day). */
 export type PracticeCounts = { due: number; new: number; total: number };
@@ -628,6 +633,9 @@ export const backend = {
     call<string>("ai_explain", { lang, text, sentence, history, question, onText: pieces(onText) }, () => sample.aiExplain(text, question, onText)),
   /** The conversation about one sentence; `attemptId` null on Listen. */
   aiThread: (itemId: number, attemptId: number | null, idx: number) => call<AiMessage[]>("ai_thread", { itemId, attemptId, idx }, () => sample.aiThread(itemId, attemptId, idx)),
+  /** What was typed on Look up means and when it is said, or (`question`) a question about it, after `history`. */
+  aiLookUp: (lang: string, text: string, history: Exchange[], question: string | null, onText: (t: string) => void) =>
+    call<string>("ai_look_up", { lang, text, history, question, onText: pieces(onText) }, () => sample.aiLookUp(text, question, onText)),
   aiAsked: (itemId: number, attemptId: number | null) => call<number[]>("ai_asked", { itemId, attemptId }, () => sample.aiAsked(itemId, attemptId)),
   /** `why`: the *Why did I miss this?* chip, answered by reason (not in pieces). */
   aiAsk: (lang: string, itemId: number, attemptId: number | null, idx: number, question: string, why: boolean, onText: (t: string) => void) =>
@@ -724,6 +732,7 @@ export const backend = {
 
   // Dictionary and My words
   lookup: (lang: string, text: string) => call<Lookup>("dictionary_lookup", { lang, text }, () => sample.lookup(text, lang)),
+  addLookedUp: (word: LookedUpWord) => call<SavedWord>("words_add_looked_up", { word }, () => sample.addLookedUp(word)),
   addSaidWord: (word: SaidWord) => call<SavedWord>("words_add_said", { word }, () => sample.addSaidWord(word)),
 
   // Real Talk

@@ -1196,4 +1196,20 @@ export const es: Record<string, string> = {
   "Voice questions couldn't be set up. Check your connection, then try again.": "No se han podido preparar las preguntas por voz. Comprueba tu conexión e inténtalo de nuevo.",
   "Nothing was heard. Click the microphone and try again.": "No se ha oído nada. Haz clic en el micrófono e inténtalo de nuevo.",
   "Two minutes is the longest. Check your question, then send it.": "Dos minutos es el máximo. Revisa tu pregunta y envíala.",
+
+  // Look up
+  "Look up": "Consultar",
+  "Look up “{word}”": "Consultar «{word}»",
+  "Next word": "Siguiente palabra",
+  "Watching or reading something outside Eksigo? Type a word, a phrase or a whole line from the subtitles.": "¿Estás viendo o leyendo algo fuera de Eksigo? Escribe una palabra, una expresión o una línea entera de los subtítulos.",
+  "A word, a phrase or a whole line": "Una palabra, una expresión o una línea entera",
+  "Looked up lately": "Consultado hace poco",
+  "Clear": "Borrar",
+  "Look up a word": "Consultar una palabra",
+  "Words from films, videos or books outside Eksigo go in with Look up.": "Las palabras de películas, vídeos o libros fuera de Eksigo se añaden desde Consultar.",
+  "From Look up": "De Consultar",
+  "Read by your computer's voice: from Look up": "Leído por la voz de tu ordenador: de Consultar",
+  "Meaning and use": "Significado y uso",
+  "When to use it, with examples, needs AI": "Para saber cuándo se usa, con ejemplos, hace falta la IA",
+  "Look up a word from anywhere": "Consultar una palabra de cualquier sitio",
 };

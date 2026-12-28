@@ -60,6 +60,7 @@ class Feature:
 
 FEATURES = {
     "explain": Feature(12_000, 3_000, conversation=True),
+    "look-up": Feature(12_000, 3_000, conversation=True),
     "sentence": Feature(24_000, 4_000, conversation=True),
     "why": Feature(8_000, 5_000),
     "review": Feature(60_000, 6_000),
@@ -88,7 +89,7 @@ class Ask(BaseModel):
 
 def instructions(feature: str, ask: Ask) -> str:
     language = LANGUAGES.get(ask.lang)
-    about = PROMPTS["about_english" if feature.startswith("real-talk") else "about_listening"]
+    about = PROMPTS["about_english" if feature == "look-up" or feature.startswith("real-talk") else "about_listening"]
     learner = PROMPTS["learner" if language else "learner_english"]
     part = PROMPTS["part"] if ask.part and ask.parts else ""
     text = PROMPTS["features"][feature]

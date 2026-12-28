@@ -146,9 +146,9 @@ Signed in. The app sends the learner's text; the server writes the instructions.
 ```json
 {"lang": "zh", "turns": [{"role": "user", "text": "Sentence: I got held up at work.\nSelected: held up"}]}
 ```
-- **`feature`:** `explain`, `sentence`, `why`, `review`, `speak-parts`, `speak-expressions`, `speak-feedback`, `real-talk` or `real-talk-merge`.
+- **`feature`:** `explain`, `look-up`, `sentence`, `why`, `review`, `speak-parts`, `speak-expressions`, `speak-feedback`, `real-talk` or `real-talk-merge`.
 - **`lang`:** the learner's language: `zh`, `ja`, `ko`, `es`, `fr` or `en`.
-- **`turns`:** the learner first and last, the AI in between. Only `explain` and `sentence` are conversations (at most 24 turns); the others take one message.
+- **`turns`:** the learner first and last, the AI in between. Only `explain`, `look-up` and `sentence` are conversations (at most 24 turns); the others take one message.
 - **`part`, `parts`:** for `real-talk`, when a long conversation is sent in parts.
 
 An error before the answer starts has the usual shape. Otherwise the answer is a stream of server-sent events:
