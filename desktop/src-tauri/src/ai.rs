@@ -998,7 +998,18 @@ pub struct Exchange {
 /// What a word or phrase means in this sentence (pressing Explain, or by itself when neither the dictionary nor
 /// the translator had anything), or, with `question`, the learner's own question about these words.
 pub async fn explain(db: &Db, lang: &str, text: &str, sentence: &str, history: &[Exchange], question: Option<&str>, on_text: OnText<'_>) -> Result<String, AiError> {
-    let mut turns = vec![user(format!("Sentence: {sentence}\nSelected: {text}"))];
+    converse(db, "explain", lang, format!("Sentence: {sentence}\nSelected: {text}"), history, question, on_text).await
+}
+
+/// What a word, a phrase or a whole line means that the learner typed on Look up, when people say it, with examples;
+/// or, with `question`, their question about it.
+pub async fn look_up(db: &Db, lang: &str, text: &str, history: &[Exchange], question: Option<&str>, on_text: OnText<'_>) -> Result<String, AiError> {
+    converse(db, "look-up", lang, format!("Typed: {}", text.trim()), history, question, on_text).await
+}
+
+/// `about` and the first explanation, then the learner's questions and their answers.
+async fn converse(db: &Db, feature: prompts::Feature, lang: &str, about: String, history: &[Exchange], question: Option<&str>, on_text: OnText<'_>) -> Result<String, AiError> {
+    let mut turns = vec![user(about)];
     for (i, e) in history.iter().enumerate() {
         if i > 0 {
             turns.push(user(e.question.clone()));
@@ -1013,7 +1024,7 @@ pub async fn explain(db: &Db, lang: &str, text: &str, sentence: &str, history: &
         None if history.is_empty() => {}
         None => return Err(AiError::Failed("Ask a question first.".into())),
     }
-    let answer = ask(db, &Ask { feature: "explain", lang, turns, part: None }, on_text).await?;
+    let answer = ask(db, &Ask { feature, lang, turns, part: None }, on_text).await?;
     Ok(answer.trim().to_string())
 }
 

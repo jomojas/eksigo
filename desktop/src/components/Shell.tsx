@@ -15,12 +15,13 @@ import { setProblem, trayLabels } from "../lib/realtalk";
 import { t } from "../lib/i18n";
 import { demo } from "../lib/demo";
 
-const NAV: { to: string; label: string; icon: IconName }[] = [
-  { to: "/today", label: "Today", icon: "today" },
-  { to: "/podcasts", label: "Podcasts", icon: "podcasts" },
-  { to: "/library", label: "Library", icon: "library" },
-  { to: "/words", label: "My words", icon: "words" },
-  { to: "/progress", label: "Progress", icon: "progress" },
+const NAV: { to: string; label: string; icon: IconName; keys?: string }[] = [
+  { to: "/today", label: "Today", icon: "today", keys: "Mod 1" },
+  { to: "/podcasts", label: "Podcasts", icon: "podcasts", keys: "Mod 2" },
+  { to: "/library", label: "Library", icon: "library", keys: "Mod 3" },
+  { to: "/look-up", label: "Look up", icon: "look-up", keys: "Mod L" },
+  { to: "/words", label: "My words", icon: "words", keys: "Mod 4" },
+  { to: "/progress", label: "Progress", icon: "progress", keys: "Mod 5" },
   { to: "/real-talk", label: "Real Talk", icon: "chat" },
 ];
 
@@ -134,7 +135,7 @@ function AppShell() {
     backend.appInfo().then(setInfo);
   }, []);
 
-  // App-wide shortcuts: Mod , for Settings, Mod 1–5 for the sidebar, Mod K to search, Mod O to add audio.
+  // App-wide shortcuts: Mod , for Settings, Mod 1–5 for the sidebar, Mod L to look a word up, Mod K to search, Mod O to add audio.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!modKey(e) || e.altKey || e.shiftKey) return;
@@ -150,7 +151,10 @@ function AppShell() {
         addAudio().then((added) => added && navigate("/library", { state: { added } }));
       } else if (/^[1-5]$/.test(e.key)) {
         e.preventDefault();
-        navigate(NAV[Number(e.key) - 1].to);
+        navigate(NAV.find((n) => n.keys === `Mod ${e.key}`)!.to);
+      } else if (k === "l") {
+        e.preventDefault();
+        navigate("/look-up", { state: { focus: Date.now() } });
       }
     };
     window.addEventListener("keydown", onKey);
@@ -171,8 +175,8 @@ function AppShell() {
               <span style={{ flexGrow: 1 }} />
               <Kbd keys="Mod K" />
             </button>
-            {NAV.map((n, i) => (
-              <NavLink key={n.to} to={n.to} className="nav" title={keyLabel(`Mod ${i + 1}`)}>
+            {NAV.map((n) => (
+              <NavLink key={n.to} to={n.to} className="nav" title={n.keys && keyLabel(n.keys)}>
                 <Icon name={n.icon} />
                 {t(n.label)}
               </NavLink>

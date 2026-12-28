@@ -22,8 +22,8 @@ struct Prompts {
 static PROMPTS: LazyLock<Prompts> =
     LazyLock::new(|| serde_json::from_str(include_str!("../../../backend/app/prompts.json")).expect("prompts.json reads"));
 
-/// What a request is for, by the name the server knows it by: "explain", "sentence", "why", "review", "speak-parts",
-/// "speak-expressions", "speak-feedback", "real-talk" or "real-talk-merge".
+/// What a request is for, by the name the server knows it by: "explain", "look-up", "sentence", "why", "review",
+/// "speak-parts", "speak-expressions", "speak-feedback", "real-talk" or "real-talk-merge".
 pub type Feature = &'static str;
 
 /// `lang`: the learner's language, which the answer is written in. `part`: this part, of how many.
@@ -37,7 +37,7 @@ pub fn instructions(feature: Feature, lang: &str, part: Option<(usize, usize)>) 
         "fr" => Some("French"),
         _ => None,
     };
-    let about = if feature.starts_with("real-talk") { &p.about_english } else { &p.about_listening };
+    let about = if feature == "look-up" || feature.starts_with("real-talk") { &p.about_english } else { &p.about_listening };
     let part = part.map(|(n, of)| p.part.replace("<<part>>", &n.to_string()).replace("<<parts>>", &of.to_string())).unwrap_or_default();
     p.features[feature]
         .replace("<<learner>>", if language.is_some() { &p.learner } else { &p.learner_english })
@@ -55,7 +55,7 @@ mod tests {
 
     #[test]
     fn every_feature_has_its_instructions() {
-        let all = ["explain", "sentence", "why", "review", "speak-parts", "speak-expressions", "speak-feedback", "real-talk", "real-talk-merge"];
+        let all = ["explain", "look-up", "sentence", "why", "review", "speak-parts", "speak-expressions", "speak-feedback", "real-talk", "real-talk-merge"];
         assert_eq!(PROMPTS.features.len(), all.len());
         for feature in all {
             for lang in ["en", "zh", "ja", "ko", "es", "fr"] {
@@ -69,6 +69,7 @@ mod tests {
     fn the_learner_and_the_part_are_filled_in() {
         assert!(instructions("explain", "zh", None).starts_with("The learner listens to English podcasts to improve their listening. Their own language is Simplified Chinese: write in Simplified Chinese,"));
         assert!(instructions("why", "en", None).starts_with("The learner listens to English podcasts to improve their listening. Write in plain, simple English. They typed"));
+        assert!(instructions("look-up", "zh", None).starts_with("The learner is improving their English. Their own language is Simplified Chinese"));
         assert!(instructions("real-talk", "fr", None).starts_with("The learner is improving their English. Their own language is French"));
         assert!(instructions("real-talk", "fr", Some((2, 3))).contains("transcript. This is part 2 of 3 of one long session; mark this part. Answer only with JSON"));
         assert!(!instructions("real-talk", "fr", None).contains("one long session;"));

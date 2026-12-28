@@ -1287,4 +1287,20 @@ export const zh: Record<string, string> = {
   "Voice questions couldn't be set up. Check your connection, then try again.": "语音提问没能准备好。请检查网络，然后重试。",
   "Nothing was heard. Click the microphone and try again.": "没有听到声音。点一下麦克风再试一次。",
   "Two minutes is the longest. Check your question, then send it.": "最长两分钟。请检查你的问题，然后发送。",
+
+  // Look up
+  "Look up": "查词",
+  "Look up “{word}”": "查“{word}”",
+  "Next word": "下一个词",
+  "Watching or reading something outside Eksigo? Type a word, a phrase or a whole line from the subtitles.": "在 Eksigo 之外看视频或读东西？输入字幕里的一个单词、一个短语或整句话。",
+  "A word, a phrase or a whole line": "一个单词、短语或整句话",
+  "Looked up lately": "最近查过",
+  "Clear": "清空",
+  "Look up a word": "查一个词",
+  "Words from films, videos or books outside Eksigo go in with Look up.": "Eksigo 之外的电影、视频或书里的词，用“查词”加进来。",
+  "From Look up": "来自查词",
+  "Read by your computer's voice: from Look up": "由电脑语音朗读：来自查词",
+  "Meaning and use": "意思和用法",
+  "When to use it, with examples, needs AI": "想知道什么时候用、看例句，需要 AI",
+  "Look up a word from anywhere": "查任何地方看到的词",
 };

@@ -983,6 +983,35 @@ select.btn {
   font-size: 12px;
   color: var(--ink-subtle);
 }
+/* Look up: what was typed before, in the side panel. */
+.lately {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 -8px;
+}
+.lately-word {
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-muted);
+  font: 400 13px/18px var(--font-text);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.lately-word:hover,
+.lately-word[aria-current] {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.lately-word:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
 .lookup-credit {
   font-size: 11px;
   color: var(--ink-tertiary);

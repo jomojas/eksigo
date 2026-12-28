@@ -367,6 +367,24 @@ async fn ai_explain(
     ai_result(&app, &db, r)
 }
 
+/// What was typed on Look up means, or a question about it; the answer arrives in pieces on `on_text`.
+#[tauri::command]
+async fn ai_look_up(
+    app: AppHandle,
+    db: State<'_, Db>,
+    lang: String,
+    text: String,
+    history: Vec<ai::Exchange>,
+    question: Option<String>,
+    on_text: tauri::ipc::Channel<String>,
+) -> Result<String, ai::AiError> {
+    let send = move |t: &str| {
+        let _ = on_text.send(t.to_string());
+    };
+    let r = ai::look_up(&db, &lang, &text, &history, question.as_deref(), &send).await;
+    ai_result(&app, &db, r)
+}
+
 /// The conversation about one sentence (`attempt_id` None: on Listen).
 #[tauri::command]
 fn ai_thread(db: State<Db>, item_id: i64, attempt_id: Option<i64>, idx: i64) -> CmdResult<Vec<ai::Message>> {
@@ -1400,6 +1418,14 @@ fn words_add_said(app: AppHandle, db: State<Db>, word: words::SaidWord) -> CmdRe
     Ok(w)
 }
 
+/// A word or phrase typed on Look up.
+#[tauri::command]
+fn words_add_looked_up(app: AppHandle, db: State<Db>, word: words::LookedUpWord) -> CmdResult<words::SavedWord> {
+    let w = words::add_looked_up(&db.conn(), &word).map_err(err)?;
+    let _ = app.emit("words", ());
+    Ok(w)
+}
+
 #[tauri::command]
 fn words_list(db: State<Db>) -> CmdResult<Vec<words::SavedWord>> {
     words::list(&db.conn()).map_err(err)
@@ -1667,6 +1693,7 @@ pub fn run() {
             ai_models,
             ai_set_model,
             ai_explain,
+            ai_look_up,
             ai_thread,
             ai_asked,
             ai_ask,
@@ -1752,6 +1779,7 @@ pub fn run() {
             sentence_word_times,
             words_add,
             words_add_said,
+            words_add_looked_up,
             words_list,
             words_saved,
             words_note,

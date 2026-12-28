@@ -72,6 +72,8 @@ pub struct Context {
     pub from_ai: bool,
     /// From the feedback on one of the learner's own conversations (Real Talk).
     pub real_talk: bool,
+    /// Typed on Look up: the learner's own line, an example from the AI, or just the word itself.
+    pub looked_up: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -201,6 +203,57 @@ pub fn add_said(conn: &Connection, w: &SaidWord) -> Result<SavedWord> {
     get(conn, id)
 }
 
+/// The `source` of a sentence from Look up, kept (and synced) with it.
+pub const LOOK_UP: &str = "Look up";
+
+/// A word or phrase typed on Look up, heard or read somewhere outside Eksigo.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LookedUpWord {
+    pub text: String,
+    pub headword: String,
+    pub ipa: String,
+    pub meaning: String,
+    pub note: String,
+    pub explanation: String,
+    /// A sentence with the word in it: the line it was picked from, or an example from the AI. Empty without.
+    pub sentence: String,
+}
+
+/// Saves a word from Look up. Practice needs something to read aloud, so without a sentence the word itself is kept as
+/// one; a real sentence takes its place when the word is added again (the AI's answer came after *Add*).
+pub fn add_looked_up(conn: &Connection, w: &LookedUpWord) -> Result<SavedWord> {
+    if w.text.trim().is_empty() {
+        return Err(anyhow!("There are no words to add."));
+    }
+    let text = text_here(conn, &w.text)?;
+    let t = now();
+    conn.execute(
+        "INSERT INTO saved_words (text, headword, ipa, meaning, note, explanation, added_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
+         ON CONFLICT (text) DO UPDATE SET updated_at = excluded.updated_at,
+           note = CASE WHEN saved_words.note = '' THEN excluded.note ELSE saved_words.note END,
+           explanation = CASE WHEN saved_words.explanation = '' THEN excluded.explanation ELSE saved_words.explanation END",
+        params![text, w.headword, w.ipa, w.meaning, w.note.trim(), w.explanation.trim(), t],
+    )?;
+    conn.execute("DELETE FROM deleted_words WHERE text = ?1", [word_key(&text)])?;
+    let id: i64 = conn.query_row("SELECT id FROM saved_words WHERE text = ?1", [&text], |r| r.get(0))?;
+    let sentence = match w.sentence.trim() {
+        "" => text.as_str(),
+        s => s,
+    };
+    let have: i64 = conn.query_row("SELECT COUNT(*) FROM word_contexts WHERE word_id = ?1 AND (sentence = ?2 OR ?2 = ?3)", params![id, sentence, text], |r| r.get(0))?;
+    if have == 0 {
+        // Each has a number of its own, by which practice tells a word's sentences apart (practice.rs).
+        conn.execute(
+            "INSERT INTO word_contexts (word_id, item_id, idx, sentence, typed, start_ms, end_ms, added_at, from_ai, source)
+             VALUES (?1, NULL, (SELECT COALESCE(MAX(idx), -1) + 1 FROM word_contexts WHERE word_id = ?1 AND item_id IS NULL), ?2, '', 0, 0, ?3, 1, ?4)",
+            params![id, sentence, t, LOOK_UP],
+        )?;
+        conn.execute("DELETE FROM word_contexts WHERE word_id = ?1 AND source = ?2 AND sentence = ?3 AND sentence != ?4", params![id, LOOK_UP, text, sentence])?;
+    }
+    get(conn, id)
+}
+
 pub fn set_note(conn: &Connection, id: i64, note: &str) -> Result<()> {
     conn.execute("UPDATE saved_words SET note = ?2, updated_at = ?3 WHERE id = ?1", params![id, note.trim(), now()])?;
     Ok(())
@@ -217,7 +270,7 @@ pub fn remove(conn: &Connection, id: i64) -> Result<()> {
 fn contexts(conn: &Connection, id: i64) -> Result<Vec<Context>> {
     let mut st = conn.prepare(
         "SELECT c.item_id, i.title, i.path, c.idx, c.sentence, c.typed, c.start_ms, c.end_ms, c.sentence_start_ms, c.sentence_end_ms, c.added_at, c.from_ai,
-                COALESCE(c.item_id IS NULL AND c.source = 'Real Talk', 0)
+                COALESCE(c.item_id IS NULL AND c.source = 'Real Talk', 0), COALESCE(c.item_id IS NULL AND c.source = 'Look up', 0)
          FROM word_contexts c LEFT JOIN items i ON i.id = c.item_id WHERE c.word_id = ?1 ORDER BY c.added_at DESC",
     )?;
     let rows = st
@@ -237,6 +290,7 @@ fn contexts(conn: &Connection, id: i64) -> Result<Vec<Context>> {
                 added_at: r.get(10)?,
                 from_ai,
                 real_talk: r.get(12)?,
+                looked_up: r.get(13)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -359,6 +413,37 @@ mod tests {
         assert_eq!((ctx.item_id, ctx.idx, ctx.from_ai, ctx.real_talk, ctx.path.as_deref()), (None, 7, true, true, None));
         assert_eq!(w.text, "in the afternoon");
         assert!(add_said(&c, &SaidWord { text: " ".into(), ..said }).is_err());
+    }
+
+    #[test]
+    fn a_looked_up_word_can_be_practised_with_or_without_a_sentence() {
+        let db = setup();
+        let c = db.conn();
+        let looked = |text: &str, explanation: &str, sentence: &str| LookedUpWord {
+            text: text.into(),
+            headword: String::new(),
+            ipa: String::new(),
+            meaning: "耽搁".into(),
+            note: String::new(),
+            explanation: explanation.into(),
+            sentence: sentence.into(),
+        };
+        // Added before the AI has answered: the word itself is what practice reads aloud.
+        let w = add_looked_up(&c, &looked(" held up ", "", "")).unwrap();
+        let seen: Vec<_> = w.contexts.iter().map(|x| (x.sentence.as_str(), x.looked_up, x.from_ai, x.path.is_none())).collect();
+        assert_eq!((w.text.as_str(), seen), ("held up", vec![("held up", true, true, true)]));
+        assert_eq!(crate::practice::queue(&c, now(), 0, 1).unwrap().len(), 1);
+        // The answer came: its example takes the word's place, and the explanation is filled in.
+        let w = add_looked_up(&c, &looked("Held up", "delayed", "Sorry, I got held up at work.")).unwrap();
+        assert_eq!((w.explanation.as_str(), w.contexts.len(), w.contexts[0].sentence.as_str()), ("delayed", 1, "Sorry, I got held up at work."));
+        // Another line is one more sentence with its own number; the same again, or none, changes nothing.
+        add_looked_up(&c, &looked("held up", "", "We were held up by traffic.")).unwrap();
+        add_looked_up(&c, &looked("held up", "", "We were held up by traffic.")).unwrap();
+        let w = add_looked_up(&c, &looked("held up", "", "")).unwrap();
+        let mut numbers: Vec<_> = w.contexts.iter().map(|x| x.idx).collect();
+        numbers.sort();
+        assert_eq!((w.explanation.as_str(), numbers), ("delayed", vec![1, 2]));
+        assert!(add_looked_up(&c, &looked("  ", "", "")).is_err());
     }
 
     #[test]

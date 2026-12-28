@@ -289,7 +289,9 @@ export function Practice() {
                         {t(
                           item.context.realTalk
                             ? "Read by your computer's voice: from Real Talk"
-                            : item.context.fromAi
+                            : item.context.lookedUp
+                              ? "Read by your computer's voice: from Look up"
+                              : item.context.fromAi
                               ? "Read by your computer's voice: from an AI answer"
                               : "Read by your computer's voice: the episode is no longer in your library",
                         )}

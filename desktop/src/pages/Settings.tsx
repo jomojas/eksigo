@@ -768,6 +768,7 @@ const SHORTCUTS: [string, [string, string][]][] = [
     [
       ["Mod 1 – 5", "Today, Podcasts, Library, My words, Progress"],
       [SHORTCUT, "Real Talk: start or stop listening, from any app"],
+      ["Mod L", "Look up a word from anywhere"],
       ["Mod K", "Search podcasts"],
       ["Mod O", "Add your own audio or video"],
       ["Mod ,", "Settings"],

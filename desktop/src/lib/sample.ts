@@ -32,6 +32,7 @@ import type {
   Answer,
   AnswerKind,
   MissedSentence,
+  LookedUpWord,
   Lookup,
   NewWord,
   SavedWord,
@@ -1081,6 +1082,16 @@ export const sample = {
     return pretendWriting(answer, onText);
   },
 
+  async aiLookUp(text: string, question: string | null, onText: (t: string) => void): Promise<string> {
+    if (question) return sample.aiExplain(text, question, onText);
+    askSampleAi();
+    if (text === "recieve") return pretendWriting("→ receive\n\n“receive” 的意思是“收到”。", onText);
+    return pretendWriting(
+      `“${text}” 最常见的意思是“被耽搁、被拖住”，因为有事而来晚了或没能按时做完。\n\n常用来解释迟到，口语和工作邮件里都很自然，不算随便。常见搭配：get held up at work、be held up in traffic。\n\n- Sorry I'm late, I got ${text} at work.\n抱歉来晚了，工作上有事耽搁了。\n- We were ${text} in traffic for an hour.\n我们堵车堵了一个小时。`,
+      onText,
+    );
+  },
+
   async aiThread(itemId: number, attemptId: number | null, idx: number): Promise<AiMessage[]> {
     return sampleThreads.get(`${itemId}|${attemptId}|${idx}`) ?? [];
   },
@@ -1429,6 +1440,22 @@ export const sample = {
     for (let len = words.length - 1; !entry && len >= 2; len--)
       for (let i = 0; !entry && i + len <= words.length; i++) entry = get(words.slice(i, i + len).join(" "));
     return { query, entry, whole, words: words.map((w) => ({ text: w, entry: get(w) })), source: dictSource(lang) };
+  },
+
+  addLookedUp(w: LookedUpWord): SavedWord {
+    let saved = savedWords.find((x) => x.text.toLowerCase() === w.text.trim().toLowerCase());
+    if (!saved) {
+      saved = { ...w, id: Math.max(0, ...savedWords.map((x) => x.id)) + 1, text: w.text.trim(), addedAt: now(), level: "new", dueAt: null, reviews: 0, contexts: [] };
+      savedWords.unshift(saved);
+    }
+    saved.explanation ||= w.explanation;
+    const sentence = w.sentence || saved.text;
+    if (!saved.contexts.some((c) => c.sentence === sentence)) {
+      saved.contexts = saved.contexts.filter((c) => !(c.lookedUp && c.sentence === saved.text));
+      saved.contexts.unshift({ itemId: null, itemTitle: null, path: null, idx: saved.contexts.length, sentence, fromAi: true, lookedUp: true, typed: "", startMs: 0, endMs: 0, sentenceStartMs: 0, sentenceEndMs: 0, addedAt: now() });
+    }
+    emit("words", null);
+    return { ...saved };
   },
 
   wordTimes(itemId: number, idx: number): [number, number][] {

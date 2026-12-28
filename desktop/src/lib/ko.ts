@@ -1196,4 +1196,20 @@ export const ko: Record<string, string> = {
   "Voice questions couldn't be set up. Check your connection, then try again.": "음성 질문을 준비하지 못했습니다. 연결을 확인한 후 다시 시도하세요.",
   "Nothing was heard. Click the microphone and try again.": "아무 소리도 들리지 않았습니다. 마이크를 클릭하고 다시 시도하세요.",
   "Two minutes is the longest. Check your question, then send it.": "최대 2분입니다. 질문을 확인한 후 보내세요.",
+
+  // Look up
+  "Look up": "찾아보기",
+  "Look up “{word}”": "“{word}” 찾아보기",
+  "Next word": "다음 단어",
+  "Watching or reading something outside Eksigo? Type a word, a phrase or a whole line from the subtitles.": "Eksigo 밖에서 영상을 보거나 글을 읽고 있나요? 자막에 나온 단어, 구문 또는 문장 전체를 입력하세요.",
+  "A word, a phrase or a whole line": "단어, 구문 또는 문장 전체",
+  "Looked up lately": "최근 찾아본 것",
+  "Clear": "지우기",
+  "Look up a word": "단어 찾아보기",
+  "Words from films, videos or books outside Eksigo go in with Look up.": "Eksigo 밖의 영화, 영상, 책에서 만난 단어는 찾아보기로 추가하세요.",
+  "From Look up": "찾아보기에서",
+  "Read by your computer's voice: from Look up": "컴퓨터 음성으로 읽음: 찾아보기에서",
+  "Meaning and use": "뜻과 쓰임",
+  "When to use it, with examples, needs AI": "쓰는 상황과 예문을 보려면 AI가 필요합니다",
+  "Look up a word from anywhere": "어디서 본 단어든 찾아보기",
 };

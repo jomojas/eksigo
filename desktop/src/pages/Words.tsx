@@ -2,6 +2,7 @@
 // each sentence it was heard in, its level and when it's next practised.
 
 import { listenPath } from "./Listen";
+import { LookUpButton } from "./LookUp";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { Icon } from "../components/Icon";
@@ -62,6 +63,7 @@ export function Words() {
                 </span>
               )}
             </h1>
+            <LookUpButton />
             <button type="button" className="btn btn-primary" disabled={toPractise === 0} onClick={() => navigate("/words/practice")}>
               {toPractise > 0 ? t("Practise {n}", { n: toPractise }) : t("Nothing to practise now")}
               {toPractise > 0 && <Kbd keys="P" />}
@@ -83,6 +85,7 @@ export function Words() {
             <div className="empty">
               <h2 className="h2">{t("No words saved yet")}</h2>
               <p>{t("After a dictation, select words in the review's original to look them up, then press A to add them here, with the sentence you heard them in.")}</p>
+              <p>{t("Words from films, videos or books outside Eksigo go in with Look up.")}</p>
             </div>
           ) : (
             <>
@@ -128,6 +131,8 @@ export function Words() {
 function Detail({ word: w }: { word: SavedWord }) {
   const [note, setNote] = useState(w.note);
   const [confirming, setConfirming] = useState(false);
+  // A word from Look up with no sentence keeps the word itself as one, for practice: nothing to show here.
+  const sentences = w.contexts.filter((c) => !(c.lookedUp && c.sentence === w.text));
   const saveNote = () => {
     if (note.trim() !== w.note) backend.setWordNote(w.id, note);
   };
@@ -151,7 +156,7 @@ function Detail({ word: w }: { word: SavedWord }) {
         {w.meaning && <div style={{ fontSize: 14, lineHeight: 1.6, color: "var(--ink)", whiteSpace: "pre-line" }}>{w.meaning}</div>}
         {w.explanation && (
           <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 4 }}>
-            <span className="eyebrow">{t("In its sentence")}</span>
+            <span className="eyebrow">{t(w.contexts.length > 0 && w.contexts.every((c) => c.lookedUp) ? "Meaning and use" : "In its sentence")}</span>
             <div className="ai-text">{w.explanation}</div>
           </div>
         )}
@@ -179,8 +184,8 @@ function Detail({ word: w }: { word: SavedWord }) {
         />
       </label>
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        <div className="eyebrow">{tn(w.contexts.length, "Heard in {n} sentence", "Heard in {n} sentences")}</div>
-        {w.contexts.map((c, i) => (
+        {sentences.length > 0 && <div className="eyebrow">{tn(sentences.length, "Heard in {n} sentence", "Heard in {n} sentences")}</div>}
+        {sentences.map((c, i) => (
           <Context key={i} c={c} text={w.text} />
         ))}
       </div>
@@ -216,6 +221,8 @@ function Context({ c, text }: { c: WordContext; text: string }) {
   const player = usePlayer(c.path);
   const navigate = useNavigate();
   const i = c.sentence.toLowerCase().indexOf(text.toLowerCase());
+  /** It never had an episode. */
+  const elsewhere = c.realTalk || c.lookedUp;
   return (
     <div className="panel" style={{ padding: "10px 12px", display: "flex", flexDirection: "column", gap: 6 }}>
       <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
@@ -245,8 +252,8 @@ function Context({ c, text }: { c: WordContext; text: string }) {
       <div style={{ fontSize: 12, color: "var(--ink-subtle)", paddingLeft: 36, display: "flex", gap: 6, flexWrap: "wrap" }}>
         {c.fromAi && (
           <>
-            <span>{t(c.realTalk ? "From Real Talk" : "From an AI answer")}</span>
-            {!c.realTalk && <span>·</span>}
+            <span>{t(c.realTalk ? "From Real Talk" : c.lookedUp ? "From Look up" : "From an AI answer")}</span>
+            {!elsewhere && <span>·</span>}
           </>
         )}
         {c.itemTitle && c.itemId ? (
@@ -259,7 +266,7 @@ function Context({ c, text }: { c: WordContext; text: string }) {
             {c.itemTitle}
           </button>
         ) : (
-          !c.realTalk && <span>{t("From an episode no longer in your library")}</span>
+          !elsewhere && <span>{t("From an episode no longer in your library")}</span>
         )}
         {!c.fromAi && (
           <span className="mono">

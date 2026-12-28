@@ -365,6 +365,8 @@ mod tests {
         let lines = "[0:03] Yesterday I go to the office and I was very tired.\n[0:20] My boss say me the project is very important.\n[0:41] We was talking two hour about it.";
         let asks = [
             Ask::new("explain", "zh", "Sentence: I got held up at work.\nSelected: held up"),
+            Ask::new("look-up", "zh", "Typed: held up"),
+            Ask::new("look-up", "zh", "Typed: You can't keep putting it off, man."),
             Ask::new("sentence", "ja", "Episode: Work\nSentence 1: I got held up at work.\n\nExplain the grammar"),
             Ask::new("why", "ko", "Episode: Work\nSentence 1: I ⟦got held up⟧ at work.\nWhat they typed: I ⟦go hell dub⟧ at work."),
             Ask::new("review", "es", "Episode: Work\nWords right: 80%\nSentences with mistakes: 1\n\n1. Original: I ⟦got held up⟧ at work.\n   Typed: I ⟦go hell dub⟧ at work."),
@@ -383,7 +385,7 @@ mod tests {
             };
             let answer = rt.block_on(ask_as(&db, &token, 1, a, &count)).unwrap_or_else(|e| panic!("{}: {e}", a.feature));
             println!("{} in {:.1} s, {} pieces: {answer}\n", a.feature, from.elapsed().as_secs_f32(), pieces.into_inner());
-            if !matches!(a.feature, "explain" | "sentence") {
+            if !matches!(a.feature, "explain" | "look-up" | "sentence") {
                 crate::ai::json_in::<Value>(&answer).unwrap();
             }
         }
