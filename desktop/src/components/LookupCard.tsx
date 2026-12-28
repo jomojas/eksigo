@@ -11,7 +11,7 @@ import { aiProblem, backend, isTranslationModel, on, type AiProblem, type Entry,
 import { SETTINGS_AI, useAi } from "../lib/ai";
 import { usePlayer } from "../lib/playback";
 import { useActivity } from "../lib/transcripts";
-import { exampleOf, explained, explainedKey, keepAnswer, meantBy, withoutDash } from "../lib/lookups";
+import { askOnce, exampleOf, explained, explainedKey, keepAnswer, meantBy, withoutDash } from "../lib/lookups";
 import { firstLine, speak, useMeaningLanguage } from "../lib/words";
 import { AskInput } from "./AskInput";
 import { ChatScroll } from "./ChatScroll";
@@ -135,7 +135,8 @@ export function LookupCard({
     setAsking({ question: q ?? "", text: "", problem: null });
     if (q) setQuestions((n) => n + 1);
     const onText = (t: string) => mineToo() && setAsking((a) => (a ? { ...a, text: a.text + t } : a));
-    (alone ? backend.aiLookUp(lang, sel.text, talk, q, onText) : backend.aiExplain(lang, sel.text, sel.sentence, talk, q, onText)).then(
+    const start = (onText: (t: string) => void) => (alone ? backend.aiLookUp(lang, sel.text, talk, q, onText) : backend.aiExplain(lang, sel.text, sel.sentence, talk, q, onText));
+    (q === null ? askOnce(`${ai?.using}|${key}`, onText, start) : start(onText)).then(
       (answer) => {
         if (talk.length === 0) {
           explained.set(key, answer);
@@ -219,8 +220,10 @@ export function LookupCard({
     // Another card takes this one's place while `inner` is open, and it comes back as a new element.
   }, [docked, !!inner]);
 
+  /** The translation will be the word's meaning. */
+  const canSave = !!result && machine?.state !== "loading";
   const save = async () => {
-    if (!result || savedId) return;
+    if (!result || !canSave || savedId) return;
     const entry = result.entry;
     const translated = machine?.state === "done" ? machine.text : null;
     const words = result.words.map((w) => `${w.text}${w.entry && w.entry.headword !== w.text ? ` (${w.entry.headword})` : ""}: ${w.entry ? firstLine(w.entry.meaning) : "—"}`);
@@ -233,8 +236,8 @@ export function LookupCard({
     try {
       if (sel.lookedUp) {
         const w = await backend.addLookedUp({
-          // A whole line stays as it was typed.
-          text: result.words.length > 5 ? sel.text : result.query || sel.text,
+          // A whole line stays as it was typed, and so does a short one like "Let's eat, Grandma!".
+          text: result.words.length > 5 || /[,;:.!?…—]\s/.test(sel.text) ? sel.text : result.query || sel.text,
           headword: fromDictionary ? entry.headword : "",
           ipa: fromDictionary ? entry.ipa : "",
           meaning,
@@ -511,7 +514,7 @@ export function LookupCard({
               {t("In My words")}
             </span>
           ) : (
-            <button type="button" className={meant ? "btn btn-sm btn-ghost" : "btn btn-sm btn-primary"} onClick={save} disabled={!result || machine?.state === "loading"}>
+            <button type="button" className={meant ? "btn btn-sm btn-ghost" : "btn btn-sm btn-primary"} onClick={save} disabled={!canSave}>
               <Icon name="plus" size={13} />
               {t("Add to My words")} <Kbd keys="A" />
             </button>

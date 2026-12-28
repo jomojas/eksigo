@@ -14,6 +14,28 @@ const MOST = 50;
 export const explained = new Map<string, string>();
 export const explainedKey = (lang: string, sentence: string, text: string) => `${lang}|${sentence}|${text}`;
 
+/** First answers on their way, by who answers and the same key. */
+const coming = new Map<string, { text: string; tell: Set<(piece: string) => void>; answer: Promise<string> }>();
+
+/** Asks with `start`, unless the same is being answered already (its card was closed and opened again): then it
+ * follows that answer, so it is paid for once. */
+export function askOnce(key: string, onText: (piece: string) => void, start: (onText: (piece: string) => void) => Promise<string>): Promise<string> {
+  const now = coming.get(key);
+  if (now) {
+    if (now.text) onText(now.text);
+    now.tell.add(onText);
+    return now.answer;
+  }
+  const tell = new Set([onText]);
+  const it = { text: "", tell, answer: Promise.resolve("") };
+  coming.set(key, it);
+  it.answer = start((piece) => {
+    it.text += piece;
+    tell.forEach((f) => f(piece));
+  }).finally(() => coming.delete(key));
+  return it.answer;
+}
+
 let list: LookedUp[] = [];
 let loading: Promise<void> | null = null;
 const subscribers = new Set<(l: LookedUp[]) => void>();
@@ -48,10 +70,11 @@ export const remember = (text: string, lang: string) =>
     return [was?.lang === lang ? was : { text, lang, answer: "" }, ...l.filter((x) => x.text !== text)];
   });
 
-export const keepAnswer = (text: string, lang: string, answer: string) => change((l) => l.map((x) => (x.text === text ? { text, lang, answer } : x)));
+export const keepAnswer = (text: string, lang: string, answer: string) => change((l) => l.map((x) => (x.text === text && x.lang === lang ? { text, lang, answer } : x)));
 
 export const clearLookups = () => {
-  for (const l of list) explained.delete(explainedKey(l.lang, "", l.text));
+  // Those that have left the list too: a key without a sentence is from Look up.
+  for (const k of explained.keys()) if (k.split("|", 2)[1] === "") explained.delete(k);
   return change(() => []);
 };
 

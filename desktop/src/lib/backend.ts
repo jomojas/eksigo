@@ -635,7 +635,7 @@ export const backend = {
   aiThread: (itemId: number, attemptId: number | null, idx: number) => call<AiMessage[]>("ai_thread", { itemId, attemptId, idx }, () => sample.aiThread(itemId, attemptId, idx)),
   /** What was typed on Look up means and when it is said, or (`question`) a question about it, after `history`. */
   aiLookUp: (lang: string, text: string, history: Exchange[], question: string | null, onText: (t: string) => void) =>
-    call<string>("ai_look_up", { lang, text, history, question, onText: pieces(onText) }, () => sample.aiLookUp(text, question, onText)),
+    call<string>("ai_look_up", { lang, text, history, question, onText: pieces(onText) }, () => sample.aiLookUp(lang, text, question, onText)),
   aiAsked: (itemId: number, attemptId: number | null) => call<number[]>("ai_asked", { itemId, attemptId }, () => sample.aiAsked(itemId, attemptId)),
   /** `why`: the *Why did I miss this?* chip, answered by reason (not in pieces). */
   aiAsk: (lang: string, itemId: number, attemptId: number | null, idx: number, question: string, why: boolean, onText: (t: string) => void) =>
@@ -651,7 +651,9 @@ export const backend = {
   // A question spoken to the AI: `voiceStop` gives what was said ("" for nothing), written down on this computer.
   // `voiceReady` gives the question's number, or null when the speech model has to be downloaded first.
   voiceReady: () => call<number | null>("voice_ready", {}, () => sample.voiceReady()),
-  voicePrepare: () => call<void>("voice_prepare", {}, () => sample.voicePrepare()),
+  /** `id`: which wait for the download this is, to stop that one. */
+  voicePrepare: (id: number) => call<void>("voice_prepare", { id }, () => sample.voicePrepare()),
+  voicePrepareCancel: (id: number) => call<void>("voice_prepare_cancel", { id }, () => sample.voicePrepareCancel()),
   voiceStart: (id: number) => call<void>("voice_start", { id }, () => sample.voiceStart()),
   voiceStop: (id: number, lang: string, about: string) => call<string>("voice_stop", { id, lang, about }, () => sample.voiceStop()),
   voiceCancel: (id: number) => call<void>("voice_cancel", { id }, () => sample.voiceCancel()),

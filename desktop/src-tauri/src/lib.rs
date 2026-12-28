@@ -434,17 +434,32 @@ fn voice_ready(app: AppHandle) -> CmdResult<Option<u64>> {
     Ok(model.map(|_| app.state::<voice_question::VoiceQuestion>().number()))
 }
 
+/// Stops the download below: each question field that waits for it has its own number.
+#[derive(Default)]
+struct VoiceModelCancel(std::sync::Mutex<std::collections::HashMap<u32, std::sync::Arc<AtomicBool>>>);
+
 /// Downloads that model, once; progress arrives as `model-download` events.
 #[tauri::command]
-async fn voice_prepare(app: AppHandle) -> CmdResult<()> {
+async fn voice_prepare(app: AppHandle, id: u32) -> CmdResult<()> {
+    let cancel = std::sync::Arc::new(AtomicBool::new(false));
+    app.state::<VoiceModelCancel>().0.lock().unwrap().insert(id, cancel.clone());
     let dir = transcribe::model_dir(&app).map_err(err)?;
     let m = models::QUESTIONS;
     let a = app.clone();
-    let result = models::download(&dir, m, &AtomicBool::new(false), &move |p| drop(a.emit("model-download", p))).await;
+    let result = models::download(&dir, m, &cancel, &move |p| drop(a.emit("model-download", p))).await;
+    app.state::<VoiceModelCancel>().0.lock().unwrap().remove(&id);
     if let Err(e) = &result {
-        let _ = app.emit("model-download", models::ModelProgress { id: m.id, received: 0, total: m.bytes, state: "failed", error: Some(format!("{e:#}")) });
+        let state = if cancel.load(Ordering::Relaxed) { "cancelled" } else { "failed" };
+        let _ = app.emit("model-download", models::ModelProgress { id: m.id, received: 0, total: m.bytes, state, error: Some(format!("{e:#}")) });
     }
     result.map(|_| ()).map_err(err)
+}
+
+#[tauri::command]
+fn voice_prepare_cancel(cancel: State<VoiceModelCancel>, id: u32) {
+    if let Some(c) = cancel.0.lock().unwrap().get(&id) {
+        c.store(true, Ordering::Relaxed);
+    }
 }
 
 /// Turns the microphone on for question `id`; how it goes arrives as `voice-question` events.
@@ -1600,6 +1615,7 @@ pub fn run() {
                 let _ = handle.emit("playback", e);
             }));
             app.manage(ModelCancel::default());
+            app.manage(VoiceModelCancel::default());
             app.manage(account::SignIn::default());
             app.manage(ai::Connect::default());
             app.manage(recorder::Recorder::default());
@@ -1703,6 +1719,7 @@ pub fn run() {
             speak_expressions,
             voice_ready,
             voice_prepare,
+            voice_prepare_cancel,
             voice_start,
             voice_stop,
             voice_cancel,

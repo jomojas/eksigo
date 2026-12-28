@@ -316,7 +316,11 @@ struct Input {
 fn microphone_error(e: impl std::fmt::Display) -> anyhow::Error {
     let m = e.to_string();
     if m.to_lowercase().contains("permission") || m.to_lowercase().contains("denied") {
-        anyhow!("Eksigo isn't allowed to use the microphone. Allow it in System Settings › Privacy & Security › Microphone, then try again.")
+        anyhow!(if cfg!(windows) {
+            "Eksigo isn't allowed to use the microphone. Allow it in Settings › Privacy & security › Microphone, then try again."
+        } else {
+            "Eksigo isn't allowed to use the microphone. Allow it in System Settings › Privacy & Security › Microphone, then try again."
+        })
     } else {
         anyhow!("The microphone couldn't be opened ({m}).")
     }

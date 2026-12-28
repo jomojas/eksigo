@@ -243,16 +243,23 @@ pub fn add_looked_up(conn: &Connection, w: &LookedUpWord) -> Result<SavedWord> {
     };
     let have: i64 = conn.query_row("SELECT COUNT(*) FROM word_contexts WHERE word_id = ?1 AND (sentence = ?2 OR ?2 = ?3)", params![id, sentence, text], |r| r.get(0))?;
     if have == 0 {
-        // Each has a number of its own, by which practice tells a word's sentences apart (practice.rs).
+        // Each has a number of its own, by which practice tells a word's sentences apart (practice.rs): the time, so
+        // another computer hasn't given the same one to another sentence.
         conn.execute(
             "INSERT INTO word_contexts (word_id, item_id, idx, sentence, typed, start_ms, end_ms, added_at, from_ai, source)
-             VALUES (?1, NULL, (SELECT COALESCE(MAX(idx), -1) + 1 FROM word_contexts WHERE word_id = ?1 AND item_id IS NULL), ?2, '', 0, 0, ?3, 1, ?4)",
+             VALUES (?1, NULL, (SELECT MAX(?3, COALESCE(MAX(idx), -1) + 1) FROM word_contexts WHERE word_id = ?1 AND item_id IS NULL), ?2, '', 0, 0, ?3, 1, ?4)",
             params![id, sentence, t, LOOK_UP],
         )?;
         conn.execute("DELETE FROM word_contexts WHERE word_id = ?1 AND source = ?2 AND sentence = ?3 AND sentence != ?4", params![id, LOOK_UP, text, sentence])?;
     }
     get(conn, id)
 }
+
+/// Which sentences of a word (`c`) are shown and practised: the word itself, which stood in for one, no longer when there
+/// is a real one. It can come back from another device. It then stays in the table: taken out, an older Eksigo on
+/// another computer would send it again, and the two would never be done syncing.
+pub const SHOWN: &str = "NOT (c.item_id IS NULL AND COALESCE(c.source, '') = 'Look up' AND c.sentence = (SELECT text FROM saved_words WHERE id = c.word_id)
+    AND EXISTS (SELECT 1 FROM word_contexts o WHERE o.word_id = c.word_id AND o.item_id IS NULL AND o.source = 'Look up' AND o.sentence != c.sentence))";
 
 pub fn set_note(conn: &Connection, id: i64, note: &str) -> Result<()> {
     conn.execute("UPDATE saved_words SET note = ?2, updated_at = ?3 WHERE id = ?1", params![id, note.trim(), now()])?;
@@ -268,11 +275,11 @@ pub fn remove(conn: &Connection, id: i64) -> Result<()> {
 }
 
 fn contexts(conn: &Connection, id: i64) -> Result<Vec<Context>> {
-    let mut st = conn.prepare(
+    let mut st = conn.prepare(&format!(
         "SELECT c.item_id, i.title, i.path, c.idx, c.sentence, c.typed, c.start_ms, c.end_ms, c.sentence_start_ms, c.sentence_end_ms, c.added_at, c.from_ai,
                 COALESCE(c.item_id IS NULL AND c.source = 'Real Talk', 0), COALESCE(c.item_id IS NULL AND c.source = 'Look up', 0)
-         FROM word_contexts c LEFT JOIN items i ON i.id = c.item_id WHERE c.word_id = ?1 ORDER BY c.added_at DESC",
-    )?;
+         FROM word_contexts c LEFT JOIN items i ON i.id = c.item_id WHERE c.word_id = ?1 AND {SHOWN} ORDER BY c.added_at DESC",
+    ))?;
     let rows = st
         .query_map([id], |r| {
             let from_ai: bool = r.get(11)?;
@@ -440,10 +447,21 @@ mod tests {
         add_looked_up(&c, &looked("held up", "", "We were held up by traffic.")).unwrap();
         add_looked_up(&c, &looked("held up", "", "We were held up by traffic.")).unwrap();
         let w = add_looked_up(&c, &looked("held up", "", "")).unwrap();
-        let mut numbers: Vec<_> = w.contexts.iter().map(|x| x.idx).collect();
-        numbers.sort();
-        assert_eq!((w.explanation.as_str(), numbers), ("delayed", vec![1, 2]));
+        assert_eq!((w.explanation.as_str(), w.contexts.len()), ("delayed", 2));
+        assert_ne!(w.contexts[0].idx, w.contexts[1].idx);
         assert!(add_looked_up(&c, &looked("  ", "", "")).is_err());
+        // The word itself comes back from another device that had it before the example: it isn't shown or practised.
+        c.execute("INSERT INTO word_contexts (word_id, item_id, idx, sentence, typed, start_ms, end_ms, added_at, from_ai, source) VALUES (?1, NULL, 0, 'held up', '', 0, 0, 0, 1, ?2)", params![w.id, LOOK_UP]).unwrap();
+        assert_eq!(get(&c, w.id).unwrap().contexts.len(), 2);
+        assert_ne!(crate::practice::queue(&c, now(), 0, 1).unwrap()[0].context.sentence, "held up");
+        assert_eq!(c.query_row("SELECT COUNT(*) FROM word_contexts WHERE word_id = ?1", [w.id], |r| r.get::<_, i64>(0)).unwrap(), 3, "but it stays for syncing");
+        c.execute("UPDATE word_contexts SET practised_at = 9 WHERE word_id = ?1 AND idx != 0", [w.id]).unwrap();
+        assert_ne!(crate::practice::queue(&c, now(), 0, 1).unwrap()[0].context.sentence, "held up");
+        // Slang no dictionary knows: practice shows how the AI's explanation begins, but never among choices.
+        remove(&c, w.id).unwrap();
+        add_looked_up(&c, &LookedUpWord { meaning: String::new(), ..looked("delulu", "“delulu” 是“妄想”的意思。\n\n年轻人常用。", "") }).unwrap();
+        let q = crate::practice::queue(&c, now(), 0, 1).unwrap();
+        assert_eq!((q[0].answer.as_str(), q[0].choices.len()), ("“delulu” 是“妄想”的意思。", 0));
     }
 
     #[test]

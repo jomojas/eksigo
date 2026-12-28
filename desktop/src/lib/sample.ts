@@ -398,8 +398,16 @@ const looseWords = (t: string) =>
     .map((w) => w.replace(/^['-]+|['-]+$/g, ""))
     .filter(Boolean);
 const SAMPLE_FORMS: Record<string, string> = { followed: "follow", arrives: "arrive", habits: "habit", talking: "talk", promised: "promise", freezes: "freeze", froze: "freeze" };
-/** The word picked on the sample video, in each language's dictionary, for the screenshots in every language. */
+/** The words on the sample video and on Look up, in each language's dictionary, for the screenshots in every language. */
 const SAMPLE_WORDS_BY_LANG: Record<string, Record<string, [string, string, string]>> = {
+  "held up": {
+    zh: ["/held ʌp/", "被耽搁, 被延误", "delayed"],
+    en: ["/held ʌp/", "delayed", ""],
+    ja: ["/held ʌp/", "遅れた, 足止めされた", ""],
+    ko: ["/held ʌp/", "늦어진, 지연된", ""],
+    fr: ["/held ʌp/", "retardé, retenu", ""],
+    es: ["/held ʌp/", "retrasado, retenido", ""],
+  },
   freeze: {
     zh: ["/friːz/", "v. 结冰, 冻结; (使)冷冻", "change from a liquid to a solid when cold"],
     en: ["/friːz/", "v. to become hard and turn to ice because of the cold", ""],
@@ -408,6 +416,15 @@ const SAMPLE_WORDS_BY_LANG: Record<string, Record<string, [string, string, strin
     fr: ["/friːz/", "geler, se congeler", ""],
     es: ["/friːz/", "congelarse, helarse", ""],
   },
+};
+/** What the AI says about “held up” on Look up, in each language, for the screenshots too. */
+const SAMPLE_LOOK_UP: Record<string, string> = {
+  zh: "“held up” 最常见的意思是“被耽搁、被拖住”，因为有事而来晚了或没能按时做完。\n\n常用来解释迟到，口语和工作邮件里都很自然，不算随便。常见搭配：get held up at work、be held up in traffic。\n\n- Sorry I'm late, I got held up at work.\n抱歉来晚了，工作上有事耽搁了。\n- We were held up in traffic for an hour.\n我们堵车堵了一个小时。",
+  en: "“held up” usually means delayed: something kept you from arriving or finishing on time.\n\nPeople say it to explain why they're late, in conversation and in work emails. It's neutral, neither formal nor slang. Common with: get held up at work, be held up in traffic.\n\n- Sorry I'm late, I got held up at work.\n- We were held up in traffic for an hour.",
+  ja: "“held up” は「（用事や渋滞で）遅れた、足止めされた」という意味で使うのが一般的です。\n\n遅刻の理由を言うときの定番で、会話でも仕事のメールでも自然に使えます。よくある組み合わせ：get held up at work、be held up in traffic。\n\n- Sorry I'm late, I got held up at work.\n遅れてごめんなさい、仕事が長引いてしまって。\n- We were held up in traffic for an hour.\n渋滞で 1 時間足止めされました。",
+  ko: "“held up”은 보통 ‘(일이나 교통 체증 때문에) 늦어진, 발이 묶인’이라는 뜻입니다.\n\n늦은 이유를 말할 때 자주 쓰며, 대화와 업무 이메일 모두에서 자연스럽습니다. 자주 쓰는 표현: get held up at work, be held up in traffic.\n\n- Sorry I'm late, I got held up at work.\n늦어서 미안해요, 회사 일이 늦게 끝났어요.\n- We were held up in traffic for an hour.\n차가 막혀서 한 시간 동안 발이 묶였어요.",
+  fr: "« held up » veut dire le plus souvent « retardé, retenu » : quelque chose vous a empêché d’arriver ou de finir à l’heure.\n\nOn s’en sert pour expliquer un retard, à l’oral comme dans un e-mail de travail. Le ton est neutre. On dit souvent : get held up at work, be held up in traffic.\n\n- Sorry I'm late, I got held up at work.\nDésolé du retard, j’ai été retenu au travail.\n- We were held up in traffic for an hour.\nNous sommes restés bloqués une heure dans les embouteillages.",
+  es: "«held up» suele significar «retrasado, retenido»: algo te impidió llegar o terminar a tiempo.\n\nSe usa para explicar un retraso, tanto al hablar como en correos de trabajo. Es neutro. Es frecuente en: get held up at work, be held up in traffic.\n\n- Sorry I'm late, I got held up at work.\nPerdón por el retraso, me entretuvieron en el trabajo.\n- We were held up in traffic for an hour.\nEstuvimos una hora parados en un atasco.",
 };
 const SAMPLE_DICT: Record<string, [string, string, string]> = {
   "follow through": ["", "坚持到底", ""],
@@ -517,6 +534,7 @@ const speakTitles = ["Why we all think we sleep badly", "What happens in the fir
 let speakSplit = false;
 const speakTries: SpeakTry[] = [];
 let recordTimer: number | null = null;
+let voicePreparing = false;
 let voiceTimer = 0;
 let voiceModel = false;
 let voiceQuestions = 0;
@@ -577,8 +595,13 @@ export const speakSample = {
   voicePrepare(): Promise<void> {
     const total = 190_085_487;
     let received = 0;
-    return new Promise((done) => {
+    voicePreparing = true;
+    return new Promise((done, stopped) => {
       const timer = window.setInterval(() => {
+        if (!voicePreparing) {
+          window.clearInterval(timer);
+          return stopped("cancelled");
+        }
         received = Math.min(total, received + total / 8);
         voiceModel = received >= total;
         emit("model-download", { id: "small", received, total, state: voiceModel ? "done" : "downloading", error: null });
@@ -587,6 +610,9 @@ export const speakSample = {
         done();
       }, 250);
     });
+  },
+  voicePrepareCancel() {
+    voicePreparing = false;
   },
   voiceStart() {
     let ms = 0;
@@ -1082,14 +1108,11 @@ export const sample = {
     return pretendWriting(answer, onText);
   },
 
-  async aiLookUp(text: string, question: string | null, onText: (t: string) => void): Promise<string> {
+  async aiLookUp(lang: string, text: string, question: string | null, onText: (t: string) => void): Promise<string> {
     if (question) return sample.aiExplain(text, question, onText);
     askSampleAi();
     if (text === "recieve") return pretendWriting("→ receive\n\n“receive” 的意思是“收到”。", onText);
-    return pretendWriting(
-      `“${text}” 最常见的意思是“被耽搁、被拖住”，因为有事而来晚了或没能按时做完。\n\n常用来解释迟到，口语和工作邮件里都很自然，不算随便。常见搭配：get held up at work、be held up in traffic。\n\n- Sorry I'm late, I got ${text} at work.\n抱歉来晚了，工作上有事耽搁了。\n- We were ${text} in traffic for an hour.\n我们堵车堵了一个小时。`,
-      onText,
-    );
+    return pretendWriting((SAMPLE_LOOK_UP[lang] ?? SAMPLE_LOOK_UP.zh).replace(/held up/g, text), onText);
   },
 
   async aiThread(itemId: number, attemptId: number | null, idx: number): Promise<AiMessage[]> {

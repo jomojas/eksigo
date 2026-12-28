@@ -102,6 +102,12 @@ pub struct Item {
     pub next: [i64; 4],
 }
 
+/// The answer for a word that has no meaning but the AI's explanation (slang no dictionary knows): how that begins.
+fn explained(w: &SavedWord) -> String {
+    let first = w.explanation.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('→')).unwrap_or("");
+    first.to_string()
+}
+
 /// The note, else the first line of the dictionary meaning. A phrase's meaning has a line per word, each starting
 /// with that word ("itchy: a. 痒的"): those lines are joined without the words, so a choice never shows English.
 fn answer_of(w: &SavedWord) -> String {
@@ -166,7 +172,7 @@ fn item(conn: &Connection, all: &[SavedWord], id: i64, now: i64, rng: &mut Shuff
     let word = all.iter().find(|w| w.id == id).cloned().ok_or_else(|| anyhow!("That word is no longer in My words."))?;
     // The sentence practised longest ago (or never).
     let (item_id, idx): (Option<i64>, i64) = conn.query_row(
-        "SELECT item_id, idx FROM word_contexts WHERE word_id = ?1 ORDER BY COALESCE(practised_at, 0), added_at DESC LIMIT 1",
+        &format!("SELECT item_id, idx FROM word_contexts c WHERE word_id = ?1 AND {} ORDER BY COALESCE(practised_at, 0), added_at DESC LIMIT 1", words::SHOWN),
         [id],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
@@ -178,7 +184,7 @@ fn item(conn: &Connection, all: &[SavedWord], id: i64, now: i64, rng: &mut Shuff
         .cloned()
         .ok_or_else(|| anyhow!("“{}” has no sentence to practise with.", word.text))?;
     let gap = split(&context.sentence, &word.text);
-    let answer = answer_of(&word);
+    let mut answer = answer_of(&word);
     let mut others: Vec<String> = all.iter().filter(|w| w.id != id).map(answer_of).filter(|a| !a.is_empty() && *a != answer).collect();
     others.sort();
     others.dedup();
@@ -191,6 +197,10 @@ fn item(conn: &Connection, all: &[SavedWord], id: i64, now: i64, rng: &mut Shuff
         rng.shuffle(&mut c);
         c
     };
+    // Not among choices: an explanation names the word it explains.
+    if answer.is_empty() {
+        answer = explained(&word);
+    }
     let card = card_of(conn, id, now)?;
     let preview = fsrs().repeat(card, at(now));
     let next = [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy].map(|r| preview[&r].card.due.timestamp() - now);
