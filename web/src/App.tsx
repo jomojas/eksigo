@@ -11,7 +11,11 @@ const WIN = LATEST + "Eksigo-windows.exe";
 // Our Discord server, landing in #welcome. This invite never expires.
 const DISCORD = "https://discord.gg/yyd9RaaFwR";
 
+// No country in the link: the App Store opens the visitor's own.
+const IPHONE = "https://apps.apple.com/app/id6831238806";
+
 const isWindows = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
+const isPhone = typeof navigator !== "undefined" && /iPhone/i.test(navigator.userAgent);
 
 export function App() {
   const [lang, t, setLang] = useLang();
@@ -24,7 +28,8 @@ export function App() {
       {t.discord}
     </a>
   );
-  const buttons = isWindows ? [win, mac, discord] : [mac, win, discord];
+  const iphone = <AppStore key="iphone" lang={lang} t={t} />;
+  const buttons = isPhone ? [iphone, mac, win, discord] : isWindows ? [win, mac, iphone, discord] : [mac, win, iphone, discord];
 
   return (
     <>
@@ -78,7 +83,6 @@ export function App() {
             <h2 className="d-lg">{t.start}</h2>
             <p className="lead">{t.startSub}</p>
             <div className="buttons">{buttons}</div>
-            <p className="meta">{t.iphone}</p>
             <p className="meta">{t.winNote}</p>
           </div>
         </section>
@@ -255,7 +259,7 @@ function Features({ lang, t }: { lang: Lang; t: Strings }) {
         </article>
         <article className="card c3">
           <div className="txt"><h3>{t.phoneT}</h3><p>{t.dayPhoneP}</p></div>
-          <div className="chips"><span className="chip">{t.iphone}</span></div>
+          <div className="chips"><AppStore lang={lang} t={t} /></div>
         </article>
         <article className="card c3">
           <div className="txt"><h3>{t.deskT}</h3><p>{t.daySync}</p></div>
@@ -281,6 +285,15 @@ function Crop({ lang, page, x, y, w, h }: { lang: Lang; page: Page; x: number; y
         style={{ width: `${(1280 / w) * 100}%`, left: `${(-x / w) * 100}%`, top: `${(-y / h) * 100}%` }}
       />
     </div>
+  );
+}
+
+/** Apple's own badge, unchanged as its rules ask, in the page's language. */
+function AppStore({ lang, t }: { lang: Lang; t: Strings }) {
+  return (
+    <a className="badge" href={IPHONE}>
+      <img src={`/badges/${lang}.svg`} alt={t.appStore} height={40} />
+    </a>
   );
 }
 
