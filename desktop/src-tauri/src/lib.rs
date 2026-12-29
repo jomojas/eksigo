@@ -393,6 +393,12 @@ fn lookups_remember(db: State<Db>, text: String) -> CmdResult<()> {
     lookups::remember(&db.conn(), &text).map_err(err)
 }
 
+/// Not on the main thread: it reads every conversation as the learner types.
+#[tauri::command(async)]
+fn lookups_search(db: State<Db>, lang: String, query: String) -> CmdResult<Vec<lookups::Found>> {
+    lookups::search(&db.conn(), &lang, &query).map_err(err)
+}
+
 #[tauri::command]
 fn lookups_clear(db: State<Db>) -> CmdResult<()> {
     lookups::clear(&db.conn()).map_err(err)
@@ -1757,6 +1763,7 @@ pub fn run() {
             word_talks,
             lookups_list,
             lookups_remember,
+            lookups_search,
             lookups_clear,
             ai_thread,
             ai_asked,

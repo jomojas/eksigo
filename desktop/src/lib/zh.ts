@@ -1306,6 +1306,8 @@ export const zh: Record<string, string> = {
   "That's long. Shorten it, then press Enter.": "这句话有点长。缩短一些，再按回车。",
   "A word, a phrase or a whole line": "一个单词、短语或整句话",
   "Looked up before": "以前查过",
+  "Search words and chats": "搜索单词和对话",
+  "Search what you looked up and the conversations": "搜索查过的单词和对话",
   "Clear the whole list? The AI's answers to your questions go too, except for words in My words.": "清空整个列表？AI 对你提问的回答也会一起删除，“我的单词”里的词除外。",
   "Clear": "清空",
   "Look up a word": "查一个词",

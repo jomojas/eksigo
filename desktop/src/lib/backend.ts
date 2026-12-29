@@ -111,6 +111,11 @@ export type AiMessage = { id: number; question: string; why: Why | null; answer:
 export type Exchange = { question: string; answer: string };
 /** A conversation about a word in My words; `sentence` is empty when the words were typed on Look up. */
 export type WordTalk = { lang: string; text: string; sentence: string; said: Exchange[] };
+/** A piece of a text; `hit`: it was searched for. */
+export type Piece = { text: string; hit: boolean };
+/** Found by the search on Look up. `at`: the exchange that has it (0: the explanation). `excerpt`: that part of it, empty
+ * when the words themselves have it. `sentence`: the words were clicked in it, not typed. */
+export type FoundTalk = { text: string; sentence: string; at: number; title: Piece[]; excerpt: Piece[] };
 export type AiModel = { slug: string; name: string; small: boolean };
 /** `sentences`: numbers as shown, from 1. `words`: a few of the missed words; for new words, the ones to learn. */
 export type ReviewPattern = { reason: Reason; title?: string; count: number; words: string[]; explanation: string; sentences: number[] };
@@ -642,6 +647,7 @@ export const backend = {
   /** What was typed on Look up, newest first. */
   lookups: () => call<string[]>("lookups_list", {}, () => sample.lookups()),
   rememberLookup: (text: string) => call<void>("lookups_remember", { text }, () => sample.rememberLookup(text)),
+  searchLookups: (lang: string, query: string) => call<FoundTalk[]>("lookups_search", { lang, query }, () => sample.searchLookups(lang, query)),
   clearLookups: () => call<void>("lookups_clear", {}, () => sample.clearLookups()),
   /** The conversation about one sentence; `attemptId` null on Listen. */
   aiThread: (itemId: number, attemptId: number | null, idx: number) => call<AiMessage[]>("ai_thread", { itemId, attemptId, idx }, () => sample.aiThread(itemId, attemptId, idx)),

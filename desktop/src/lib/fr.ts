@@ -1215,6 +1215,8 @@ export const fr: Record<string, string> = {
   "That's long. Shorten it, then press Enter.": "C’est long. Raccourcissez, puis appuyez sur Entrée.",
   "A word, a phrase or a whole line": "Un mot, une expression ou une ligne entière",
   "Looked up before": "Déjà cherchés",
+  "Search words and chats": "Mots et échanges",
+  "Search what you looked up and the conversations": "Chercher dans les mots et les conversations",
   "Clear the whole list? The AI's answers to your questions go too, except for words in My words.": "Effacer toute la liste ? Les réponses de l'IA à vos questions sont effacées aussi, sauf pour les mots de Mes mots.",
   "Clear": "Effacer",
   "Look up a word": "Chercher un mot",

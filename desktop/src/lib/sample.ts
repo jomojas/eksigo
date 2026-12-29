@@ -49,6 +49,8 @@ import type {
   Translation,
   TranslationModel,
   Exchange,
+  FoundTalk,
+  Piece,
   WordTalk,
   PlaybackEvent,
   Practice,
@@ -1132,6 +1134,25 @@ export const sample = {
   },
   async rememberLookup(text: string) {
     sampleLookups = [text, ...sampleLookups.filter((t) => t !== text)];
+  },
+  /** Simpler than the real one (Rust: lookups.rs). */
+  async searchLookups(lang: string, query: string): Promise<FoundTalk[]> {
+    const words = query.toLowerCase().replace(/’/g, "'").match(/[\p{L}\p{N}'-]+/gu) ?? [];
+    if (!words.length) return [];
+    const any = new RegExp(`(${words.join("|").replace(/'/g, "['’]")})`, "gi");
+    const pieces = (text: string) => text.split(any).map((text, i) => ({ text, hit: i % 2 === 1 })).filter((p) => p.text);
+    const has = (text: string) => words.every((w) => text.toLowerCase().replace(/’/g, "'").includes(w));
+    const all = [...sampleLookups.map((text) => ({ text, sentence: "" })), ...sampleTalks.filter((t) => t.sentence)];
+    const found = all.flatMap(({ text, sentence }) => {
+      const title = pieces(text);
+      if (has(text)) return [{ rank: 0, text, sentence, at: 0, title, excerpt: [] as Piece[] }];
+      const said = sampleTalks.find((t) => t.lang === lang && t.text === text && t.sentence === sentence)?.said ?? [];
+      const asked = said.findIndex((e) => has(`${text} ${e.question}`));
+      const at = asked >= 0 ? asked : said.findIndex((e) => has(`${text} ${e.answer}`));
+      if (at < 0) return [];
+      return [{ rank: asked >= 0 ? 1 : 2, text, sentence, at, title, excerpt: pieces(asked >= 0 ? said[at].question : said[at].answer) }];
+    });
+    return found.sort((a, b) => a.rank - b.rank);
   },
   async clearLookups() {
     sampleLookups = [];
