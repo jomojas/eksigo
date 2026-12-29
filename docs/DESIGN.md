@@ -135,7 +135,8 @@ The **review** (after stopping or finishing, and from each attempt on the Episod
 - **Misspelled** (*recieve*): the AI explains the right word, and a button looks that up instead, so the wrong spelling isn't what gets saved.
 - **A word clicked in the line or in the answer** opens its own card, read in that sentence.
 - **Add to My words** keeps a sentence to practise with: the line the word was clicked in, else the AI's first example with the words in it, else the word itself. The computer's voice reads it. Added before the AI has finished, the word gets the explanation and the example when they come. On the phone it shows like a word from an AI answer.
-- **Looked up lately:** the last 50 with their answers, so going back costs nothing. Only on this computer, not synced; *Clear* empties it.
+- **Every conversation is kept (decided 2026-12-29).** The owner often asks more after the first explanation and wants all of it back later. The explanation, each question and its answer stay with the words they are about, the sentence they were read in and the language of the answers. This goes for Look up and for the word card everywhere else (an episode, a video, a review, an AI answer). Opening the same words again shows the whole conversation and costs nothing, and it can go on. An answer that comes after the card was closed is kept too. **My words** shows every conversation about a word under its explanation. A long one goes to the AI with its first answer and the last eight questions. Only on this computer, not synced.
+- **Looked up before:** everything typed on Look up, the newest first (until 0.3.7 only the last 50). *Clear* empties the list after asking, and deletes the conversations with it, except those about words in My words.
 - **Practice (2026-12-28):** a word with no meaning but the AI's explanation (slang no dictionary knows) shows the explanation's first line as its answer, on the computer. It isn't offered among the choices of *Pick the meaning*, since an explanation names the word.
 - **Later, if wanted:** a shortcut that opens a small Look up window over another app, also over a film in full screen.
 
@@ -500,7 +501,7 @@ push to main (backend/**)
 - **Privacy policy facts** (keep in step with the code; the website's privacy page is rewritten for v2, section 13 step 1):
   - Accounts are optional; with one, the server keeps the provider's user ID, e-mail and name (with Apple the user may withhold them), the plan and what AI requests cost.
   - Synced data (section 7): listening history, saved words, missed sentences as text and timestamps, practice summaries. No audio.
-  - Audio, transcripts and attempts stay on the user's devices. Transcription runs on the computer.
+  - Audio, transcripts, attempts, what was looked up and the questions to the AI with their answers stay on the user's devices. Transcription runs on the computer.
   - With ChatGPT, AI requests go straight from the desktop app to OpenAI; our server never sees them or the sign-in.
   - With Eksigo AI, the text of a request passes through our server to the AI company (DeepSeek, or another that runs the same model) and is not kept by us. DeepSeek's terms (read 2026-12-16) don't say how long it keeps API requests or rule out training on them, and the policy says so. A change of company changes the policy.
   - Payment details go to Onelink (Stripe), the seller. Our server keeps Stripe's IDs, the plan and until when it's paid; the owner can see a buyer's name, e-mail and country in Stripe.

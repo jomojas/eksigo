@@ -337,6 +337,25 @@ const MIGRATIONS: &[&str] = &[
         text TEXT PRIMARY KEY COLLATE NOCASE,
         at   INTEGER NOT NULL
     );",
+    // 25: what was looked up, and every question to the AI about words with its answer (lookups.rs).
+    "CREATE TABLE lookups (
+        id   INTEGER PRIMARY KEY,
+        text TEXT NOT NULL UNIQUE,
+        at   INTEGER NOT NULL
+    );
+    CREATE TABLE word_messages (
+        id       INTEGER PRIMARY KEY,
+        text     TEXT NOT NULL,       -- as it was typed or selected
+        words    TEXT NOT NULL,       -- in lower case without punctuation, as My words has it
+        sentence TEXT NOT NULL,       -- they were read in; empty on Look up
+        lang     TEXT NOT NULL,       -- the answers'
+        look_up  INTEGER NOT NULL,    -- asked from Look up
+        question TEXT NOT NULL,       -- empty for the first explanation
+        answer   TEXT NOT NULL,
+        created  INTEGER NOT NULL
+    );
+    CREATE INDEX word_messages_by_text ON word_messages (text, sentence, lang);
+    CREATE INDEX word_messages_by_words ON word_messages (words);",
 ];
 
 pub struct Db(pub Mutex<Connection>);

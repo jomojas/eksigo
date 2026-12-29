@@ -33,6 +33,7 @@ use crate::{
     dictation,
     eksigo_ai::{self, Allowance},
     prompts, transcribe,
+    lookups::{self, Exchange, Words},
 };
 
 const ISSUER: &str = "https://auth.openai.com";
@@ -986,46 +987,48 @@ pub(crate) async fn ask(db: &Db, a: &Ask<'_>, on_text: OnText<'_>) -> Result<Str
 
 // ---------------------------------------------------------------- what the AI is asked
 
-/// A question asked before and its answer, sent again so a follow-up makes sense.
-#[derive(Debug, Clone, Deserialize)]
-pub struct Exchange {
-    /// Empty for the first explanation, which wasn't a question.
-    #[serde(default)]
-    pub question: String,
-    pub answer: String,
+/// So many of the newest questions go along with the next one, besides the first explanation: a conversation can go
+/// on for as long as the learner likes.
+const EARLIER: usize = 8;
+
+/// What words mean: in their sentence, or typed on Look up on their own, then also when people say them, with examples.
+/// Or, with `question`, the learner's own question about them. The answer is kept with the conversation.
+pub async fn explain(db: &Db, w: &Words<'_>, question: Option<&str>, on_text: OnText<'_>) -> Result<String, AiError> {
+    let question = question.map(str::trim).filter(|q| !q.is_empty());
+    let said = lookups::talk(&db.conn(), w)?;
+    // Explained already: not asked twice.
+    if question.is_none() && let Some(first) = said.first() {
+        return Ok(first.answer.clone());
+    }
+    let (feature, about) = if w.look_up && w.sentence.is_empty() {
+        ("look-up", format!("Typed: {}", w.text.trim()))
+    } else {
+        ("explain", format!("Sentence: {}\nSelected: {}", w.sentence, w.text))
+    };
+    let answer = ask(db, &Ask { feature, lang: w.lang, turns: conversation(about, &said, question), part: None }, on_text).await?;
+    let answer = answer.trim();
+    lookups::keep(&db.conn(), w, question.unwrap_or_default(), answer)?;
+    Ok(answer.to_string())
 }
 
-/// What a word or phrase means in this sentence (pressing Explain, or by itself when neither the dictionary nor
-/// the translator had anything), or, with `question`, the learner's own question about these words.
-pub async fn explain(db: &Db, lang: &str, text: &str, sentence: &str, history: &[Exchange], question: Option<&str>, on_text: OnText<'_>) -> Result<String, AiError> {
-    converse(db, "explain", lang, format!("Sentence: {sentence}\nSelected: {text}"), history, question, on_text).await
-}
-
-/// What a word, a phrase or a whole line means that the learner typed on Look up, when people say it, with examples;
-/// or, with `question`, their question about it.
-pub async fn look_up(db: &Db, lang: &str, text: &str, history: &[Exchange], question: Option<&str>, on_text: OnText<'_>) -> Result<String, AiError> {
-    converse(db, "look-up", lang, format!("Typed: {}", text.trim()), history, question, on_text).await
-}
-
-/// `about` and the first explanation, then the learner's questions and their answers.
-async fn converse(db: &Db, feature: prompts::Feature, lang: &str, about: String, history: &[Exchange], question: Option<&str>, on_text: OnText<'_>) -> Result<String, AiError> {
+/// `about` and the first explanation, then the learner's questions and their answers, the new one last.
+fn conversation(about: String, said: &[Exchange], question: Option<&str>) -> Vec<Turn> {
     let mut turns = vec![user(about)];
-    for (i, e) in history.iter().enumerate() {
-        if i > 0 {
+    let left_out = 1..said.len().saturating_sub(EARLIER).max(1);
+    for (_, e) in said.iter().enumerate().filter(|(i, _)| !left_out.contains(i)) {
+        if turns.len() > 1 {
             turns.push(user(e.question.clone()));
         } else if !e.question.is_empty() {
             turns[0].text.push_str(&format!("\n\n{}", e.question));
         }
         turns.push(Turn { role: "assistant", text: e.answer.clone() });
     }
-    match question.map(str::trim).filter(|q| !q.is_empty()) {
-        Some(q) if history.is_empty() => turns[0].text.push_str(&format!("\n\n{q}")),
+    match question {
+        Some(q) if said.is_empty() => turns[0].text.push_str(&format!("\n\n{q}")),
         Some(q) => turns.push(user(q)),
-        None if history.is_empty() => {}
-        None => return Err(AiError::Failed("Ask a question first.".into())),
+        None => {}
     }
-    let answer = ask(db, &Ask { feature, lang, turns, part: None }, on_text).await?;
-    Ok(answer.trim().to_string())
+    turns
 }
 
 /// The original or typed words with each mistake in ⟦ ⟧, so the AI sees exactly what went wrong.
@@ -1367,6 +1370,19 @@ mod tests {
         assert_eq!(error_code(&json!({ "detail": { "error": { "code": "model_not_found" } } })), "model_not_found");
         assert_eq!(error_code(&json!({ "error": { "code": "has spaces <script>" } })), "api_error");
         assert_eq!(error_code(&Value::Null), "api_error");
+    }
+
+    #[test]
+    fn a_long_conversation_goes_along_with_its_first_answer_and_its_newest_questions() {
+        let said: Vec<Exchange> = (0..12).map(|i| Exchange { question: if i == 0 { String::new() } else { format!("q{i}") }, answer: format!("a{i}") }).collect();
+        let texts = |said: &[Exchange], q| conversation("Typed: bail".into(), said, q).into_iter().map(|t| t.text).collect::<Vec<_>>();
+        assert_eq!(texts(&[], None), ["Typed: bail"]);
+        assert_eq!(texts(&said[..2], Some("new")), ["Typed: bail", "a0", "q1", "a1", "new"]);
+        let long = texts(&said, Some("new"));
+        assert_eq!(long[..4], ["Typed: bail", "a0", "q4", "a4"]);
+        assert_eq!(long[long.len() - 3..], ["q11", "a11", "new"]);
+        assert_eq!(long.len(), 2 + 2 * EARLIER + 1);
+        assert_eq!(texts(&said[1..2], Some("new")), ["Typed: bail\n\nq1", "a1", "new"], "no explanation came first");
     }
 
     #[test]

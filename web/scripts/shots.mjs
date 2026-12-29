@@ -26,7 +26,7 @@ const PAGES = {
   today: ["today"],
   podcasts: ["podcasts"],
   library: ["library"],
-  // The last word is the one shown; the others are in "Looked up lately".
+  // The last word is the one shown; the others are in "Looked up before".
   lookup: [
     "look-up",
     async (page) => {

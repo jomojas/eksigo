@@ -48,6 +48,8 @@ import type {
   ModelInfo,
   Translation,
   TranslationModel,
+  Exchange,
+  WordTalk,
   PlaybackEvent,
   Practice,
   Sentence,
@@ -316,6 +318,9 @@ function askSampleAi() {
   if (e.state === "used_up" || sampleEksigo === "used") throw { kind: e.source === "plan" ? "monthUsedUp" : "trialUsedUp" };
 }
 const sampleThreads = new Map<string, AiMessage[]>();
+/** The conversations about words, and what was typed on Look up. */
+let sampleTalks: WordTalk[] = [];
+let sampleLookups: string[] = [];
 
 /** Hands an answer over a few characters at a time, as ChatGPT does. */
 async function pretendWriting(text: string, onText: (t: string) => void): Promise<string> {
@@ -1100,19 +1105,37 @@ export const sample = {
     return sampleAi;
   },
 
-  async aiExplain(text: string, question: string | null, onText: (t: string) => void): Promise<string> {
+  async aiExplain(lang: string, text: string, sentence: string, lookUp: boolean, question: string | null, onText: (t: string) => void): Promise<string> {
     askSampleAi();
     const answer = question
       ? `可以这样理解：“${text}” 强调的是把事情做完的过程。比如 She always follows through on her promises（她答应的事总会做到）。`
-      : `这里的 “${text}” 指把已经开始或答应的事真正做完，而不是半途而废。常见搭配：follow through on a plan / a promise。`;
-    return pretendWriting(answer, onText);
+      : !lookUp || sentence
+        ? `这里的 “${text}” 指把已经开始或答应的事真正做完，而不是半途而废。常见搭配：follow through on a plan / a promise。`
+        : text === "recieve"
+          ? "→ receive\n\n“receive” 的意思是“收到”。"
+          : (SAMPLE_LOOK_UP[lang] ?? SAMPLE_LOOK_UP.zh).replace(/held up/g, text);
+    await pretendWriting(answer, onText);
+    const talk = sampleTalks.find((t) => t.lang === lang && t.text === text && t.sentence === sentence);
+    if (talk) talk.said.push({ question: question ?? "", answer });
+    else sampleTalks.push({ lang, text, sentence, said: [{ question: question ?? "", answer }] });
+    return answer;
   },
 
-  async aiLookUp(lang: string, text: string, question: string | null, onText: (t: string) => void): Promise<string> {
-    if (question) return sample.aiExplain(text, question, onText);
-    askSampleAi();
-    if (text === "recieve") return pretendWriting("→ receive\n\n“receive” 的意思是“收到”。", onText);
-    return pretendWriting((SAMPLE_LOOK_UP[lang] ?? SAMPLE_LOOK_UP.zh).replace(/held up/g, text), onText);
+  async wordsTalk(lang: string, text: string, sentence: string): Promise<Exchange[]> {
+    return [...(sampleTalks.find((t) => t.lang === lang && t.text === text && t.sentence === sentence)?.said ?? [])];
+  },
+  async wordTalks(text: string): Promise<WordTalk[]> {
+    return sampleTalks.filter((t) => t.text.toLowerCase() === text.toLowerCase());
+  },
+  async lookups(): Promise<string[]> {
+    return sampleLookups;
+  },
+  async rememberLookup(text: string) {
+    sampleLookups = [text, ...sampleLookups.filter((t) => t !== text)];
+  },
+  async clearLookups() {
+    sampleLookups = [];
+    sampleTalks = sampleTalks.filter((t) => t.sentence || savedWords.some((w) => w.text.toLowerCase() === t.text.toLowerCase()));
   },
 
   async aiThread(itemId: number, attemptId: number | null, idx: number): Promise<AiMessage[]> {
