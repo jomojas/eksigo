@@ -41,6 +41,8 @@ export type Translation = { text: string | null; missing: boolean };
 export const isTranslationModel = (id: string) => id === "hy-mt-1.5" || id === "qwen-2.5";
 /** The model that writes spoken questions down (Rust: models.rs, `QUESTIONS`). */
 export const QUESTIONS_MODEL = "small";
+/** The one that takes over from it on fast computers (`QUESTIONS_BETTER`). */
+export const BETTER_QUESTIONS_MODEL = "large-v3";
 export type ModelProgress = { id: string; received: number; total: number; state: "downloading" | "done" | "failed" | "cancelled"; error: string | null };
 
 /** The optional account (account.rs). `provider`: "apple", "google", or "dev" for a development sign-in. */

@@ -170,6 +170,7 @@ export const ja: Record<string, string> = {
   "Using ChatGPT plan": "ChatGPT プランを使用中",
   "Downloading the speech model · {pct}%": "音声認識モデルをダウンロード中 · {pct}%",
   "Downloading the phrase translator · {pct}%": "フレーズ翻訳をダウンロード中 · {pct}%",
+  "Downloading a more accurate speech model · {pct}%": "より正確な音声認識モデルをダウンロード中 · {pct}%",
   "Transcribing {title}": "{title} を文字起こし中",
   "Version {v} is ready": "バージョン {v} の準備ができました",
   "Restart to update": "再起動して更新",

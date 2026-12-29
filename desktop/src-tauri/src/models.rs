@@ -15,7 +15,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use futures_util::StreamExt;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::podcasts::HTTP;
 
@@ -68,7 +68,7 @@ pub const LANGUAGE: &Model = &Model {
     sources: WHISPER,
 };
 
-/// Writes down the questions spoken to the AI (voice_question.rs), in any language. Tested 2026-12-26 on spoken
+/// Writes down what is said into a microphone button (voice_question.rs), in any language. Tested 2026-12-26 on spoken
 /// questions in six languages: the *base* one of the same kind misheard too much of them.
 pub const QUESTIONS: &Model = &Model {
     id: "small",
@@ -76,6 +76,19 @@ pub const QUESTIONS: &Model = &Model {
     file: "ggml-small-q5_1.bin",
     bytes: 190_085_487,
     sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+    available: true,
+    sources: WHISPER,
+};
+
+/// Takes over from `QUESTIONS` where it is fast enough (`voice_question::better`). Tested 2026-12-29 on Chinese
+/// questions with English words in them: 33 of 36 right instead of 24. The *turbo* one was as good, but put odd
+/// characters at the end.
+pub const QUESTIONS_BETTER: &Model = &Model {
+    id: "large-v3",
+    name: "Spoken questions, more accurate",
+    file: "ggml-large-v3-q5_0.bin",
+    bytes: 1_081_140_203,
+    sha256: "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1",
     available: true,
     sources: WHISPER,
 };
@@ -113,7 +126,7 @@ pub const TRANSLATION: &[Model] = &[
 ];
 
 pub fn find(id: &str) -> Result<&'static Model> {
-    MODELS.iter().chain(TRANSLATION).chain([LANGUAGE, QUESTIONS]).find(|m| m.id == id).ok_or_else(|| anyhow!("unknown model {id}"))
+    MODELS.iter().chain(TRANSLATION).chain([LANGUAGE, QUESTIONS, QUESTIONS_BETTER]).find(|m| m.id == id).ok_or_else(|| anyhow!("unknown model {id}"))
 }
 
 pub fn path(dir: &Path, m: &Model) -> PathBuf {
@@ -166,7 +179,8 @@ pub struct ModelProgress {
 /// and two downloads into the same `.part` file damage each other.
 static DOWNLOADING: LazyLock<Mutex<HashMap<&'static str, Arc<tokio::sync::Mutex<()>>>>> = LazyLock::new(Default::default);
 
-/// Downloads a model into `dir`, trying each source in turn. `progress` hears about it five times a second. If the
+/// Downloads a model into `dir`, carrying on where an earlier try stopped (the app was closed, the connection was
+/// lost), trying each source in turn. `progress` hears about it five times a second. If the
 /// model is already being downloaded, this waits for that download and uses its file (its progress goes out as
 /// `model-download` events already).
 pub async fn download(dir: &Path, m: &'static Model, cancel: &AtomicBool, progress: &(dyn Fn(ModelProgress) + Sync)) -> Result<PathBuf> {
@@ -193,22 +207,65 @@ pub async fn download(dir: &Path, m: &'static Model, cancel: &AtomicBool, progre
     Err(last_err)
 }
 
+/// How much of the model an earlier try left in `part`, added to `hash`. 0 when there's nothing to carry on from.
+async fn already_here(part: &Path, m: &Model, hash: &mut Sha256) -> u64 {
+    let Ok(mut file) = tokio::fs::File::open(part).await else { return 0 };
+    if !file.metadata().await.is_ok_and(|d| d.len() < m.bytes) {
+        return 0;
+    }
+    let (mut read, mut piece) = (0, vec![0; 1 << 20]);
+    loop {
+        match file.read(&mut piece).await {
+            Ok(0) => return read,
+            Ok(n) => {
+                hash.update(&piece[..n]);
+                read += n as u64;
+            }
+            Err(_) => return 0,
+        }
+    }
+}
+
+/// Whether the server sends the rest from byte `from` on, not the whole file again.
+fn carries_on(res: &reqwest::Response, from: u64) -> bool {
+    let range = res.headers().get("content-range").and_then(|v| v.to_str().ok());
+    res.status() == reqwest::StatusCode::PARTIAL_CONTENT && range.is_some_and(|r| r.starts_with(&format!("bytes {from}-")))
+}
+
 async fn fetch(dir: &Path, m: &'static Model, url: &str, cancel: &AtomicBool, progress: &(dyn Fn(ModelProgress) + Sync)) -> Result<PathBuf> {
     let part = dir.join(format!("{}.part", m.file));
-    let res = HTTP.get(url).send().await.context("The model's server can't be reached")?.error_for_status()?;
-    let mut file = tokio::fs::File::create(&part).await?;
-    let mut stream = res.bytes_stream();
     let mut hash = Sha256::new();
-    let mut received = 0u64;
+    let mut received = already_here(&part, m, &mut hash).await;
+    let mut ask = HTTP.get(url);
+    if received > 0 {
+        ask = ask.header("Range", format!("bytes={received}-"));
+    }
+    let res = ask.send().await.context("The model's server can't be reached")?.error_for_status()?;
+    let mut file = if received > 0 && carries_on(&res, received) {
+        tokio::fs::OpenOptions::new().append(true).open(&part).await?
+    } else {
+        // The whole file is coming, asked for or not.
+        (hash, received) = (Sha256::new(), 0);
+        tokio::fs::File::create(&part).await?
+    };
+    let mut stream = res.bytes_stream();
     let mut last = Instant::now() - Duration::from_secs(1);
     let report = |received, state, error: Option<String>| progress(ModelProgress { id: m.id, received, total: m.bytes, state, error });
 
+    let mut keep = false;
     let result: Result<()> = async {
         while let Some(chunk) = stream.next().await {
             if cancel.load(Ordering::Relaxed) {
                 bail!("cancelled");
             }
-            let chunk = chunk.context("The download stopped partway")?;
+            let chunk = match chunk {
+                Ok(c) => c,
+                Err(e) => {
+                    file.flush().await?;
+                    keep = true;
+                    return Err(e).context("The download stopped partway");
+                }
+            };
             hash.update(&chunk);
             file.write_all(&chunk).await?;
             received += chunk.len() as u64;
@@ -226,7 +283,11 @@ async fn fetch(dir: &Path, m: &'static Model, url: &str, cancel: &AtomicBool, pr
     .await;
     drop(file);
     if let Err(e) = result {
-        let _ = tokio::fs::remove_file(&part).await;
+        // What came before the connection was lost is good for the next try. Anything else (damaged, the disk is full,
+        // cancelled) leaves nothing behind.
+        if !keep {
+            let _ = tokio::fs::remove_file(&part).await;
+        }
         return Err(e);
     }
     let dest = path(dir, m);
@@ -250,8 +311,8 @@ mod tests {
     fn the_language_model_is_multilingual_and_apart_from_the_speech_models() {
         assert_eq!(find("tiny").unwrap().file, "ggml-tiny.bin");
         assert_eq!(LANGUAGE.sha256.len(), 64);
-        assert_eq!(QUESTIONS.sha256.len(), 64);
-        assert!(MODELS.iter().all(|m| m.id != LANGUAGE.id && m.id != QUESTIONS.id), "never offered for transcribing");
+        assert!(QUESTIONS.sha256.len() == 64 && QUESTIONS_BETTER.sha256.len() == 64);
+        assert!(MODELS.iter().all(|m| [LANGUAGE, QUESTIONS, QUESTIONS_BETTER].iter().all(|o| o.id != m.id)), "never offered for transcribing");
     }
 
     #[test]
@@ -281,6 +342,54 @@ mod tests {
         std::fs::File::create(path(&dir, m)).unwrap().set_len(m.bytes).unwrap();
         drop(held);
         assert_eq!(second.await.unwrap().unwrap(), path(&dir, m));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A server that has `body` and can send the rest of it from a byte on; the first answer breaks off halfway.
+    fn a_server_that_hangs_up_once(body: Vec<u8>) -> (String, Arc<Mutex<Vec<usize>>>) {
+        use std::io::{BufRead, BufReader, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/model.bin", server.local_addr().unwrap());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let from = asked.clone();
+        std::thread::spawn(move || {
+            for (n, stream) in server.incoming().enumerate() {
+                let mut stream = stream.unwrap();
+                let lines = BufReader::new(stream.try_clone().unwrap()).lines().map(Result::unwrap).take_while(|l| !l.is_empty());
+                let start: usize = lines.filter_map(|l| l.to_lowercase().strip_prefix("range: bytes=")?.trim_end_matches('-').parse().ok()).last().unwrap_or(0);
+                from.lock().unwrap().push(start);
+                let (status, rest) = (if start > 0 { "206 Partial Content" } else { "200 OK" }, &body[start..]);
+                let range = format!("Content-Range: bytes {start}-{}/{}", body.len() - 1, body.len());
+                write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\n{range}\r\nConnection: close\r\n\r\n", rest.len()).unwrap();
+                stream.write_all(if n == 0 { &rest[..rest.len() / 2] } else { rest }).unwrap();
+            }
+        });
+        (url, asked)
+    }
+
+    #[tokio::test]
+    async fn a_download_that_broke_off_carries_on() {
+        let dir = std::env::temp_dir().join(format!("eksigo-models-rest-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let body: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+        let sha256: &'static str = hex::encode(Sha256::digest(&body)).leak();
+        let m: &'static Model = Box::leak(Box::new(Model { id: "rest", name: "", file: "rest.bin", bytes: body.len() as u64, sha256, available: false, sources: &[] }));
+        let (url, asked) = a_server_that_hangs_up_once(body.clone());
+        let never = AtomicBool::new(false);
+        let go = || fetch(&dir, m, &url, &never, &|_| {});
+        let part = dir.join("rest.bin.part");
+
+        assert!(go().await.is_err());
+        let kept = std::fs::metadata(&part).unwrap().len() as usize;
+        assert!(kept > 0 && kept <= body.len() / 2, "{kept}");
+        assert_eq!(std::fs::read(go().await.unwrap()).unwrap(), body);
+        assert_eq!(*asked.lock().unwrap(), [0, kept]);
+
+        // What is left of something else: noticed at the end, and the next try starts over.
+        std::fs::remove_file(path(&dir, m)).unwrap();
+        std::fs::write(&part, vec![9; 1000]).unwrap();
+        assert!(go().await.is_err() && !part.exists());
+        assert_eq!(std::fs::read(go().await.unwrap()).unwrap(), body);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

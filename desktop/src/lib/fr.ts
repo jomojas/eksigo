@@ -170,6 +170,7 @@ export const fr: Record<string, string> = {
   "Using ChatGPT plan": "Avec la formule ChatGPT",
   "Downloading the speech model · {pct}%": "Téléchargement du modèle vocal · {pct} %",
   "Downloading the phrase translator · {pct}%": "Téléchargement du traducteur de phrases · {pct} %",
+  "Downloading a more accurate speech model · {pct}%": "Téléchargement d'un modèle vocal plus précis · {pct} %",
   "Transcribing {title}": "Transcription de {title}",
   "Version {v} is ready": "La version {v} est prête",
   "Restart to update": "Redémarrer pour mettre à jour",

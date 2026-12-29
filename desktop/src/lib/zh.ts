@@ -184,6 +184,7 @@ export const zh: Record<string, string> = {
   "Using ChatGPT plan": "正在使用 ChatGPT 套餐",
   "Downloading the speech model · {pct}%": "正在下载语音模型 · {pct}%",
   "Downloading the phrase translator · {pct}%": "正在下载短语翻译器 · {pct}%",
+  "Downloading a more accurate speech model · {pct}%": "正在下载更准确的语音模型 · {pct}%",
   "Transcribing {title}": "正在转写 {title}",
   "Version {v} is ready": "版本 {v} 已就绪",
   "Restart to update": "重启以更新",

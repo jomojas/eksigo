@@ -343,7 +343,7 @@ function DownloadStatus() {
 }
 
 function TranscriptActivity() {
-  const { transcripts, model, translation } = useActivity();
+  const { transcripts, model, translation, better } = useActivity();
   if (model) {
     return (
       <span>
@@ -356,11 +356,13 @@ function TranscriptActivity() {
   const running = busy.find((t) => t.state === "running");
   if (!running) {
     // Below a transcription: it's the thing the learner is waiting for.
-    if (!translation) return null;
+    const coming = translation ?? better;
+    if (!coming) return null;
+    const pct = Math.round((coming.received / coming.total) * 100);
     return (
       <span>
-        <Bar fraction={translation.received / translation.total} />
-        {t("Downloading the phrase translator · {pct}%", { pct: Math.round((translation.received / translation.total) * 100) })}
+        <Bar fraction={coming.received / coming.total} />
+        {t(translation ? "Downloading the phrase translator · {pct}%" : "Downloading a more accurate speech model · {pct}%", { pct })}
       </span>
     );
   }

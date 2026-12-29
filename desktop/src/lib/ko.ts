@@ -170,6 +170,7 @@ export const ko: Record<string, string> = {
   "Using ChatGPT plan": "ChatGPT 요금제 사용 중",
   "Downloading the speech model · {pct}%": "음성 모델 다운로드 중 · {pct}%",
   "Downloading the phrase translator · {pct}%": "구문 번역기 다운로드 중 · {pct}%",
+  "Downloading a more accurate speech model · {pct}%": "더 정확한 음성 모델 다운로드 중 · {pct}%",
   "Transcribing {title}": "{title} 받아적는 중",
   "Version {v} is ready": "버전 {v} 준비됨",
   "Restart to update": "다시 시작해 업데이트",

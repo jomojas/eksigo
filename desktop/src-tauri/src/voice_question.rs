@@ -2,7 +2,8 @@
 //! down on this computer, and the text is asked like a typed question.
 //!
 //! - **Any language.** Questions come in English, in the learner's own language, or in both at once ("这里的 wear off
-//!   是什么意思？"), so this uses a multilingual model of its own, fetched the first time the microphone is used.
+//!   是什么意思？"), so this uses a multilingual model of its own, fetched the first time the microphone is used. Where
+//!   the computer is fast enough, a better and much larger one comes by itself afterwards and takes over (`better`).
 //! - **A hint.** Whisper is shown the sentence the question is about: without it, English words inside another
 //!   language are misheard or left out.
 //! - **Words for Look up** are spoken the same way (`Said::Words`), but they are always English, however strong the
@@ -28,7 +29,8 @@ use anyhow::{anyhow, Result};
 
 use crate::{
     audio::WHISPER_RATE,
-    dictionary, models,
+    dictionary,
+    models::{self, Model},
     recorder::{Output, Private, Recorder, Status},
     transcribe::Engine,
     voice,
@@ -138,7 +140,8 @@ impl VoiceQuestion {
         self.cancelled.has(id)
     }
 
-    pub fn start(&self, id: u64, model: PathBuf, on_status: impl Fn(Status) + Send + 'static) -> Result<()> {
+    /// `models`: the folder with the speech models.
+    pub fn start(&self, id: u64, models: PathBuf, on_status: impl Fn(Status) + Send + 'static) -> Result<()> {
         let (recorder, samples) = (Arc::new(Recorder::default()), Samples::default());
         {
             let mut speaking = self.speaking.lock().unwrap();
@@ -173,7 +176,7 @@ impl VoiceQuestion {
             recorder.cancel();
             return Err(over());
         };
-        mine.engine = Some(std::thread::spawn(move || Engine::load(&model, models::QUESTIONS.id)));
+        mine.engine = Some(std::thread::spawn(move || load(&models)));
         Ok(())
     }
 
@@ -291,9 +294,32 @@ fn repeats(text: &str, about: &str) -> bool {
     said.len() >= 4 && about.windows(said.len()).any(|w| w == said.as_slice())
 }
 
-/// The model, if it is on this computer.
-pub fn model(dir: &Path) -> Option<PathBuf> {
-    models::installed(dir, models::QUESTIONS)
+/// The more accurate model, for computers that are fast enough for it: Macs with Apple's own chips, where it writes a
+/// question down in two or three seconds. A processor alone (Windows, older Macs) takes four times as long or more.
+pub fn better() -> Option<&'static Model> {
+    cfg!(all(target_os = "macos", target_arch = "aarch64")).then_some(models::QUESTIONS_BETTER)
+}
+
+/// The models that are on this computer, the best first.
+fn here(dir: &Path) -> impl Iterator<Item = (&'static Model, PathBuf)> + '_ {
+    better().into_iter().chain([models::QUESTIONS]).filter_map(|m| Some((m, models::installed(dir, m)?)))
+}
+
+/// Whether there is a model to write with.
+pub fn ready(dir: &Path) -> bool {
+    here(dir).next().is_some()
+}
+
+/// The best model that loads.
+fn load(dir: &Path) -> Result<Engine> {
+    let mut problem = anyhow!("The speech model isn't on this computer yet.");
+    for (m, path) in here(dir) {
+        match Engine::load(&path, m.id) {
+            Ok(engine) => return Ok(engine),
+            Err(e) => problem = e,
+        }
+    }
+    Err(problem)
 }
 
 #[cfg(test)]
@@ -400,6 +426,21 @@ mod tests {
     fn a_phrase_of_the_hint_is_heard_again_without_it() {
         assert!(from_the_hint("let down") && from_the_hint("I'm all ears") && from_the_hint("Let down, pull off."));
         assert!(!from_the_hint("lay low") && !from_the_hint("wear off") && !from_the_hint(""));
+    }
+
+    #[test]
+    fn the_better_model_takes_over_when_it_is_here() {
+        let dir = std::env::temp_dir().join(format!("eksigo-voice-models-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let comes = |m: &Model| std::fs::File::create(models::path(&dir, m)).unwrap().set_len(m.bytes).unwrap();
+        let ids = || here(&dir).map(|(m, _)| m.id).collect::<Vec<_>>();
+        assert!(!ready(&dir));
+        comes(models::QUESTIONS);
+        assert!(ready(&dir));
+        assert_eq!(ids(), ["small"]);
+        comes(models::QUESTIONS_BETTER);
+        assert_eq!(ids(), if better().is_some() { vec!["large-v3", "small"] } else { vec!["small"] });
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The real model on recordings: `EKSIGO_TEST_MODEL=… EKSIGO_TEST_WAVS=a.wav,b.wav EKSIGO_TEST_ABOUT=… cargo test
