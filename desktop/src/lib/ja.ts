@@ -1206,6 +1206,8 @@ export const ja: Record<string, string> = {
   "Look up “{word}”": "「{word}」を調べる",
   "Next word": "次の単語",
   "Watching or reading something outside Eksigo? Type or say a word, a phrase or a whole line from the subtitles.": "Eksigo の外で動画を見たり何かを読んだりしていますか？字幕の単語、フレーズ、または 1 行をそのまま入力するか、声に出して言ってください。",
+  "Read it before you look it up": "調べる前に確認する",
+  "Look it up now": "すぐに調べる",
   "Say it": "声で入力",
   "Getting the microphone ready for you. This is needed only once.": "マイクの準備をしています。必要なのは今回だけです。",
   "Ready. Click the microphone and speak.": "準備ができました。マイクをクリックして話してください。",

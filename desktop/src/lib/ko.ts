@@ -1206,6 +1206,8 @@ export const ko: Record<string, string> = {
   "Look up “{word}”": "“{word}” 찾아보기",
   "Next word": "다음 단어",
   "Watching or reading something outside Eksigo? Type or say a word, a phrase or a whole line from the subtitles.": "Eksigo 밖에서 영상을 보거나 글을 읽고 있나요? 자막에 나온 단어, 구문 또는 문장 전체를 입력하거나 말해 보세요.",
+  "Read it before you look it up": "찾아보기 전에 확인하기",
+  "Look it up now": "바로 찾아보기",
   "Say it": "말로 입력",
   "Getting the microphone ready for you. This is needed only once.": "마이크를 준비하고 있습니다. 한 번만 하면 됩니다.",
   "Ready. Click the microphone and speak.": "준비됐습니다. 마이크를 클릭하고 말하세요.",

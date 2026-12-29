@@ -1206,6 +1206,8 @@ export const fr: Record<string, string> = {
   "Look up “{word}”": "Chercher « {word} »",
   "Next word": "Mot suivant",
   "Watching or reading something outside Eksigo? Type or say a word, a phrase or a whole line from the subtitles.": "Vous regardez ou lisez quelque chose hors d’Eksigo ? Tapez ou dites un mot, une expression ou une ligne entière des sous-titres.",
+  "Read it before you look it up": "Relisez avant de chercher",
+  "Look it up now": "Chercher tout de suite",
   "Say it": "Dites-le",
   "Getting the microphone ready for you. This is needed only once.": "Préparation du micro. Une seule fois suffit.",
   "Ready. Click the microphone and speak.": "C’est prêt. Cliquez sur le micro et parlez.",

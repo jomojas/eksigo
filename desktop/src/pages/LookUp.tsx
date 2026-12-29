@@ -57,7 +57,8 @@ export function LookUp() {
     field.current?.blur();
   };
 
-  // Spoken words are looked up at once, which is the quick way; they stay in the field, to be put right when misheard.
+  // Spoken words wait in the field after Done, to be read and put right, like a question to the AI. Look up is the quick
+  // way: at once.
   const { phase, speaking, elsewhere, under, meter, doneButton, speak, cancel, finish, setNote } = useVoice({
     about: null,
     longest: LONGEST_MS,
@@ -67,13 +68,12 @@ export function LookUp() {
       failed: t("Speaking couldn't be set up. Check your connection, then try again."),
       tooLong: t("That's long. Shorten it, then press Enter."),
     },
-    enter: "send",
     onSaid: (said, atOnce) => {
       setText(said);
       const now = atOnce && said.length <= LONGEST;
       after.current = now ? "look" : "change";
       if (now) open(said);
-      else setNote(t("That's long. Shorten it, then press Enter."));
+      else if (said.length > LONGEST) setNote(t("That's long. Shorten it, then press Enter."));
     },
   });
   /** What comes next with the words just said; nothing when it was cancelled. */
@@ -127,6 +127,8 @@ export function LookUp() {
                       type="text"
                       value={text}
                       onChange={(e) => setText(e.target.value)}
+                      // Still held down from Done: the words are to be read first.
+                      onKeyDown={(e) => e.key === "Enter" && e.repeat && e.preventDefault()}
                       maxLength={LONGEST}
                       placeholder={t("A word, a phrase or a whole line")}
                       aria-label={t("A word, a phrase or a whole line")}
@@ -146,15 +148,20 @@ export function LookUp() {
                   <button type="button" className="btn btn-sm btn-ghost" aria-label={t("Cancel")} title={t("Cancel")} onClick={cancel}>
                     <Icon name="x" size={14} />
                   </button>
+                  {phase !== "getting" && (
+                    <button ref={doneButton} type="button" className="btn btn-sm btn-primary" title={t("Read it before you look it up")} disabled={phase !== "on"} onClick={once(() => finish(false))}>
+                      {t("Done")}
+                    </button>
+                  )}
                 </div>
               )}
-              {/* While speaking, the button in this place ends it. */}
+              {/* While speaking, it looks the words up without reading them first. */}
               {phase === "typing" ? (
                 <button key="type" type="submit" className="btn btn-primary" style={{ height: 40 }} disabled={!text.trim()}>
                   {t("Look up")}
                 </button>
               ) : (
-                <button key="say" ref={doneButton} type="button" className="btn btn-primary" style={{ height: 40 }} disabled={phase !== "on"} onClick={once(() => finish(true))}>
+                <button key="say" type="button" className="btn" style={{ height: 40 }} title={t("Look it up now")} disabled={phase !== "on"} onClick={once(() => finish(true))}>
                   {t("Look up")}
                 </button>
               )}
