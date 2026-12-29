@@ -1297,6 +1297,8 @@ export const zh: Record<string, string> = {
   "Look up “{word}”": "查“{word}”",
   "Next word": "下一个词",
   "Watching or reading something outside Eksigo? Type or say a word, a phrase or a whole line from the subtitles.": "在 Eksigo 之外看视频或读东西？输入或说出字幕里的一个单词、一个短语或整句话。",
+  "Read it before you look it up": "先看一遍再查",
+  "Look it up now": "直接查",
   "Say it": "说出来",
   "Getting the microphone ready for you. This is needed only once.": "正在准备麦克风，只需要这一次。",
   "Ready. Click the microphone and speak.": "准备好了。点一下麦克风，然后说。",

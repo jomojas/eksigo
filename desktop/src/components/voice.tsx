@@ -40,7 +40,6 @@ export function useVoice({
   about,
   longest,
   words,
-  enter,
   onSaid,
   onVoice,
 }: {
@@ -49,8 +48,6 @@ export function useVoice({
   /** Nobody speaks longer than this, in ms: then what was said waits in the field. */
   longest: number;
   words: { getting: string; ready: string; failed: string; tooLong: string };
-  /** Enter sends what was said at once, rather than leaving it in the field to be read. */
-  enter: "send" | "read";
   /** What was said. `atOnce`: to be sent without reading it first. */
   onSaid: (said: string, atOnce: boolean) => void;
   /** The microphone is in use, or no longer: the keys are the field's meanwhile. */
@@ -177,7 +174,7 @@ export function useVoice({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tooLong]);
 
-  // While the learner speaks, Enter ends it and Esc cancels; the page's own keys (Space, R, A …) wait.
+  // While the learner speaks, Enter ends it, like Done, and Esc cancels; the page's own keys (Space, R, A …) wait.
   const speaking = phase === "starting" || phase === "on" || phase === "writing";
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e) => {
@@ -192,7 +189,7 @@ export function useVoice({
       cancel();
     } else if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) {
       e.preventDefault();
-      finish(enter === "send");
+      finish(false);
     }
   };
   useEffect(() => {

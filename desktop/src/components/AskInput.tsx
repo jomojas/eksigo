@@ -56,7 +56,6 @@ export function AskInput({
       failed: t("Voice questions couldn't be set up. Check your connection, then try again."),
       tooLong: t("Two minutes is the longest. Check your question, then send it."),
     },
-    enter: "read",
     onSaid: (said, atOnce) => {
       const whole = [text.trim(), said].filter(Boolean).join(" ");
       if (atOnce && !taken.current) send(whole);
