@@ -12,7 +12,7 @@ English listening practice with the podcasts you like, or your own audio and vid
 [![Latest release](https://img.shields.io/github/v/release/jomojas/eksigo?style=flat-square&label=Release&color=5e6ad2)](https://github.com/jomojas/eksigo/releases/latest)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-5e6ad2?style=flat-square)](LICENSE)
 
-[**Download for Mac**](https://github.com/jomojas/eksigo/releases/latest/download/Eksigo-mac.dmg) &nbsp;·&nbsp; [**Download for Windows**](https://github.com/jomojas/eksigo/releases/latest/download/Eksigo-windows.exe) &nbsp;·&nbsp; [**Visit the website**](https://eksigo.com)
+[**Download for Mac**](https://github.com/jomojas/eksigo/releases/latest/download/Eksigo-mac.dmg) &nbsp;·&nbsp; [**Download for Windows**](https://github.com/jomojas/eksigo/releases/latest/download/Eksigo-windows.exe) &nbsp;·&nbsp; [**Download for iPhone**](https://apps.apple.com/app/id6831238806) &nbsp;·&nbsp; [**Visit the website**](https://eksigo.com)
 
 Free and open source. No account needed.
 
@@ -70,7 +70,7 @@ Free and open source. No account needed.
 
 The screenshots show sample data.
 
-## iPhone app (coming soon)
+## iPhone app
 
 Listen on your iPhone by day, and dictate on your computer at night. The iPhone app is a podcast player that also shows the sentences you missed and lets you practise your words in spare minutes. Sign in on both, and your words, missed sentences and progress stay in step.
 
@@ -80,13 +80,17 @@ Listen on your iPhone by day, and dictate on your computer at night. The iPhone 
   <img src="docs/images/iphone-review.webp" width="260" alt="Practising a word on the iPhone by swiping a card">
 </p>
 
+<p align="center">
+  <a href="https://apps.apple.com/app/id6831238806"><img src="web/public/badges/en.svg" height="40" alt="Download on the App Store"></a>
+</p>
+
 ## Download
 
 | | Get it | Good to know |
 |---|---|---|
 | **Mac** | [Eksigo-mac.dmg](https://github.com/jomojas/eksigo/releases/latest/download/Eksigo-mac.dmg) | macOS 11 or later, Apple Silicon or Intel |
 | **Windows** | [Eksigo-windows.exe](https://github.com/jomojas/eksigo/releases/latest/download/Eksigo-windows.exe) | 64-bit. If Windows warns you, click **More info**, then **Run anyway** |
-| **iPhone** | Coming soon | iOS 18 or later |
+| **iPhone** | [App Store](https://apps.apple.com/app/id6831238806) | iOS 18 or later. Not in the App Store of mainland China yet |
 
 The app is in English, Chinese, Japanese, Korean, French and Spanish. Older versions are on the [releases page](https://github.com/jomojas/eksigo/releases).
 

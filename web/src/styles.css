@@ -181,6 +181,19 @@ h4 {
   color: #a5adff;
 }
 
+/* Apple's App Store badge: as tall as the buttons. */
+.badge {
+  display: inline-flex;
+  height: 40px;
+  border-radius: 7px;
+}
+
+.badge img {
+  display: block;
+  width: auto;
+  height: 40px;
+}
+
 .btn-inverse {
   background: var(--ink);
   border-color: var(--ink);
@@ -918,10 +931,6 @@ h4 {
 
 .banner .buttons {
   margin: 28px 0 18px;
-}
-
-.banner .meta + .meta {
-  margin-top: 6px;
 }
 
 /* ——— Footer ——— */
