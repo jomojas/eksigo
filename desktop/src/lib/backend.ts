@@ -648,14 +648,15 @@ export const backend = {
   speakSplit: (itemId: number) => call<SpeakParts>("speak_split", { itemId }, () => sample.speakSplit(itemId)),
   speakExpressions: (lang: string, itemId: number, part: number) =>
     call<SpeakExpression[]>("speak_expressions", { lang, itemId, part }, () => sample.speakExpressions(part)),
-  // A question spoken to the AI: `voiceStop` gives what was said ("" for nothing), written down on this computer.
+  // A question spoken to the AI, or words to look up: `voiceStop` gives what was said ("" for nothing), written down
+  // on this computer. `about`: what the question is about; null for words to look up.
   // `voiceReady` gives the question's number, or null when the speech model has to be downloaded first.
   voiceReady: () => call<number | null>("voice_ready", {}, () => sample.voiceReady()),
   /** `id`: which wait for the download this is, to stop that one. */
   voicePrepare: (id: number) => call<void>("voice_prepare", { id }, () => sample.voicePrepare()),
   voicePrepareCancel: (id: number) => call<void>("voice_prepare_cancel", { id }, () => sample.voicePrepareCancel()),
   voiceStart: (id: number) => call<void>("voice_start", { id }, () => sample.voiceStart()),
-  voiceStop: (id: number, lang: string, about: string) => call<string>("voice_stop", { id, lang, about }, () => sample.voiceStop()),
+  voiceStop: (id: number, lang: string, about: string | null) => call<string>("voice_stop", { id, lang, about }, () => sample.voiceStop(about)),
   voiceCancel: (id: number) => call<void>("voice_cancel", { id }, () => sample.voiceCancel()),
 
   recordStart: (itemId: number, part: number, expressions: SpeakExpression[] | null) =>

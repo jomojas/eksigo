@@ -622,10 +622,10 @@ export const speakSample = {
       emit("voice-question", { ms, level: Math.random() * 0.5, paused: false, silent: false, failed: false });
     }, 100);
   },
-  async voiceStop(): Promise<string> {
+  async voiceStop(about: string | null): Promise<string> {
     window.clearInterval(voiceTimer);
     await new Promise((r) => setTimeout(r, 700));
-    return "Can I use it with people too?";
+    return about === null ? "held up" : "Can I use it with people too?";
   },
   voiceCancel() {
     window.clearInterval(voiceTimer);

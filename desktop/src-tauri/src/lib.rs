@@ -476,10 +476,16 @@ async fn voice_start(app: AppHandle, id: u64) -> CmdResult<()> {
     .map_err(err)?
 }
 
-/// Turns the microphone off and returns what was said, written down on this computer; empty when nothing was.
+/// Turns the microphone off and returns what was said, written down on this computer; empty when nothing was. `about`:
+/// what the question is about; none for words to look up.
 #[tauri::command]
-async fn voice_stop(app: AppHandle, id: u64, lang: String, about: String) -> CmdResult<String> {
-    tauri::async_runtime::spawn_blocking(move || app.state::<voice_question::VoiceQuestion>().stop(id, &lang, &about).map_err(err)).await.map_err(err)?
+async fn voice_stop(app: AppHandle, id: u64, lang: String, about: Option<String>) -> CmdResult<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let said = about.as_deref().map_or(voice_question::Said::Words, |about| voice_question::Said::Question { lang: &lang, about });
+        app.state::<voice_question::VoiceQuestion>().stop(id, said).map_err(err)
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]

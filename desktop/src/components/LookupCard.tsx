@@ -63,6 +63,7 @@ export function LookupCard({
   onInstead,
   onBack,
   backTo,
+  asleep = false,
 }: {
   sel: Selection;
   path: string | null;
@@ -72,6 +73,8 @@ export function LookupCard({
   onInstead?: (text: string) => void;
   onBack?: () => void;
   backTo?: string;
+  /** The next words are being spoken on Look up: the keys are theirs. */
+  asleep?: boolean;
 }) {
   // Words picked in the explanation open in their own card in this one's place, with a way back.
   const [inner, setInner] = useState<Selection | null>(null);
@@ -283,7 +286,7 @@ export function LookupCard({
   // A adds, E explains, Esc closes; typing in the note is left alone.
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e) => {
-    if (inner || speaking.current) return;
+    if (inner || asleep || speaking.current) return;
     // Esc closes the list of a Chinese, Japanese or Korean keyboard, not the card. WebKit says so only with 229.
     if (e.isComposing || e.keyCode === 229) return;
     const typing = (e.target as HTMLElement | null)?.closest?.("input, textarea");
