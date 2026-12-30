@@ -44,6 +44,9 @@ function read(w: TalkAbout) {
   backend.wordsTalk(w.lang, w.text, w.sentence).then(got, () => got([]));
 }
 
+/** The list was cleared while an answer was on its way: what is left of the conversation. */
+const afterClearing = (w: TalkAbout) => backend.wordsTalk(w.lang, w.text, w.sentence).catch((): Exchange[] => []);
+
 export function useTalk(w: TalkAbout): Talk {
   const key = keyOf(w);
   const watch = useCallback(
@@ -80,18 +83,24 @@ export function askAbout(w: TalkAbout, question: string | null): boolean {
     put(key, { asking: { ...asking } });
   };
   backend.aiExplain(w.lang, w.text, w.sentence, w.lookUp, question, onText).then(
-    (answer) => {
-      const said = talks.get(key)?.said ?? [];
-      put(key, { said: [...said, { question: question ?? "", answer }], asking: null });
-      // The list was cleared meanwhile: read again when it's next needed, if it was kept at all.
-      if (cleared !== before && !watching.has(key)) talks.delete(key);
+    async (answer) => {
+      const now = { question: question ?? "", answer };
+      const said = cleared === before ? (talks.get(key)?.said ?? []) : await afterClearing(w);
+      // It may not have been kept: shown all the same while the card is open.
+      if (cleared === before) put(key, { said: [...said, now], asking: null });
+      else if (watching.has(key)) put(key, { said: said.length ? said : [now], asking: null });
+      else talks.delete(key);
       answers++;
       hearing.forEach((f) => f());
-      if (said.length > 0) return;
+      if (question !== null) return;
       waiting.get(key)?.forEach((f) => f(answer));
       waiting.delete(key);
     },
-    (e) => put(key, { asking: watching.has(key) ? { ...asking, problem: aiProblem(e) } : null }),
+    async (e) => {
+      const said = cleared === before ? null : await afterClearing(w);
+      if (said && !watching.has(key)) talks.delete(key);
+      else put(key, { ...(said && { said }), asking: watching.has(key) ? { ...asking, problem: aiProblem(e) } : null });
+    },
   );
   return true;
 }

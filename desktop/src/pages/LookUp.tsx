@@ -216,7 +216,7 @@ export function LookUp() {
             </div>
             {clearing && (
               <div className="lately-clear" role="alertdialog" aria-describedby="clear-text">
-                <div id="clear-text">{t("Clear the whole list? The AI's answers to your questions go too, except for words in My words.")}</div>
+                <div id="clear-text">{t("Clear the whole list? The AI's answers to your questions go too, except for words in My words or in an episode.")}</div>
                 <div style={{ display: "flex", gap: 8 }}>
                   <button type="button" className="btn btn-sm btn-danger" onClick={clear}>
                     {t("Clear")}
@@ -263,7 +263,7 @@ export function LookUp() {
                       className="lately-word"
                       aria-current={(f.text === asked && f.sentence === within) || undefined}
                       title={f.text}
-                      onClick={() => pickFound(f)}
+                      onClick={() => fresh && pickFound(f)}
                     >
                       <Marked pieces={f.title} />
                       {f.excerpt.length > 0 && (

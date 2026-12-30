@@ -188,12 +188,9 @@ pub async fn download(dir: &Path, m: &'static Model, cancel: &AtomicBool, progre
         return Ok(p);
     }
     let lock = DOWNLOADING.lock().unwrap().entry(m.id).or_default().clone();
-    let _one = lock.lock().await;
+    let _one = unless_cancelled(cancel, lock.lock()).await?;
     if let Some(p) = installed(dir, m) {
         return Ok(p);
-    }
-    if cancel.load(Ordering::Relaxed) {
-        bail!("cancelled");
     }
     std::fs::create_dir_all(dir)?;
     let part = part(dir, m);
@@ -213,6 +210,20 @@ pub async fn download(dir: &Path, m: &'static Model, cancel: &AtomicBool, progre
         }
     }
     Err(last_err)
+}
+
+/// Waits for `what`, but not after `cancel` is set.
+async fn unless_cancelled<T>(cancel: &AtomicBool, what: impl Future<Output = T>) -> Result<T> {
+    let mut what = std::pin::pin!(what);
+    loop {
+        let done = tokio::time::timeout(Duration::from_millis(300), &mut what).await;
+        if cancel.load(Ordering::Relaxed) {
+            bail!("cancelled");
+        }
+        if let Ok(done) = done {
+            return Ok(done);
+        }
+    }
 }
 
 fn part(dir: &Path, m: &Model) -> PathBuf {
@@ -252,7 +263,7 @@ async fn fetch(dir: &Path, m: &'static Model, url: &str, cancel: &AtomicBool, pr
     if received > 0 {
         ask = ask.header("Range", format!("bytes={received}-"));
     }
-    let res = ask.send().await.context("The model's server can't be reached")?;
+    let res = unless_cancelled(cancel, ask.send()).await?.context("The model's server can't be reached")?;
     if received > 0 && res.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
         // The file there is shorter than what is here: another one.
         tokio::fs::remove_file(&part).await?;
@@ -271,14 +282,7 @@ async fn fetch(dir: &Path, m: &'static Model, url: &str, cancel: &AtomicBool, pr
 
     let mut keep = false;
     let result: Result<()> = async {
-        loop {
-            // Looked at now and then also while nothing comes.
-            let next = tokio::time::timeout(Duration::from_millis(500), stream.next()).await;
-            if cancel.load(Ordering::Relaxed) {
-                bail!("cancelled");
-            }
-            let Ok(next) = next else { continue };
-            let Some(chunk) = next else { break };
+        while let Some(chunk) = unless_cancelled(cancel, stream.next()).await? {
             let chunk = match chunk {
                 Ok(c) => c,
                 Err(e) => {
@@ -393,6 +397,18 @@ mod tests {
             }
         });
         (url, asked)
+    }
+
+    #[tokio::test]
+    async fn cancelling_ends_a_wait() {
+        let cancel = AtomicBool::new(false);
+        assert_eq!(unless_cancelled(&cancel, async { 1 }).await.unwrap(), 1);
+        let stop = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            cancel.store(true, Ordering::Relaxed);
+        };
+        let (waited, ()) = tokio::join!(unless_cancelled(&cancel, std::future::pending::<()>()), stop);
+        assert!(waited.is_err());
     }
 
     #[tokio::test]

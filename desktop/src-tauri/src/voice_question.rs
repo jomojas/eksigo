@@ -319,9 +319,9 @@ fn here(dir: &Path) -> impl Iterator<Item = (&'static Model, PathBuf)> + '_ {
     better().filter(|_| !BETTER_FAILED.load(Ordering::Relaxed)).into_iter().chain([models::QUESTIONS]).filter_map(|m| Some((m, models::installed(dir, m)?)))
 }
 
-/// Whether there is a model to write with.
+/// Whether there is a model to write with. The small one, always: it takes over when the better one can't.
 pub fn ready(dir: &Path) -> bool {
-    here(dir).next().is_some()
+    models::installed(dir, models::QUESTIONS).is_some()
 }
 
 /// The best model that loads.

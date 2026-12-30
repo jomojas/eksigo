@@ -1217,7 +1217,7 @@ export const ko: Record<string, string> = {
   "Looked up before": "전에 찾아본 것",
   "Search words and chats": "단어와 대화 검색",
   "Search what you looked up and the conversations": "찾아본 단어와 대화 검색",
-  "Clear the whole list? The AI's answers to your questions go too, except for words in My words.": "목록을 모두 지울까요? 질문에 대한 AI의 답변도 함께 지워집니다. 내 단어에 있는 단어의 답변은 남습니다.",
+  "Clear the whole list? The AI's answers to your questions go too, except for words in My words or in an episode.": "목록을 모두 지울까요? 질문에 대한 AI의 답변도 함께 지워집니다. 내 단어에 있거나 에피소드에서 물어본 단어의 답변은 남습니다.",
   "Clear": "지우기",
   "Look up a word": "단어 찾아보기",
   "Words from films, videos or books outside Eksigo go in with Look up.": "Eksigo 밖의 영화, 영상, 책에서 만난 단어는 찾아보기로 추가하세요.",
