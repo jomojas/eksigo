@@ -1485,6 +1485,27 @@ select.btn {
   height: 100cqh;
   padding-bottom: 24px;
 }
+/* The words, or the voice while they're spoken, with a button at the end. */
+.look-up-field {
+  flex-grow: 1;
+  min-width: 0;
+  padding-right: 5px;
+}
+.look-up-field label {
+  flex-grow: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.look-up-field input:focus-visible {
+  box-shadow: none;
+}
+.look-up-field .btn {
+  height: 28px;
+  padding: 0 7px;
+}
 .look-up > :not(.lookup) {
   flex-shrink: 0;
 }

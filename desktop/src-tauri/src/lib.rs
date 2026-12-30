@@ -430,8 +430,30 @@ async fn ai_review(app: AppHandle, db: State<'_, Db>, lang: String, attempt_id: 
 /// questions down isn't on this computer yet.
 #[tauri::command]
 fn voice_ready(app: AppHandle) -> CmdResult<Option<u64>> {
-    let model = voice_question::model(&transcribe::model_dir(&app).map_err(err)?);
-    Ok(model.map(|_| app.state::<voice_question::VoiceQuestion>().number()))
+    let dir = transcribe::model_dir(&app).map_err(err)?;
+    if !voice_question::ready(&dir) {
+        return Ok(None);
+    }
+    better_voice_model(&app, dir);
+    Ok(Some(app.state::<voice_question::VoiceQuestion>().number()))
+}
+
+/// Fetches the more accurate model in the background, for those who use the microphone: the one that is here writes
+/// until then. If it doesn't come this time, the next question asks for it again.
+fn better_voice_model(app: &AppHandle, dir: PathBuf) {
+    static COMING: AtomicBool = AtomicBool::new(false);
+    let Some(m) = voice_question::better().filter(|m| models::installed(&dir, m).is_none()) else { return };
+    if COMING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let a = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let result = models::download(&dir, m, &AtomicBool::new(false), &|p| drop(a.emit("model-download", p))).await;
+        COMING.store(false, Ordering::Relaxed);
+        if let Err(e) = result {
+            let _ = a.emit("model-download", models::ModelProgress { id: m.id, received: 0, total: m.bytes, state: "failed", error: Some(format!("{e:#}")) });
+        }
+    });
 }
 
 /// Stops the download below: each question field that waits for it has its own number.
@@ -465,21 +487,30 @@ fn voice_prepare_cancel(cancel: State<VoiceModelCancel>, id: u32) {
 /// Turns the microphone on for question `id`; how it goes arrives as `voice-question` events.
 #[tauri::command]
 async fn voice_start(app: AppHandle, id: u64) -> CmdResult<()> {
-    let model = voice_question::model(&transcribe::model_dir(&app).map_err(err)?).ok_or_else(|| err("The speech model isn't on this computer yet."))?;
+    let dir = transcribe::model_dir(&app).map_err(err)?;
+    if !voice_question::ready(&dir) {
+        return Err(err("The speech model isn't on this computer yet."));
+    }
     tauri::async_runtime::spawn_blocking(move || {
         // Nothing plays into the microphone.
         app.state::<Player>().stop();
         let a = app.clone();
-        app.state::<voice_question::VoiceQuestion>().start(id, model, move |s| drop(a.emit("voice-question", s))).map_err(err)
+        app.state::<voice_question::VoiceQuestion>().start(id, dir, move |s| drop(a.emit("voice-question", s))).map_err(err)
     })
     .await
     .map_err(err)?
 }
 
-/// Turns the microphone off and returns what was said, written down on this computer; empty when nothing was.
+/// Turns the microphone off and returns what was said, written down on this computer; empty when nothing was. `about`:
+/// what the question is about; none for words to look up.
 #[tauri::command]
-async fn voice_stop(app: AppHandle, id: u64, lang: String, about: String) -> CmdResult<String> {
-    tauri::async_runtime::spawn_blocking(move || app.state::<voice_question::VoiceQuestion>().stop(id, &lang, &about).map_err(err)).await.map_err(err)?
+async fn voice_stop(app: AppHandle, id: u64, lang: String, about: Option<String>) -> CmdResult<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let said = about.as_deref().map_or(voice_question::Said::Words, |about| voice_question::Said::Question { lang: &lang, about });
+        app.state::<voice_question::VoiceQuestion>().stop(id, said).map_err(err)
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]

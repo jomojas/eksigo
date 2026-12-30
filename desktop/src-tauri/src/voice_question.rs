@@ -2,9 +2,12 @@
 //! down on this computer, and the text is asked like a typed question.
 //!
 //! - **Any language.** Questions come in English, in the learner's own language, or in both at once ("这里的 wear off
-//!   是什么意思？"), so this uses a multilingual model of its own, fetched the first time the microphone is used.
+//!   是什么意思？"), so this uses a multilingual model of its own, fetched the first time the microphone is used. Where
+//!   the computer is fast enough, a better and much larger one comes by itself afterwards and takes over (`better`).
 //! - **A hint.** Whisper is shown the sentence the question is about: without it, English words inside another
 //!   language are misheard or left out.
+//! - **Words for Look up** are spoken the same way (`Said::Words`), but they are always English, however strong the
+//!   accent, and come out as a learner would type them: "wear off", not "Wear off.".
 //! - **Nothing is kept.** The sound stays in memory, never on the disk, and is gone once it is written down. Real Talk,
 //!   when it listens at the same time, doesn't hear it (`Private`).
 //! - **Each question has a number and a recorder of its own.** Starting takes a moment, so a cancel can come before its
@@ -26,7 +29,8 @@ use anyhow::{anyhow, Result};
 
 use crate::{
     audio::WHISPER_RATE,
-    dictionary, models,
+    dictionary,
+    models::{self, Model},
     recorder::{Output, Private, Recorder, Status},
     transcribe::Engine,
     voice,
@@ -38,6 +42,12 @@ const LONGEST: Duration = Duration::from_secs(120);
 const MOST_SAMPLES: usize = WHISPER_RATE as usize * 150;
 /// A language that is neither English nor the learner's own is believed only when it's this likely.
 const ANOTHER_LANGUAGE: f32 = 0.8;
+/// Up to so many words are a phrase rather than a line.
+const A_FEW: usize = 5;
+/// What Whisper is shown before words to look up. Two words alone say little: "wear off" was taken for "where off?".
+/// A list of such phrases, without a sentence around them, helped most (45 phrases in seven computer voices,
+/// 2026-12-29: 225 of 313 right instead of 194, and 129 of 135 in the English voices).
+const PHRASES: [&str; 8] = ["fall apart", "let down", "reckless", "pull off", "fed up with", "I'm all ears", "burn out", "awesome"];
 
 type Samples = Arc<Mutex<Vec<f32>>>;
 
@@ -71,6 +81,14 @@ impl Output for Memory {
     fn microphone_off(&mut self) {
         self.1 = None;
     }
+}
+
+/// What the learner says.
+pub enum Said<'a> {
+    /// A question to the AI. `lang` is the learner's own language, `about` what the question is about.
+    Question { lang: &'a str, about: &'a str },
+    /// A word, a phrase or a line they heard or read, to look up.
+    Words,
 }
 
 /// A question being spoken.
@@ -122,7 +140,8 @@ impl VoiceQuestion {
         self.cancelled.has(id)
     }
 
-    pub fn start(&self, id: u64, model: PathBuf, on_status: impl Fn(Status) + Send + 'static) -> Result<()> {
+    /// `models`: the folder with the speech models.
+    pub fn start(&self, id: u64, models: PathBuf, on_status: impl Fn(Status) + Send + 'static) -> Result<()> {
         let (recorder, samples) = (Arc::new(Recorder::default()), Samples::default());
         {
             let mut speaking = self.speaking.lock().unwrap();
@@ -157,13 +176,12 @@ impl VoiceQuestion {
             recorder.cancel();
             return Err(over());
         };
-        mine.engine = Some(std::thread::spawn(move || Engine::load(&model, models::QUESTIONS.id)));
+        mine.engine = Some(std::thread::spawn(move || load(&models)));
         Ok(())
     }
 
-    /// Finishes, and returns what was said: empty when nothing was. `lang` is the learner's own language, `about` what
-    /// the question is about. Takes a second or so: run it off the main thread.
-    pub fn stop(&self, id: u64, lang: &str, about: &str) -> Result<String> {
+    /// Finishes, and returns what was said: empty when nothing was. Takes a second or so: run it off the main thread.
+    pub fn stop(&self, id: u64, said: Said) -> Result<String> {
         let mine = self.speaking.lock().unwrap().take_if(|s| s.id == id && s.engine.is_some());
         let Some(Speaking { recorder, samples, engine: Some(engine), .. }) = mine else {
             return Err(anyhow!("Nothing is being recorded."));
@@ -173,7 +191,7 @@ impl VoiceQuestion {
         // Silence isn't given to Whisper, which would make something up.
         let Some(samples) = spoken(&samples) else { return Ok(String::new()) };
         let engine = engine.join().map_err(|_| anyhow!("The speech model couldn't be loaded."))??;
-        let text = write_down(&engine, samples, lang, about)?;
+        let text = write_down(&engine, samples, said)?;
         // The window was closed meanwhile: it isn't asked.
         if self.is_over(id) { Err(over()) } else { Ok(text) }
     }
@@ -202,18 +220,53 @@ fn spoken(samples: &[f32]) -> Option<&[f32]> {
     Some(&samples[voice::with_margin(&all, samples.len())])
 }
 
-fn write_down(engine: &Engine, samples: &[f32], lang: &str, about: &str) -> Result<String> {
+fn write_down(engine: &Engine, samples: &[f32], said: Said) -> Result<String> {
     // Whisper takes nothing shorter than a second.
     let mut samples = samples.to_vec();
     samples.resize(samples.len().max(WHISPER_RATE as usize * 11 / 10), 0.0);
     let mut state = engine.state()?;
-    let spoken_in = language(&engine.languages(&mut state, &samples)?, lang);
-    let mut text = engine.text(&mut state, &samples, &spoken_in, &hint(&spoken_in, about))?;
-    if repeats(&text, about) {
-        // Noise, for which Whisper says its hint back, or the learner really reading the sentence out.
-        text = engine.text(&mut state, &samples, &spoken_in, "")?;
-    }
+    let text = match said {
+        Said::Words => {
+            let text = as_typed(&engine.text(&mut state, &samples, "en", &(PHRASES.join(", ") + ","))?);
+            // One of the hint's own: really said, or only the nearest that Whisper had at hand. Without it, it tells.
+            if from_the_hint(&text) { as_typed(&engine.text(&mut state, &samples, "en", "")?) } else { text }
+        }
+        Said::Question { lang, about } => {
+            let spoken_in = language(&engine.languages(&mut state, &samples)?, lang);
+            let text = engine.text(&mut state, &samples, &spoken_in, &hint(&spoken_in, about))?;
+            if repeats(&text, about) {
+                // Noise, for which Whisper says its hint back, or the learner really reading the sentence out.
+                engine.text(&mut state, &samples, &spoken_in, "")?
+            } else {
+                text
+            }
+        }
+    };
     Ok(if text.chars().any(char::is_alphanumeric) { text } else { String::new() })
+}
+
+fn from_the_hint(text: &str) -> bool {
+    let said = dictionary::tokens(text).join(" ");
+    PHRASES.iter().any(|p| said.contains(&p.to_lowercase()))
+}
+
+/// Words to look up as they'd be typed. Whisper makes a sentence of everything: "Wear off.". A few words lose its full
+/// stop and its capital, unless it is "I" or a name ("New York", "BBC"); a longer line stays as it is.
+fn as_typed(text: &str) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = text.trim_matches(['"', '“', '”']);
+    if text.split(' ').count() > A_FEW {
+        return text.to_string();
+    }
+    let text = text.trim_end_matches(['.', ',', '…']);
+    let (first, rest) = text.split_once(' ').unwrap_or((text, ""));
+    let capital = |w: &str| w.chars().next().is_some_and(char::is_uppercase);
+    let own = first == "I" || first.starts_with("I'") || first.chars().skip(1).any(char::is_uppercase) || rest.split(' ').any(|w| capital(w) && w != "I" && !w.starts_with("I'"));
+    if own {
+        return text.to_string();
+    }
+    let mut letters = text.chars();
+    letters.next().map_or(String::new(), |c| c.to_lowercase().chain(letters).collect())
 }
 
 /// The language to write down: English or the learner's own, unless it is clearly another one. A short question is
@@ -241,9 +294,32 @@ fn repeats(text: &str, about: &str) -> bool {
     said.len() >= 4 && about.windows(said.len()).any(|w| w == said.as_slice())
 }
 
-/// The model, if it is on this computer.
-pub fn model(dir: &Path) -> Option<PathBuf> {
-    models::installed(dir, models::QUESTIONS)
+/// The more accurate model, for computers that are fast enough for it: Macs with Apple's own chips, where it writes a
+/// question down in two or three seconds. A processor alone (Windows, older Macs) takes four times as long or more.
+pub fn better() -> Option<&'static Model> {
+    cfg!(all(target_os = "macos", target_arch = "aarch64")).then_some(models::QUESTIONS_BETTER)
+}
+
+/// The models that are on this computer, the best first.
+fn here(dir: &Path) -> impl Iterator<Item = (&'static Model, PathBuf)> + '_ {
+    better().into_iter().chain([models::QUESTIONS]).filter_map(|m| Some((m, models::installed(dir, m)?)))
+}
+
+/// Whether there is a model to write with.
+pub fn ready(dir: &Path) -> bool {
+    here(dir).next().is_some()
+}
+
+/// The best model that loads.
+fn load(dir: &Path) -> Result<Engine> {
+    let mut problem = anyhow!("The speech model isn't on this computer yet.");
+    for (m, path) in here(dir) {
+        match Engine::load(&path, m.id) {
+            Ok(engine) => return Ok(engine),
+            Err(e) => problem = e,
+        }
+    }
+    Err(problem)
 }
 
 #[cfg(test)]
@@ -315,7 +391,7 @@ mod tests {
         let still = || q.speaking.lock().unwrap().is_some();
         q.cancel(old);
         assert!(still());
-        assert!(q.stop(old, "zh", "").is_err() && still(), "stopping the old one doesn't stop it either");
+        assert!(q.stop(old, Said::Words).is_err() && still(), "stopping the old one doesn't stop it either");
         assert!(q.start(old, PathBuf::new(), |_| ()).is_err() && still(), "nor does a late start");
         let next = q.number();
         q.cancel(next);
@@ -325,6 +401,46 @@ mod tests {
         assert!(!still());
         assert!(q.start(next, PathBuf::new(), |_| ()).is_err(), "about to start when the window closed");
         assert!(!q.is_over(q.number()), "the next one can start");
+    }
+
+    #[test]
+    fn words_to_look_up_come_as_they_would_be_typed() {
+        for (heard, typed) in [
+            ("Wear off.", "wear off"),
+            (" Hold up. ", "hold up"),
+            ("I'm beat.", "I'm beat"),
+            ("I bet.", "I bet"),
+            ("New York.", "New York"),
+            ("BBC.", "BBC"),
+            ("What's up?", "what's up?"),
+            ("Should I bail?", "should I bail?"),
+            ("\"Serendipity.\"", "serendipity"),
+            ("I can't believe he bailed on me again.", "I can't believe he bailed on me again."),
+            ("", ""),
+        ] {
+            assert_eq!(as_typed(heard), typed);
+        }
+    }
+
+    #[test]
+    fn a_phrase_of_the_hint_is_heard_again_without_it() {
+        assert!(from_the_hint("let down") && from_the_hint("I'm all ears") && from_the_hint("Let down, pull off."));
+        assert!(!from_the_hint("lay low") && !from_the_hint("wear off") && !from_the_hint(""));
+    }
+
+    #[test]
+    fn the_better_model_takes_over_when_it_is_here() {
+        let dir = std::env::temp_dir().join(format!("eksigo-voice-models-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let comes = |m: &Model| std::fs::File::create(models::path(&dir, m)).unwrap().set_len(m.bytes).unwrap();
+        let ids = || here(&dir).map(|(m, _)| m.id).collect::<Vec<_>>();
+        assert!(!ready(&dir));
+        comes(models::QUESTIONS);
+        assert!(ready(&dir));
+        assert_eq!(ids(), ["small"]);
+        comes(models::QUESTIONS_BETTER);
+        assert_eq!(ids(), if better().is_some() { vec!["large-v3", "small"] } else { vec!["small"] });
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The real model on recordings: `EKSIGO_TEST_MODEL=… EKSIGO_TEST_WAVS=a.wav,b.wav EKSIGO_TEST_ABOUT=… cargo test
@@ -337,7 +453,10 @@ mod tests {
         for f in env("EKSIGO_TEST_WAVS").split(',') {
             let samples = crate::audio::load_for_whisper(Path::new(f)).unwrap();
             let t = std::time::Instant::now();
-            let text = spoken(&samples).map(|s| write_down(&engine, s, "zh", &env("EKSIGO_TEST_ABOUT")).unwrap());
+            // Without EKSIGO_TEST_ABOUT they are words for Look up.
+            let about = std::env::var("EKSIGO_TEST_ABOUT").ok();
+            let said = about.as_deref().map_or(Said::Words, |about| Said::Question { lang: "zh", about });
+            let text = spoken(&samples).map(|s| write_down(&engine, s, said).unwrap());
             println!("{f}: {text:?} in {:?}", t.elapsed());
         }
     }
