@@ -1,31 +1,38 @@
 // Look up: a word, a phrase or a whole line from something watched or read outside Eksigo (a film, a series, a video
 // anywhere). The learner types or says what the subtitles say; the word card explains it and adds it to My words.
 
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { LookupCard, type Selection } from "../components/LookupCard";
 import { Icon } from "../components/Icon";
 import { Kbd, Page } from "../components/Shell";
 import { once, useVoice, type Phase } from "../components/voice";
+import { backend, type FoundTalk, type Piece } from "../lib/backend";
 import { t } from "../lib/i18n";
 import { clearLookups, remember, useLookups } from "../lib/lookups";
+import { useMeaningLanguage } from "../lib/words";
 
 /** A long subtitle, twice over. */
 const LONGEST = 300;
 /** And no longer to say: then what was said waits in the field. */
 const LONGEST_MS = 30_000;
 
-export const lookUpPath = (text: string) => `/look-up?q=${encodeURIComponent(text)}`;
+/** `sentence`: the words were clicked in it, in a line or an answer on Look up. */
+export const lookUpPath = (text: string, sentence = "") => `/look-up?q=${encodeURIComponent(text)}${sentence && `&in=${encodeURIComponent(sentence)}`}`;
 
-const typed = (text: string): Selection => ({ itemId: 0, idx: 0, from: 0, to: 0, text, typed: "", sentence: "", rect: new DOMRect(), fromAi: true, lookedUp: true });
+const picked = (text: string, sentence: string): Selection => ({ itemId: 0, idx: 0, from: 0, to: 0, text, typed: "", sentence, rect: new DOMRect(), fromAi: true, lookedUp: true });
 
 export function LookUp() {
   const [params] = useSearchParams();
   const asked = params.get("q") ?? "";
+  const within = params.get("in") ?? "";
   const { state } = useLocation();
   const navigate = useNavigate();
   const before = useLookups();
   const [clearing, setClearing] = useState(false);
+  const [query, setQuery] = useState("");
+  const [searching, setSearching] = useState(false);
+  const found = useFound(query);
   const [text, setText] = useState(asked);
   const field = useRef<HTMLInputElement>(null);
   const toField = () => {
@@ -35,7 +42,9 @@ export function LookUp() {
 
   useEffect(() => setText(asked), [asked]);
   // Ready to type: when the page opens, on Mod L, and on coming back from the film for the next word.
-  const focus = (state as { focus?: number } | null)?.focus;
+  const { focus, at } = (state ?? {}) as { focus?: number; at?: number };
+  // Clicked again, it shows the place again.
+  const show = useMemo(() => (at === undefined ? null : { at }), [state]);
   useEffect(() => {
     if (!asked || focus) toField();
   }, [asked, focus]);
@@ -88,12 +97,20 @@ export function LookUp() {
     last.current = phase;
   }, [phase]);
   /** Clicked instead: what was being said is dropped, and the microphone goes off. */
+  const quiet = () => {
+    if (!speaking) return;
+    after.current = "look";
+    cancel();
+  };
   const pick = (words: string) => {
-    if (speaking) {
-      after.current = "look";
-      cancel();
-    }
+    quiet();
     open(words);
+  };
+  /** The conversation opens where the search found it. */
+  const pickFound = (f: FoundTalk) => {
+    quiet();
+    if (!f.sentence) remember(f.text);
+    navigate(lookUpPath(f.text, f.sentence), { state: f.excerpt.length ? { at: f.at } : null });
   };
   const clear = () => {
     setClearing(false);
@@ -177,15 +194,19 @@ export function LookUp() {
               </div>
             )}
           </div>
-          {asked && before && <LookupCard key={asked} sel={typed(asked)} path={null} docked onClose={toField} onInstead={pick} asleep={speaking} />}
+          {asked && within && <div className="lookup-sub ell">“{within}”</div>}
+          {asked && before && (
+            <LookupCard key={`${within}|${asked}`} sel={picked(asked, within)} path={null} docked onClose={toField} onInstead={pick} asleep={speaking || searching} show={show} />
+          )}
         </div>
         {!!before?.length && (
-          <aside className="insp" aria-label={t("Looked up before")}>
+          <aside className="insp" style={{ gap: 14 }} aria-label={t("Looked up before")}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <span className="eyebrow" style={{ flexGrow: 1 }}>
                 {t("Looked up before")}
               </span>
-              {!clearing && (
+              {/* It clears the whole list, not what the search shows. */}
+              {!clearing && !query.trim() && (
                 <button type="button" className="btn btn-sm btn-ghost" onClick={() => setClearing(true)}>
                   {t("Clear")}
                 </button>
@@ -204,12 +225,64 @@ export function LookUp() {
                 </div>
               </div>
             )}
+            {!clearing && (
+              <label className="input" style={{ flexShrink: 0 }}>
+                <Icon name="search" size={13} />
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onFocus={() => setSearching(true)}
+                  onBlur={() => setSearching(false)}
+                  onKeyDown={(e) => {
+                    // Those keys belong to the list of a Chinese, Japanese or Korean keyboard while it is open.
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    if (e.key === "Enter" && found?.[0]) pickFound(found[0]);
+                    if (e.key !== "Escape") return;
+                    e.preventDefault();
+                    if (query) setQuery("");
+                    else toField();
+                  }}
+                  placeholder={t("Search words and chats")}
+                  aria-label={t("Search what you looked up and the conversations")}
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                />
+              </label>
+            )}
             <div className="lately">
-              {before.map((text) => (
-                <button key={text} type="button" className="lately-word" aria-current={text === asked || undefined} title={text} onClick={() => pick(text)}>
-                  {text}
-                </button>
-              ))}
+              {found
+                ? found.map((f) => (
+                    <button
+                      key={`${f.sentence}|${f.text}`}
+                      type="button"
+                      className="lately-word"
+                      aria-current={(f.text === asked && f.sentence === within) || undefined}
+                      title={f.text}
+                      onClick={() => pickFound(f)}
+                    >
+                      <Marked pieces={f.title} />
+                      {f.excerpt.length > 0 && (
+                        <span className="lately-said">
+                          <Marked pieces={f.excerpt} />
+                        </span>
+                      )}
+                    </button>
+                  ))
+                : before.map((text) => (
+                    <button key={text} type="button" className="lately-word" aria-current={(text === asked && !within) || undefined} title={text} onClick={() => pick(text)}>
+                      {text}
+                    </button>
+                  ))}
+              <div role="status">
+                {found?.length === 0 && (
+                  <div className="lookup-sub" style={{ padding: "6px 8px", overflowWrap: "anywhere" }}>
+                    {t("Nothing matches “{query}”.", { query: query.trim() })}
+                  </div>
+                )}
+              </div>
             </div>
           </aside>
         )}
@@ -217,6 +290,27 @@ export function LookUp() {
     </Page>
   );
 }
+
+/** What the search finds; null while nothing is searched for. What it found last stays until there is something newer. */
+function useFound(query: string): FoundTalk[] | null {
+  const [lang] = useMeaningLanguage();
+  const [found, setFound] = useState<FoundTalk[] | null>(null);
+  const words = query.trim();
+  useEffect(() => {
+    if (!words) return setFound(null);
+    let live = true;
+    backend.searchLookups(lang, words).then(
+      (f) => live && setFound(f),
+      () => live && setFound([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [lang, words]);
+  return words ? found : null;
+}
+
+const Marked = ({ pieces }: { pieces: Piece[] }) => pieces.map((p, i) => (p.hit ? <mark key={i}>{p.text}</mark> : p.text));
 
 /** On My words: where words from outside Eksigo come in. */
 export function LookUpButton() {

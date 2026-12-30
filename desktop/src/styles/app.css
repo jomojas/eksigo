@@ -513,6 +513,10 @@ textarea,
   color: var(--ink);
   font: 400 13px/1 var(--font-text);
 }
+/* The ring is around the whole field. */
+.input input:focus-visible {
+  box-shadow: none;
+}
 .input input::placeholder {
   color: var(--ink-subtle);
 }
@@ -1048,6 +1052,25 @@ select.btn {
   outline: none;
   box-shadow: var(--focus-ring);
 }
+/* The part of the conversation the search found. */
+.lately-said {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 17px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--ink-subtle);
+}
+.lately mark {
+  border-radius: 2px;
+  background: var(--select-fill);
+  color: var(--ink);
+}
 .lookup-credit {
   font-size: 11px;
   color: var(--ink-tertiary);
@@ -1511,9 +1534,6 @@ select.btn {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.look-up-field input:focus-visible {
-  box-shadow: none;
 }
 .look-up-field .btn {
   height: 28px;

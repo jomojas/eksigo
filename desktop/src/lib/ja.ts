@@ -1215,6 +1215,8 @@ export const ja: Record<string, string> = {
   "That's long. Shorten it, then press Enter.": "少し長いようです。短くしてから Enter を押してください。",
   "A word, a phrase or a whole line": "単語、フレーズ、または 1 行まるごと",
   "Looked up before": "以前調べたもの",
+  "Search words and chats": "単語や会話を検索",
+  "Search what you looked up and the conversations": "調べた単語と会話を検索",
   "Clear the whole list? The AI's answers to your questions go too, except for words in My words.": "リストをすべて消去しますか？AI が質問に答えた内容も消えます（マイ単語にある単語は残ります）。",
   "Clear": "消去",
   "Look up a word": "単語を調べる",

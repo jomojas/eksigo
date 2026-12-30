@@ -1215,6 +1215,8 @@ export const es: Record<string, string> = {
   "That's long. Shorten it, then press Enter.": "Es largo. Acórtalo y pulsa Intro.",
   "A word, a phrase or a whole line": "Una palabra, una expresión o una línea entera",
   "Looked up before": "Consultado antes",
+  "Search words and chats": "Buscar palabras y chats",
+  "Search what you looked up and the conversations": "Buscar en palabras y conversaciones",
   "Clear the whole list? The AI's answers to your questions go too, except for words in My words.": "¿Borrar toda la lista? También se borran las respuestas de la IA a tus preguntas, salvo las de las palabras de Mis palabras.",
   "Clear": "Borrar",
   "Look up a word": "Consultar una palabra",

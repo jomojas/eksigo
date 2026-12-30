@@ -63,6 +63,7 @@ export function LookupCard({
   onBack,
   backTo,
   asleep = false,
+  show = null,
 }: {
   sel: Selection;
   path: string | null;
@@ -74,6 +75,8 @@ export function LookupCard({
   backTo?: string;
   /** The next words are being spoken on Look up: the keys are theirs. */
   asleep?: boolean;
+  /** Found by the search on Look up: opens at this exchange of the conversation. A new object shows it again. */
+  show?: { at: number } | null;
 }) {
   // Words picked in the explanation open in their own card in this one's place, with a way back.
   const [inner, setInner] = useState<Selection | null>(null);
@@ -299,6 +302,13 @@ export function LookupCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [askNow, usingAi, key, said === null]);
   const explaining = talk.length > 0 || !!asking;
+  useEffect(() => {
+    const place = show && said && (result || error) && card.current?.querySelector(`[data-exchange="${show.at}"]`);
+    const view = place && place.closest(".chat-scroll");
+    // Not scrollIntoView: that moves the window as well.
+    if (view) view.scrollTop += place.getBoundingClientRect().top - view.getBoundingClientRect().top - 12;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [show, said === null, !!result, !!error]);
   const meant = alone && onInstead ? meantBy(talk[0]?.answer ?? "") : null;
   /** A whole line: the AI explains it, a list of its words doesn't help. */
   const line = alone && usingAi && !!result && result.words.length > 5;
@@ -430,7 +440,7 @@ export function LookupCard({
               {usingAi && <AiSource ai={ai} />}
             </div>
             {talk.map((t, i) => (
-              <div key={i} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div key={i} data-exchange={i} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {t.question && <div className="ask-me">{t.question}</div>}
                 <AnswerText text={t.answer} onPick={pickInner} />
               </div>
