@@ -78,6 +78,11 @@ export function askAbout(w: TalkAbout, question: string | null): boolean {
   const asking = { question: question ?? "", text: "", problem: null };
   put(key, { asking });
   const before = cleared;
+  // The words were looked up again after their conversation was cleared: explained anew, without the old question.
+  const startOver = () => {
+    put(key, { said: [], asking: null });
+    askAbout(w, null);
+  };
   const onText = (piece: string) => {
     asking.text += piece;
     put(key, { asking: { ...asking } });
@@ -88,8 +93,9 @@ export function askAbout(w: TalkAbout, question: string | null): boolean {
       const said = cleared === before ? (talks.get(key)?.said ?? []) : await afterClearing(w);
       // It may not have been kept: shown all the same while the card is open.
       if (cleared === before) put(key, { said: [...said, now], asking: null });
-      else if (watching.has(key)) put(key, { said: said.length ? said : [now], asking: null });
-      else talks.delete(key);
+      else if (!watching.has(key)) talks.delete(key);
+      else if (said.length || question === null) put(key, { said: said.length ? said : [now], asking: null });
+      else startOver();
       answers++;
       hearing.forEach((f) => f());
       if (question !== null) return;
@@ -99,6 +105,7 @@ export function askAbout(w: TalkAbout, question: string | null): boolean {
     async (e) => {
       const said = cleared === before ? null : await afterClearing(w);
       if (said && !watching.has(key)) talks.delete(key);
+      else if (said?.length === 0 && question !== null) startOver();
       else put(key, { ...(said && { said }), asking: watching.has(key) ? { ...asking, problem: aiProblem(e) } : null });
     },
   );
