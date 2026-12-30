@@ -43,7 +43,7 @@ Free and open source. No account needed.
   <tr>
     <td colspan="2" valign="top">
       <img src="web/public/shots/en/lookup.webp" width="100%" alt="Look up: the meaning of “held up”, when people say it, and examples">
-      <p><b>Look up</b> (uses AI)<br>Heard something in a film or series outside Eksigo? Type the word, or the whole subtitle. The AI tells you what it means, when people say it, and gives examples. Ask more, then add it to <i>My words</i>.</p>
+      <p><b>Look up</b> (uses AI)<br>Heard something in a film or series outside Eksigo? Type or say the word, or the whole subtitle. The AI tells you what it means, when people say it, and gives examples. Ask more, then add it to <i>My words</i>. Every conversation is kept, and you can search them all.</p>
     </td>
   </tr>
   <tr>
