@@ -1005,9 +1005,14 @@ pub async fn explain(db: &Db, w: &Words<'_>, question: Option<&str>, on_text: On
     } else {
         ("explain", format!("Sentence: {}\nSelected: {}", w.sentence, w.text))
     };
+    let cleared = lookups::cleared_times();
     let answer = ask(db, &Ask { feature, lang: w.lang, turns: conversation(about, &said, question), part: None }, on_text).await?;
     let answer = answer.trim();
-    lookups::keep(&db.conn(), w, question.unwrap_or_default(), answer)?;
+    let keep = if cleared == lookups::cleared_times() { lookups::keep } else { lookups::keep_late };
+    // It is here and paid for: shown also when it can't be kept (the disk is full), rather than asked for again.
+    if let Err(e) = keep(&db.conn(), w, question.unwrap_or_default(), answer) {
+        eprintln!("couldn't keep the answer about words: {e:#}");
+    }
     Ok(answer.to_string())
 }
 

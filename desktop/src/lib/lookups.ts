@@ -18,6 +18,17 @@ const watching = new Map<string, Set<() => void>>();
 /** Told the explanation when it comes. */
 const waiting = new Map<string, ((explanation: string) => void)[]>();
 
+/** How often the list was cleared. */
+let cleared = 0;
+/** How many answers have come, for a page that shows conversations by other means (My words). */
+let answers = 0;
+const hearing = new Set<() => void>();
+const hear = (f: () => void) => {
+  hearing.add(f);
+  return () => void hearing.delete(f);
+};
+export const useAnswers = () => useSyncExternalStore(hear, () => answers);
+
 const keyOf = (w: TalkAbout) => JSON.stringify([w.lang, w.sentence, w.text]);
 
 function put(key: string, change: Partial<Talk>) {
@@ -63,6 +74,7 @@ export function askAbout(w: TalkAbout, question: string | null): boolean {
   if (!now?.said || (now.asking && !now.asking.problem) || (question === null && now.said.length > 0)) return false;
   const asking = { question: question ?? "", text: "", problem: null };
   put(key, { asking });
+  const before = cleared;
   const onText = (piece: string) => {
     asking.text += piece;
     put(key, { asking: { ...asking } });
@@ -71,6 +83,10 @@ export function askAbout(w: TalkAbout, question: string | null): boolean {
     (answer) => {
       const said = talks.get(key)?.said ?? [];
       put(key, { said: [...said, { question: question ?? "", answer }], asking: null });
+      // The list was cleared meanwhile: read again when it's next needed, if it was kept at all.
+      if (cleared !== before && !watching.has(key)) talks.delete(key);
+      answers++;
+      hearing.forEach((f) => f());
       if (said.length > 0) return;
       waiting.get(key)?.forEach((f) => f(answer));
       waiting.delete(key);
@@ -115,6 +131,7 @@ export const clearLookups = () =>
   change(
     () => [],
     async () => {
+      cleared++;
       await backend.clearLookups();
       // Read again when they're next needed. The one being answered goes on.
       for (const [key, t] of talks) if (!t.asking && !watching.has(key)) talks.delete(key);

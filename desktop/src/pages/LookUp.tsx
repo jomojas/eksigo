@@ -32,7 +32,7 @@ export function LookUp() {
   const [clearing, setClearing] = useState(false);
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
-  const found = useFound(query);
+  const { found, fresh } = useFound(query);
   const [text, setText] = useState(asked);
   const field = useRef<HTMLInputElement>(null);
   const toField = () => {
@@ -123,6 +123,8 @@ export function LookUp() {
     if (phase !== "typing") return;
     const words = text.replace(/\s+/g, " ").trim();
     setNote(null);
+    // Spoken, it can be longer than the field takes.
+    if (words.length > LONGEST) return setNote(t("That's long. Shorten it, then press Enter."));
     if (words) open(words);
   };
 
@@ -237,7 +239,7 @@ export function LookUp() {
                   onKeyDown={(e) => {
                     // Those keys belong to the list of a Chinese, Japanese or Korean keyboard while it is open.
                     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                    if (e.key === "Enter" && found?.[0]) pickFound(found[0]);
+                    if (e.key === "Enter" && fresh && found?.[0]) pickFound(found[0]);
                     if (e.key !== "Escape") return;
                     e.preventDefault();
                     if (query) setQuery("");
@@ -291,23 +293,26 @@ export function LookUp() {
   );
 }
 
-/** What the search finds; null while nothing is searched for. What it found last stays until there is something newer. */
-function useFound(query: string): FoundTalk[] | null {
+/** What the search finds; null while nothing is searched for. What it found last stays until there is something newer:
+ * `fresh` is false until then. */
+function useFound(query: string): { found: FoundTalk[] | null; fresh: boolean } {
   const [lang] = useMeaningLanguage();
-  const [found, setFound] = useState<FoundTalk[] | null>(null);
+  const [found, setFound] = useState<{ found: FoundTalk[]; by: string } | null>(null);
   const words = query.trim();
+  const by = `${lang} ${words}`;
   useEffect(() => {
     if (!words) return setFound(null);
     let live = true;
     backend.searchLookups(lang, words).then(
-      (f) => live && setFound(f),
-      () => live && setFound([]),
+      (found) => live && setFound({ found, by }),
+      () => live && setFound({ found: [], by }),
     );
     return () => {
       live = false;
     };
-  }, [lang, words]);
-  return words ? found : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [by]);
+  return { found: words ? (found?.found ?? null) : null, fresh: found?.by === by };
 }
 
 const Marked = ({ pieces }: { pieces: Piece[] }) => pieces.map((p, i) => (p.hit ? <mark key={i}>{p.text}</mark> : p.text));

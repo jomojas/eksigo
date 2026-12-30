@@ -18,7 +18,7 @@ use std::{
     collections::HashSet,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
     thread::JoinHandle,
@@ -84,6 +84,7 @@ impl Output for Memory {
 }
 
 /// What the learner says.
+#[derive(Clone, Copy)]
 pub enum Said<'a> {
     /// A question to the AI. `lang` is the learner's own language, `about` what the question is about.
     Question { lang: &'a str, about: &'a str },
@@ -98,6 +99,7 @@ struct Speaking {
     samples: Samples,
     /// The model is loaded meanwhile, so the text comes soon after the last word. None until the microphone is on.
     engine: Option<JoinHandle<Result<Engine>>>,
+    models: PathBuf,
 }
 
 /// The questions that were cancelled: each by its own number (another one may still be being written down), or all up
@@ -152,7 +154,7 @@ impl VoiceQuestion {
                 self.cancelled.add(old.id);
                 old.recorder.cancel();
             }
-            *speaking = Some(Speaking { id, recorder: recorder.clone(), samples: samples.clone(), engine: None });
+            *speaking = Some(Speaking { id, recorder: recorder.clone(), samples: samples.clone(), engine: None, models: models.clone() });
         }
         let (before, during) = (self.cancelled.clone(), self.cancelled.clone());
         let open = move || {
@@ -183,7 +185,7 @@ impl VoiceQuestion {
     /// Finishes, and returns what was said: empty when nothing was. Takes a second or so: run it off the main thread.
     pub fn stop(&self, id: u64, said: Said) -> Result<String> {
         let mine = self.speaking.lock().unwrap().take_if(|s| s.id == id && s.engine.is_some());
-        let Some(Speaking { recorder, samples, engine: Some(engine), .. }) = mine else {
+        let Some(Speaking { recorder, samples, engine: Some(engine), models, .. }) = mine else {
             return Err(anyhow!("Nothing is being recorded."));
         };
         recorder.stop()?;
@@ -191,7 +193,16 @@ impl VoiceQuestion {
         // Silence isn't given to Whisper, which would make something up.
         let Some(samples) = spoken(&samples) else { return Ok(String::new()) };
         let engine = engine.join().map_err(|_| anyhow!("The speech model couldn't be loaded."))??;
-        let text = write_down(&engine, samples, said)?;
+        let text = write_down(&engine, samples, said).or_else(|e| {
+            if engine.model_id == models::QUESTIONS.id {
+                return Err(e);
+            }
+            // Too little memory for the larger one, most likely. What was said isn't lost, and the smaller one goes on
+            // until the app is opened again.
+            drop(engine);
+            BETTER_FAILED.store(true, Ordering::Relaxed);
+            write_down(&load(&models).map_err(|_| e)?, samples, said)
+        })?;
         // The window was closed meanwhile: it isn't asked.
         if self.is_over(id) { Err(over()) } else { Ok(text) }
     }
@@ -300,9 +311,12 @@ pub fn better() -> Option<&'static Model> {
     cfg!(all(target_os = "macos", target_arch = "aarch64")).then_some(models::QUESTIONS_BETTER)
 }
 
+/// The better model loaded, but couldn't write.
+static BETTER_FAILED: AtomicBool = AtomicBool::new(false);
+
 /// The models that are on this computer, the best first.
 fn here(dir: &Path) -> impl Iterator<Item = (&'static Model, PathBuf)> + '_ {
-    better().into_iter().chain([models::QUESTIONS]).filter_map(|m| Some((m, models::installed(dir, m)?)))
+    better().filter(|_| !BETTER_FAILED.load(Ordering::Relaxed)).into_iter().chain([models::QUESTIONS]).filter_map(|m| Some((m, models::installed(dir, m)?)))
 }
 
 /// Whether there is a model to write with.
@@ -387,7 +401,7 @@ mod tests {
         let (old, new) = (q.number(), q.number());
         assert!(new > old);
         *q.speaking.lock().unwrap() =
-            Some(Speaking { id: new, recorder: Arc::default(), samples: Samples::default(), engine: Some(std::thread::spawn(|| Err(anyhow!("none")))) });
+            Some(Speaking { id: new, recorder: Arc::default(), samples: Samples::default(), engine: Some(std::thread::spawn(|| Err(anyhow!("none")))), models: PathBuf::new() });
         let still = || q.speaking.lock().unwrap().is_some();
         q.cancel(old);
         assert!(still());

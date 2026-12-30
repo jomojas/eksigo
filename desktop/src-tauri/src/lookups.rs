@@ -2,6 +2,8 @@
 //! questions and their answers (DESIGN.md, "Look up"). A conversation belongs to the words, the sentence they were read in
 //! (none when they were typed on Look up) and the language it is in. Kept on this computer only.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -87,7 +89,15 @@ fn to_the_top(conn: &Connection, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// Empties the list. The conversations go with it, except those about words in My words, where they are shown.
+/// How often the list was cleared since the app was opened, for an answer that is still coming then (`keep_late`).
+static CLEARED_TIMES: AtomicU64 = AtomicU64::new(0);
+
+pub fn cleared_times() -> u64 {
+    CLEARED_TIMES.load(Ordering::SeqCst)
+}
+
+/// Empties the list. The conversations go with it, except those about words in My words, where they are shown, and
+/// those that were also held in an episode, about the same words in the same sentence.
 pub fn clear(conn: &Connection) -> Result<()> {
     import(conn)?;
     let tx = conn.unchecked_transaction()?;
@@ -95,12 +105,18 @@ pub fn clear(conn: &Connection) -> Result<()> {
     let saved: std::collections::HashSet<String> = texts("SELECT text FROM saved_words")?.iter().map(|t| plain(t)).collect();
     for words in texts("SELECT DISTINCT words FROM word_messages WHERE look_up")? {
         if !saved.contains(&words) {
-            tx.execute("DELETE FROM word_messages WHERE look_up AND words = ?1", [words])?;
+            tx.execute(
+                "DELETE FROM word_messages AS m WHERE look_up AND words = ?1 AND NOT EXISTS (
+                    SELECT 1 FROM word_messages WHERE text = m.text AND sentence = m.sentence AND lang = m.lang AND NOT look_up)",
+                [words],
+            )?;
         }
     }
     tx.execute("DELETE FROM lookups", [])?;
     tx.execute("INSERT OR REPLACE INTO settings (key, value) SELECT ?1, COALESCE(MAX(id), 0) FROM word_messages", [CLEARED])?;
-    Ok(tx.commit()?)
+    tx.commit()?;
+    CLEARED_TIMES.fetch_add(1, Ordering::SeqCst);
+    Ok(())
 }
 
 /// The conversation about these words.
@@ -119,6 +135,16 @@ pub fn keep(conn: &Connection, w: &Words, question: &str, answer: &str) -> Resul
         params![w.text, plain(w.text), w.sentence, w.lang, w.look_up, question, answer, now()],
     )?;
     Ok(())
+}
+
+/// Keeps an answer that came after the list was cleared only if its conversation is still there, or it is the first
+/// one about words that were saved or looked up again.
+pub fn keep_late(conn: &Connection, w: &Words, question: &str, answer: &str) -> Result<()> {
+    let wanted = !w.look_up || !talk(conn, w)?.is_empty() || {
+        let saved = || -> Result<bool> { Ok(conn.prepare("SELECT text FROM saved_words")?.query_map([], |r| r.get::<_, String>(0))?.flatten().any(|t| plain(&t) == plain(w.text))) };
+        question.is_empty() && ((w.sentence.is_empty() && list(conn)?.iter().any(|t| t == w.text)) || saved()?)
+    };
+    if wanted { keep(conn, w, question, answer) } else { Ok(()) }
 }
 
 /// Every conversation about a saved word, in the order they began.
@@ -421,6 +447,39 @@ mod tests {
         // Asked about again since.
         keep(&conn, &clicked, "Is it rude?", "A bit.").unwrap();
         assert_eq!(searched(&conn, "rude"), ["flake: 1 Is it [rude]?"]);
+    }
+
+    #[test]
+    fn clearing_keeps_a_conversation_that_went_on_in_an_episode_whole() {
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.conn();
+        let clicked = Words { sentence: "He bailed.", ..typed("bailed") };
+        keep(&conn, &clicked, "", "left").unwrap();
+        keep(&conn, &Words { look_up: false, ..clicked }, "Is it rude?", "No.").unwrap();
+        clear(&conn).unwrap();
+        assert_eq!(talk(&conn, &clicked).unwrap(), [said("", "left"), said("Is it rude?", "No.")]);
+    }
+
+    #[test]
+    fn an_answer_that_comes_after_clearing_is_kept_only_if_it_is_still_wanted() {
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.conn();
+        for t in ["bail", "hold up", "lay low"] {
+            remember(&conn, t).unwrap();
+        }
+        conn.execute("INSERT INTO saved_words (text, added_at, updated_at) VALUES ('hold up', 0, 0)", []).unwrap();
+        clear(&conn).unwrap();
+        remember(&conn, "lay low").unwrap();
+        let kept = |w: Words, question: &str| {
+            keep_late(&conn, &w, question, "a").unwrap();
+            talk(&conn, &w).unwrap().len()
+        };
+        assert_eq!(kept(typed("bail"), ""), 0);
+        assert_eq!(kept(typed("lay low"), "Is it rude?"), 0, "its explanation is gone");
+        assert_eq!(kept(typed("Hold up."), ""), 1);
+        assert_eq!(kept(typed("Hold up."), "Is it rude?"), 2);
+        assert_eq!(kept(typed("lay low"), ""), 1);
+        assert_eq!(kept(Words { sentence: "He bailed.", look_up: false, ..typed("bailed") }, ""), 1);
     }
 
     #[test]

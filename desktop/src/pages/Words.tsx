@@ -9,6 +9,7 @@ import { Icon } from "../components/Icon";
 import { Page } from "../components/Shell";
 import { backend, type Exchange, type Level, type SavedWord, type WordContext, type WordTalk } from "../lib/backend";
 import { clock, nextPractice, plural } from "../lib/format";
+import { useAnswers } from "../lib/lookups";
 import { usePlayer } from "../lib/playback";
 import { firstLine, LEVELS, levelName, speak, usePracticeCounts, useWords } from "../lib/words";
 import { Kbd } from "../components/Shell";
@@ -133,13 +134,14 @@ function Detail({ word: w }: { word: SavedWord }) {
   const [confirming, setConfirming] = useState(false);
   // What was asked about it, in every sentence and on Look up. The explanation saved with the word began one of these.
   const [talks, setTalks] = useState<WordTalk[]>([]);
+  const answers = useAnswers();
   useEffect(() => {
     let live = true;
     backend.wordTalks(w.text).then((t) => live && setTalks(t), () => {});
     return () => {
       live = false;
     };
-  }, [w.text, w.explanation]);
+  }, [w.text, w.explanation, answers]);
   const explained = talks.find((t) => !!w.explanation && !t.said[0].question && t.said[0].answer === w.explanation);
   // A word from Look up with no sentence keeps the word itself as one, for practice: nothing to show here.
   const sentences = w.contexts.filter((c) => !(c.lookedUp && c.sentence === w.text));

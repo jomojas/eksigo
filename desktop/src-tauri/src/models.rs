@@ -196,15 +196,27 @@ pub async fn download(dir: &Path, m: &'static Model, cancel: &AtomicBool, progre
         bail!("cancelled");
     }
     std::fs::create_dir_all(dir)?;
+    let part = part(dir, m);
     let mut last_err = anyhow!("no download source");
     for source in m.sources {
-        match fetch(dir, m, &format!("{source}{}", m.file), cancel, progress).await {
-            Ok(p) => return Ok(p),
-            Err(e) if cancel.load(Ordering::Relaxed) => return Err(e),
-            Err(e) => last_err = e,
+        loop {
+            let resumed = part.exists();
+            match fetch(dir, m, &format!("{source}{}", m.file), cancel, progress).await {
+                Ok(p) => return Ok(p),
+                Err(e) if cancel.load(Ordering::Relaxed) => return Err(e),
+                Err(e) => last_err = e,
+            }
+            // What an earlier try had left didn't fit, and is gone now: the same source once more, from the start.
+            if !resumed || part.exists() {
+                break;
+            }
         }
     }
     Err(last_err)
+}
+
+fn part(dir: &Path, m: &Model) -> PathBuf {
+    dir.join(format!("{}.part", m.file))
 }
 
 /// How much of the model an earlier try left in `part`, added to `hash`. 0 when there's nothing to carry on from.
@@ -233,14 +245,19 @@ fn carries_on(res: &reqwest::Response, from: u64) -> bool {
 }
 
 async fn fetch(dir: &Path, m: &'static Model, url: &str, cancel: &AtomicBool, progress: &(dyn Fn(ModelProgress) + Sync)) -> Result<PathBuf> {
-    let part = dir.join(format!("{}.part", m.file));
+    let part = part(dir, m);
     let mut hash = Sha256::new();
     let mut received = already_here(&part, m, &mut hash).await;
     let mut ask = HTTP.get(url);
     if received > 0 {
         ask = ask.header("Range", format!("bytes={received}-"));
     }
-    let res = ask.send().await.context("The model's server can't be reached")?.error_for_status()?;
+    let res = ask.send().await.context("The model's server can't be reached")?;
+    if received > 0 && res.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+        // The file there is shorter than what is here: another one.
+        tokio::fs::remove_file(&part).await?;
+    }
+    let res = res.error_for_status()?;
     let mut file = if received > 0 && carries_on(&res, received) {
         tokio::fs::OpenOptions::new().append(true).open(&part).await?
     } else {
@@ -254,10 +271,14 @@ async fn fetch(dir: &Path, m: &'static Model, url: &str, cancel: &AtomicBool, pr
 
     let mut keep = false;
     let result: Result<()> = async {
-        while let Some(chunk) = stream.next().await {
+        loop {
+            // Looked at now and then also while nothing comes.
+            let next = tokio::time::timeout(Duration::from_millis(500), stream.next()).await;
             if cancel.load(Ordering::Relaxed) {
                 bail!("cancelled");
             }
+            let Ok(next) = next else { continue };
+            let Some(chunk) = next else { break };
             let chunk = match chunk {
                 Ok(c) => c,
                 Err(e) => {
@@ -345,6 +366,9 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// From here on the server below has nothing.
+    const TOO_FAR: usize = 2_999_999;
+
     /// A server that has `body` and can send the rest of it from a byte on; the first answer breaks off halfway.
     fn a_server_that_hangs_up_once(body: Vec<u8>) -> (String, Arc<Mutex<Vec<usize>>>) {
         use std::io::{BufRead, BufReader, Write};
@@ -358,6 +382,10 @@ mod tests {
                 let lines = BufReader::new(stream.try_clone().unwrap()).lines().map(Result::unwrap).take_while(|l| !l.is_empty());
                 let start: usize = lines.filter_map(|l| l.to_lowercase().strip_prefix("range: bytes=")?.trim_end_matches('-').parse().ok()).last().unwrap_or(0);
                 from.lock().unwrap().push(start);
+                if start == TOO_FAR {
+                    write!(stream, "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                    continue;
+                }
                 let (status, rest) = (if start > 0 { "206 Partial Content" } else { "200 OK" }, &body[start..]);
                 let range = format!("Content-Range: bytes {start}-{}/{}", body.len() - 1, body.len());
                 write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\n{range}\r\nConnection: close\r\n\r\n", rest.len()).unwrap();
@@ -385,11 +413,18 @@ mod tests {
         assert_eq!(std::fs::read(go().await.unwrap()).unwrap(), body);
         assert_eq!(*asked.lock().unwrap(), [0, kept]);
 
-        // What is left of something else: noticed at the end, and the next try starts over.
+        // What is left of something else: noticed at the end, and the same source is asked for all of it.
         std::fs::remove_file(path(&dir, m)).unwrap();
         std::fs::write(&part, vec![9; 1000]).unwrap();
-        assert!(go().await.is_err() && !part.exists());
-        assert_eq!(std::fs::read(go().await.unwrap()).unwrap(), body);
+        let source: &'static str = url.strip_suffix("model.bin").unwrap().to_string().leak();
+        let m: &'static Model = Box::leak(Box::new(Model { sources: Box::leak(Box::new([source])), ..*m }));
+        assert_eq!(std::fs::read(download(&dir, m, &never, &|_| {}).await.unwrap()).unwrap(), body);
+        assert_eq!(asked.lock().unwrap()[2..], [1000, 0]);
+        // The same when the server has less than that.
+        std::fs::remove_file(path(&dir, m)).unwrap();
+        std::fs::write(&part, vec![9; TOO_FAR]).unwrap();
+        assert_eq!(std::fs::read(download(&dir, m, &never, &|_| {}).await.unwrap()).unwrap(), body);
+        assert_eq!(asked.lock().unwrap()[4..], [TOO_FAR, 0]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
