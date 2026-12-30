@@ -10,6 +10,7 @@ mod eksigo_ai;
 mod words;
 pub mod library;
 mod listening;
+mod lookups;
 pub mod models;
 pub mod player;
 pub mod podcasts;
@@ -348,7 +349,8 @@ fn ai_set_model(app: AppHandle, db: State<Db>, model: Option<String>) -> CmdResu
     Ok(s)
 }
 
-/// What words mean in their sentence, or a question about them; the answer arrives in pieces on `on_text`.
+/// What words mean in their `sentence` (empty: typed on Look up), or a question about them; the answer arrives in pieces
+/// on `on_text`, and is kept.
 #[tauri::command]
 async fn ai_explain(
     app: AppHandle,
@@ -356,33 +358,44 @@ async fn ai_explain(
     lang: String,
     text: String,
     sentence: String,
-    history: Vec<ai::Exchange>,
+    look_up: bool,
     question: Option<String>,
     on_text: tauri::ipc::Channel<String>,
 ) -> Result<String, ai::AiError> {
     let send = move |t: &str| {
         let _ = on_text.send(t.to_string());
     };
-    let r = ai::explain(&db, &lang, &text, &sentence, &history, question.as_deref(), &send).await;
+    let words = lookups::Words { lang: &lang, text: &text, sentence: &sentence, look_up };
+    let r = ai::explain(&db, &words, question.as_deref(), &send).await;
     ai_result(&app, &db, r)
 }
 
-/// What was typed on Look up means, or a question about it; the answer arrives in pieces on `on_text`.
+/// The conversation so far about words in a sentence, or typed on Look up.
 #[tauri::command]
-async fn ai_look_up(
-    app: AppHandle,
-    db: State<'_, Db>,
-    lang: String,
-    text: String,
-    history: Vec<ai::Exchange>,
-    question: Option<String>,
-    on_text: tauri::ipc::Channel<String>,
-) -> Result<String, ai::AiError> {
-    let send = move |t: &str| {
-        let _ = on_text.send(t.to_string());
-    };
-    let r = ai::look_up(&db, &lang, &text, &history, question.as_deref(), &send).await;
-    ai_result(&app, &db, r)
+fn words_talk(db: State<Db>, lang: String, text: String, sentence: String) -> CmdResult<Vec<lookups::Exchange>> {
+    lookups::talk(&db.conn(), &lookups::Words { lang: &lang, text: &text, sentence: &sentence, look_up: false }).map_err(err)
+}
+
+/// Every conversation about a word in My words.
+#[tauri::command]
+fn word_talks(db: State<Db>, text: String) -> CmdResult<Vec<lookups::Talk>> {
+    lookups::about(&db.conn(), &text).map_err(err)
+}
+
+/// What was typed on Look up, the newest first.
+#[tauri::command]
+fn lookups_list(db: State<Db>) -> CmdResult<Vec<String>> {
+    lookups::list(&db.conn()).map_err(err)
+}
+
+#[tauri::command]
+fn lookups_remember(db: State<Db>, text: String) -> CmdResult<()> {
+    lookups::remember(&db.conn(), &text).map_err(err)
+}
+
+#[tauri::command]
+fn lookups_clear(db: State<Db>) -> CmdResult<()> {
+    lookups::clear(&db.conn()).map_err(err)
 }
 
 /// The conversation about one sentence (`attempt_id` None: on Listen).
@@ -1740,7 +1753,11 @@ pub fn run() {
             ai_models,
             ai_set_model,
             ai_explain,
-            ai_look_up,
+            words_talk,
+            word_talks,
+            lookups_list,
+            lookups_remember,
+            lookups_clear,
             ai_thread,
             ai_asked,
             ai_ask,

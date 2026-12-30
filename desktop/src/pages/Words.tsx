@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { Icon } from "../components/Icon";
 import { Page } from "../components/Shell";
-import { backend, type Level, type SavedWord, type WordContext } from "../lib/backend";
+import { backend, type Exchange, type Level, type SavedWord, type WordContext, type WordTalk } from "../lib/backend";
 import { clock, nextPractice, plural } from "../lib/format";
 import { usePlayer } from "../lib/playback";
 import { firstLine, LEVELS, levelName, speak, usePracticeCounts, useWords } from "../lib/words";
@@ -131,6 +131,16 @@ export function Words() {
 function Detail({ word: w }: { word: SavedWord }) {
   const [note, setNote] = useState(w.note);
   const [confirming, setConfirming] = useState(false);
+  // What was asked about it, in every sentence and on Look up. The explanation saved with the word began one of these.
+  const [talks, setTalks] = useState<WordTalk[]>([]);
+  useEffect(() => {
+    let live = true;
+    backend.wordTalks(w.text).then((t) => live && setTalks(t), () => {});
+    return () => {
+      live = false;
+    };
+  }, [w.text, w.explanation]);
+  const explained = talks.find((t) => !!w.explanation && !t.said[0].question && t.said[0].answer === w.explanation);
   // A word from Look up with no sentence keeps the word itself as one, for practice: nothing to show here.
   const sentences = w.contexts.filter((c) => !(c.lookedUp && c.sentence === w.text));
   const saveNote = () => {
@@ -158,7 +168,18 @@ function Detail({ word: w }: { word: SavedWord }) {
           <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 4 }}>
             <span className="eyebrow">{t(w.contexts.length > 0 && w.contexts.every((c) => c.lookedUp) ? "Meaning and use" : "In its sentence")}</span>
             <div className="ai-text">{w.explanation}</div>
+            {explained && <Asked said={explained.said.slice(1)} />}
           </div>
+        )}
+        {talks.map(
+          (talk) =>
+            talk !== explained && (
+              <div key={`${talk.lang}|${talk.sentence}|${talk.text}`} style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 8 }}>
+                <span className="eyebrow">{t(talk.sentence ? "In its sentence" : "Meaning and use")}</span>
+                {talk.sentence && <div className="lookup-sub">“{talk.sentence}”</div>}
+                <Asked said={talk.said} />
+              </div>
+            ),
         )}
       </div>
       <div>
@@ -214,6 +235,16 @@ function Detail({ word: w }: { word: SavedWord }) {
       </div>
     </aside>
   );
+}
+
+/** Questions to the AI and its answers. */
+function Asked({ said }: { said: Exchange[] }) {
+  return said.map((e, i) => (
+    <div key={i} style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: e.question ? 8 : 0 }}>
+      {e.question && <div className="ask-me">{e.question}</div>}
+      <div className="ai-text">{e.answer}</div>
+    </div>
+  ));
 }
 
 /** One sentence the word was heard in: played whole, with the episode and where it is in it. */

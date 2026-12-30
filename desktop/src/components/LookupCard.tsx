@@ -2,16 +2,17 @@
 // dictionary, or for several words one translation of them from the translator on this computer; the words as
 // said in the episode or read slowly; and Add to My words. With AI set up (design D19), Explain (E) says what they
 // mean in this sentence, and questions about them follow; the AI is asked by itself only when neither the
-// dictionary nor the translator found anything. The explanation is kept with the word when it's added.
+// dictionary nor the translator found anything. The explanation is kept with the word when it's added, and the whole
+// conversation on this computer (lib/lookups.ts): it's there again when the same words are opened later.
 // On Look up (pages/LookUp.tsx) the words were typed, with no sentence around them: the AI is asked at once.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { aiProblem, backend, isTranslationModel, on, type AiProblem, type Entry, type Exchange, type Lookup } from "../lib/backend";
+import { backend, isTranslationModel, on, type Entry, type Lookup } from "../lib/backend";
 import { SETTINGS_AI, useAi } from "../lib/ai";
 import { usePlayer } from "../lib/playback";
 import { useActivity } from "../lib/transcripts";
-import { askOnce, exampleOf, explained, explainedKey, keepAnswer, meantBy, withoutDash } from "../lib/lookups";
+import { askAbout, exampleOf, meantBy, useTalk, whenExplained, withoutDash, type TalkAbout } from "../lib/lookups";
 import { firstLine, speak, useMeaningLanguage } from "../lib/words";
 import { AskInput } from "./AskInput";
 import { ChatScroll } from "./ChatScroll";
@@ -45,8 +46,6 @@ const WIDTH = 360;
 
 /** The translation of a selection of several words. */
 type Machine = { state: "loading" } | { state: "done"; text: string } | { state: "missing" } | { state: "failed" };
-
-type AskingWords = { question: string; text: string; problem: AiProblem | null };
 
 /** Ready to show: the first translation also loads the model, which takes a few seconds. */
 let translatorWarm = false;
@@ -97,12 +96,9 @@ export function LookupCard({
   const { status: ai } = useAi();
   const navigate = useNavigate();
   // The conversation about these words: the explanation first (no question), then the learner's questions.
-  const key = explainedKey(lang, sel.sentence, sel.text);
-  const [talk, setTalk] = useState<Exchange[]>(() => {
-    const known = explained.get(key);
-    return known ? [{ question: "", answer: known }] : [];
-  });
-  const [asking, setAsking] = useState<AskingWords | null>(null);
+  const about: TalkAbout = { lang, text: sel.text, sentence: sel.sentence, lookUp: !!sel.lookedUp };
+  const { said, asking } = useTalk(about);
+  const talk = said ?? [];
   /** Questions sent from here, and how far the card was scrolled when another took its place. */
   const [questions, setQuestions] = useState(0);
   const place = useRef(0);
@@ -110,48 +106,15 @@ export function LookupCard({
   /** A question is being spoken: the keys are the field's (Esc stops only that). */
   const speaking = useRef(false);
   const busy = !!asking && !asking.problem;
-  /** On Look up, what was added from this card, as it is in My words. */
-  const savedHere = useRef("");
-  // Another selection starts its own conversation; answers still coming for the last one are dropped.
-  const generation = useRef(0);
-  const shownKey = useRef(key);
-  if (shownKey.current !== key) {
-    shownKey.current = key;
-    generation.current++;
-  }
-  useEffect(() => {
-    const known = explained.get(key);
-    setTalk(known ? [{ question: "", answer: known }] : []);
-    setAsking(null);
-  }, [key]);
 
-  /** Added before the answer came: the word gets the explanation now, unless it was removed meanwhile. */
-  const fillIn = (text: string, answer: string) =>
-    backend.wordSaved(text).then((id) => {
-      if (id) backend.addLookedUp({ text, headword: "", ipa: "", meaning: "", note: "", explanation: answer, sentence: sel.sentence || exampleOf(answer, text) });
+  /** Added before the answer came: the word gets the explanation then, unless it was removed meanwhile. */
+  const fillIn = (text: string) =>
+    whenExplained(about, async (explanation) => {
+      if (await backend.wordSaved(text)) backend.addLookedUp({ text, headword: "", ipa: "", meaning: "", note: "", explanation, sentence: sel.sentence || exampleOf(explanation, text) });
     });
 
-  const ask = (q: string | null, again = false) => {
-    if (!usingAi || (busy && !again) || (q === null && talk.length > 0)) return;
-    const mine = generation.current;
-    const mineToo = () => mine === generation.current;
-    setAsking({ question: q ?? "", text: "", problem: null });
-    if (q) setQuestions((n) => n + 1);
-    const onText = (t: string) => mineToo() && setAsking((a) => (a ? { ...a, text: a.text + t } : a));
-    const start = (onText: (t: string) => void) => (alone ? backend.aiLookUp(lang, sel.text, talk, q, onText) : backend.aiExplain(lang, sel.text, sel.sentence, talk, q, onText));
-    (q === null ? askOnce(`${ai?.using}|${key}`, onText, start) : start(onText)).then(
-      (answer) => {
-        if (talk.length === 0) {
-          explained.set(key, answer);
-          if (alone) keepAnswer(sel.text, lang, answer);
-          if (savedHere.current) fillIn(savedHere.current, answer);
-        }
-        if (!mineToo()) return;
-        setTalk((t) => [...t, { question: q ?? "", answer }]);
-        setAsking(null);
-      },
-      (e) => mineToo() && setAsking((a) => (a ? { ...a, problem: aiProblem(e) } : a)),
-    );
+  const ask = (q: string | null) => {
+    if (usingAi && askAbout(about, q) && q) setQuestions((n) => n + 1);
   };
 
   useEffect(() => {
@@ -248,9 +211,7 @@ export function LookupCard({
           explanation: talk[0]?.answer ?? "",
           sentence: sel.sentence || exampleOf(talk[0]?.answer ?? "", result.query),
         });
-        savedHere.current = w.text;
-        const late = explained.get(key);
-        if (late && talk.length === 0) fillIn(w.text, late);
+        if (talk.length === 0) fillIn(w.text);
         setSavedId(w.id);
         onSaved?.(w.text);
         return;
@@ -329,19 +290,20 @@ export function LookupCard({
   const nothingFound = !!result && !result.entry && result.words.every((w) => !w.entry) && (!wantsMachine || machine?.state === "failed");
   // On Look up it is asked at once: typing the words was asking.
   const askNow = nothingFound || alone;
+  const key = JSON.stringify(about);
   const askedFor = useRef("");
   useEffect(() => {
-    if (!askNow || !usingAi || talk.length > 0 || asking || askedFor.current === key) return;
+    if (!askNow || !usingAi || said?.length !== 0 || asking || askedFor.current === key) return;
     askedFor.current = key;
     ask(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [askNow, usingAi, key]);
+  }, [askNow, usingAi, key, said === null]);
   const explaining = talk.length > 0 || !!asking;
   const meant = alone && onInstead ? meantBy(talk[0]?.answer ?? "") : null;
   /** A whole line: the AI explains it, a list of its words doesn't help. */
   const line = alone && usingAi && !!result && result.words.length > 5;
   // Nothing found and the AI explains it instead: no need for the learner's own note.
-  const aiExplains = nothingFound && usingAi && explaining && !asking?.problem;
+  const aiExplains = nothingFound && explaining && !asking?.problem;
 
   if (inner)
     return (
@@ -460,12 +422,12 @@ export function LookupCard({
           </label>
         )}
 
-        {(result || alone) && usingAi && explaining && (
+        {(result || alone) && explaining && (
           <div style={{ display: "flex", flexDirection: "column", gap: 8, paddingTop: 12, borderTop: "1px solid var(--hairline)" }} aria-live="polite">
             <div style={{ display: "flex", alignItems: "center" }}>
               <span className="eyebrow">{t(alone ? "Meaning and use" : "In this sentence")}</span>
               <span style={{ flexGrow: 1 }} />
-              <AiSource ai={ai} />
+              {usingAi && <AiSource ai={ai} />}
             </div>
             {talk.map((t, i) => (
               <div key={i} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -477,7 +439,7 @@ export function LookupCard({
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {asking.question && <div className="ask-me">{asking.question}</div>}
                 {asking.problem ? (
-                  <AiProblemLine problem={asking.problem} onRetry={() => ask(asking.question || null, true)} onLeave={onClose} />
+                  <AiProblemLine problem={asking.problem} onRetry={() => ask(asking.question || null)} onLeave={onClose} />
                 ) : asking.text ? (
                   <div className="ai-text">
                     {asking.text}

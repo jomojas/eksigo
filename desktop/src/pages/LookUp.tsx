@@ -9,7 +9,6 @@ import { Kbd, Page } from "../components/Shell";
 import { once, useVoice, type Phase } from "../components/voice";
 import { t } from "../lib/i18n";
 import { clearLookups, remember, useLookups } from "../lib/lookups";
-import { useMeaningLanguage } from "../lib/words";
 
 /** A long subtitle, twice over. */
 const LONGEST = 300;
@@ -25,8 +24,8 @@ export function LookUp() {
   const asked = params.get("q") ?? "";
   const { state } = useLocation();
   const navigate = useNavigate();
-  const [lang] = useMeaningLanguage();
-  const lately = useLookups();
+  const before = useLookups();
+  const [clearing, setClearing] = useState(false);
   const [text, setText] = useState(asked);
   const field = useRef<HTMLInputElement>(null);
   const toField = () => {
@@ -51,7 +50,7 @@ export function LookUp() {
   }, []);
 
   const open = (words: string) => {
-    remember(words, lang);
+    remember(words);
     navigate(lookUpPath(words));
     // So that A adds the word.
     field.current?.blur();
@@ -78,15 +77,15 @@ export function LookUp() {
   });
   /** What comes next with the words just said; nothing when it was cancelled. */
   const after = useRef<"look" | "change" | null>(null);
-  const before = useRef<Phase>("typing");
+  const last = useRef<Phase>("typing");
   useLayoutEffect(() => {
     // The field is back: ready to type, unless the words are looked up (so that A adds them).
-    if (phase === "typing" && before.current !== "typing" && after.current !== "look") {
+    if (phase === "typing" && last.current !== "typing" && after.current !== "look") {
       toField();
       if (after.current === "change") field.current?.setSelectionRange(LONGEST * 9, LONGEST * 9);
     }
     after.current = null;
-    before.current = phase;
+    last.current = phase;
   }, [phase]);
   /** Clicked instead: what was being said is dropped, and the microphone goes off. */
   const pick = (words: string) => {
@@ -95,6 +94,12 @@ export function LookUp() {
       cancel();
     }
     open(words);
+  };
+  const clear = () => {
+    setClearing(false);
+    // Its card goes with the list.
+    navigate("/look-up");
+    clearLookups();
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -172,22 +177,37 @@ export function LookUp() {
               </div>
             )}
           </div>
-          {asked && lately && <LookupCard key={asked} sel={typed(asked)} path={null} docked onClose={toField} onInstead={pick} asleep={speaking} />}
+          {asked && before && <LookupCard key={asked} sel={typed(asked)} path={null} docked onClose={toField} onInstead={pick} asleep={speaking} />}
         </div>
-        {!!lately?.length && (
-          <aside className="insp" aria-label={t("Looked up lately")}>
+        {!!before?.length && (
+          <aside className="insp" aria-label={t("Looked up before")}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <span className="eyebrow" style={{ flexGrow: 1 }}>
-                {t("Looked up lately")}
+                {t("Looked up before")}
               </span>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => clearLookups()}>
-                {t("Clear")}
-              </button>
+              {!clearing && (
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => setClearing(true)}>
+                  {t("Clear")}
+                </button>
+              )}
             </div>
+            {clearing && (
+              <div className="lately-clear" role="alertdialog" aria-describedby="clear-text">
+                <div id="clear-text">{t("Clear the whole list? The AI's answers to your questions go too, except for words in My words.")}</div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button type="button" className="btn btn-sm btn-danger" onClick={clear}>
+                    {t("Clear")}
+                  </button>
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => setClearing(false)} autoFocus>
+                    {t("Keep it")}
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="lately">
-              {lately.map((l) => (
-                <button key={l.text} type="button" className="lately-word" aria-current={l.text === asked || undefined} title={l.text} onClick={() => pick(l.text)}>
-                  {l.text}
+              {before.map((text) => (
+                <button key={text} type="button" className="lately-word" aria-current={text === asked || undefined} title={text} onClick={() => pick(text)}>
+                  {text}
                 </button>
               ))}
             </div>

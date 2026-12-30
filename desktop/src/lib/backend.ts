@@ -109,6 +109,8 @@ export type Why = { items: WhyItem[] };
 export type AiMessage = { id: number; question: string; why: Why | null; answer: string };
 /** An earlier question about selected words and its answer (the first explanation has no question). */
 export type Exchange = { question: string; answer: string };
+/** A conversation about a word in My words; `sentence` is empty when the words were typed on Look up. */
+export type WordTalk = { lang: string; text: string; sentence: string; said: Exchange[] };
 export type AiModel = { slug: string; name: string; small: boolean };
 /** `sentences`: numbers as shown, from 1. `words`: a few of the missed words; for new words, the ones to learn. */
 export type ReviewPattern = { reason: Reason; title?: string; count: number; words: string[]; explanation: string; sentences: number[] };
@@ -630,14 +632,19 @@ export const backend = {
   aiModels: () => call<AiModel[]>("ai_models", {}, () => sample.aiModels()),
   /** null: Eksigo picks a small model. */
   aiSetModel: (model: string | null) => call<AiStatus>("ai_set_model", { model }, () => sample.aiSetModel(model)),
-  /** What words mean in their sentence, or (`question`) a question about them, after `history`. */
-  aiExplain: (lang: string, text: string, sentence: string, history: Exchange[], question: string | null, onText: (t: string) => void) =>
-    call<string>("ai_explain", { lang, text, sentence, history, question, onText: pieces(onText) }, () => sample.aiExplain(text, question, onText)),
+  /** What words mean in their sentence (empty: typed on Look up), or (`question`) a question about them. The answer is
+   * kept with the conversation, which goes along with the next question. */
+  aiExplain: (lang: string, text: string, sentence: string, lookUp: boolean, question: string | null, onText: (t: string) => void) =>
+    call<string>("ai_explain", { lang, text, sentence, lookUp, question, onText: pieces(onText) }, () => sample.aiExplain(lang, text, sentence, lookUp, question, onText)),
+  wordsTalk: (lang: string, text: string, sentence: string) => call<Exchange[]>("words_talk", { lang, text, sentence }, () => sample.wordsTalk(lang, text, sentence)),
+  /** Every conversation about a word in My words. */
+  wordTalks: (text: string) => call<WordTalk[]>("word_talks", { text }, () => sample.wordTalks(text)),
+  /** What was typed on Look up, newest first. */
+  lookups: () => call<string[]>("lookups_list", {}, () => sample.lookups()),
+  rememberLookup: (text: string) => call<void>("lookups_remember", { text }, () => sample.rememberLookup(text)),
+  clearLookups: () => call<void>("lookups_clear", {}, () => sample.clearLookups()),
   /** The conversation about one sentence; `attemptId` null on Listen. */
   aiThread: (itemId: number, attemptId: number | null, idx: number) => call<AiMessage[]>("ai_thread", { itemId, attemptId, idx }, () => sample.aiThread(itemId, attemptId, idx)),
-  /** What was typed on Look up means and when it is said, or (`question`) a question about it, after `history`. */
-  aiLookUp: (lang: string, text: string, history: Exchange[], question: string | null, onText: (t: string) => void) =>
-    call<string>("ai_look_up", { lang, text, history, question, onText: pieces(onText) }, () => sample.aiLookUp(lang, text, question, onText)),
   aiAsked: (itemId: number, attemptId: number | null) => call<number[]>("ai_asked", { itemId, attemptId }, () => sample.aiAsked(itemId, attemptId)),
   /** `why`: the *Why did I miss this?* chip, answered by reason (not in pieces). */
   aiAsk: (lang: string, itemId: number, attemptId: number | null, idx: number, question: string, why: boolean, onText: (t: string) => void) =>

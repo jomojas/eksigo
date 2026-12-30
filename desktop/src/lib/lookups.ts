@@ -1,86 +1,129 @@
-// What was typed on Look up (pages/LookUp.tsx), newest first, with the AI's answer, so going back to a word costs
-// nothing and works offline. Kept on this computer only.
+// What was typed on Look up (pages/LookUp.tsx), and the conversations with the AI about words, everywhere they can be
+// asked about: on Look up and in the word card of an episode, a review or an AI answer. All of it is kept on this
+// computer (Rust: lookups.rs), so going back to a word shows what was said, costs nothing and works offline.
 
-import { useEffect, useState } from "react";
-import { backend } from "./backend";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { aiProblem, backend, type AiProblem, type Exchange } from "./backend";
 
-/** `answer`: the AI's explanation in `lang`; empty without AI, or before it has answered. */
-export type LookedUp = { text: string; lang: string; answer: string };
+/** What a conversation is about. `sentence`: empty when the words were typed on Look up. `lookUp`: asked from there. */
+export type TalkAbout = { lang: string; text: string; sentence: string; lookUp: boolean };
 
-const KEY = "lookups";
-const MOST = 50;
+/** `said`: the explanation first (no question), then the learner's questions; null until it is read. `asking`: what is
+ * being answered now, or couldn't be. */
+export type Talk = { said: Exchange[] | null; asking: { question: string; text: string; problem: AiProblem | null } | null };
 
-/** What the AI said words mean, by language, sentence (none on Look up) and words: asked once per run. */
-export const explained = new Map<string, string>();
-export const explainedKey = (lang: string, sentence: string, text: string) => `${lang}|${sentence}|${text}`;
+const NOTHING: Talk = { said: null, asking: null };
+const talks = new Map<string, Talk>();
+const watching = new Map<string, Set<() => void>>();
+/** Told the explanation when it comes. */
+const waiting = new Map<string, ((explanation: string) => void)[]>();
 
-/** First answers on their way, by who answers and the same key. */
-const coming = new Map<string, { text: string; tell: Set<(piece: string) => void>; answer: Promise<string> }>();
+const keyOf = (w: TalkAbout) => JSON.stringify([w.lang, w.sentence, w.text]);
 
-/** Asks with `start`, unless the same is being answered already (its card was closed and opened again): then it
- * follows that answer, so it is paid for once. */
-export function askOnce(key: string, onText: (piece: string) => void, start: (onText: (piece: string) => void) => Promise<string>): Promise<string> {
-  const now = coming.get(key);
-  if (now) {
-    if (now.text) onText(now.text);
-    now.tell.add(onText);
-    return now.answer;
-  }
-  const tell = new Set([onText]);
-  const it = { text: "", tell, answer: Promise.resolve("") };
-  coming.set(key, it);
-  it.answer = start((piece) => {
-    it.text += piece;
-    tell.forEach((f) => f(piece));
-  }).finally(() => coming.delete(key));
-  return it.answer;
+function put(key: string, change: Partial<Talk>) {
+  talks.set(key, { ...(talks.get(key) ?? NOTHING), ...change });
+  watching.get(key)?.forEach((f) => f());
 }
 
-let list: LookedUp[] = [];
+/** Reads what was said before, once. */
+function read(w: TalkAbout) {
+  const key = keyOf(w);
+  if (talks.get(key)?.said) return;
+  const got = (said: Exchange[]) => talks.get(key)?.said || put(key, { said });
+  backend.wordsTalk(w.lang, w.text, w.sentence).then(got, () => got([]));
+}
+
+export function useTalk(w: TalkAbout): Talk {
+  const key = keyOf(w);
+  const watch = useCallback(
+    (changed: () => void) => {
+      const all = watching.get(key) ?? new Set();
+      watching.set(key, all.add(changed));
+      return () => {
+        all.delete(changed);
+        if (all.size) return;
+        watching.delete(key);
+        // What couldn't be answered isn't waiting there next time.
+        if (talks.get(key)?.asking?.problem) put(key, { asking: null });
+      };
+    },
+    [key],
+  );
+  const talk = useSyncExternalStore(watch, () => talks.get(key) ?? NOTHING);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => read(w), [key]);
+  return talk;
+}
+
+/** Asks for the explanation (no `question`), or a question about the words. It goes on when the card is closed, and is
+ * there when the card is opened again. False when nothing is asked: an answer is still coming, or it's explained. */
+export function askAbout(w: TalkAbout, question: string | null): boolean {
+  const key = keyOf(w);
+  const now = talks.get(key);
+  if (!now?.said || (now.asking && !now.asking.problem) || (question === null && now.said.length > 0)) return false;
+  const asking = { question: question ?? "", text: "", problem: null };
+  put(key, { asking });
+  const onText = (piece: string) => {
+    asking.text += piece;
+    put(key, { asking: { ...asking } });
+  };
+  backend.aiExplain(w.lang, w.text, w.sentence, w.lookUp, question, onText).then(
+    (answer) => {
+      const said = talks.get(key)?.said ?? [];
+      put(key, { said: [...said, { question: question ?? "", answer }], asking: null });
+      if (said.length > 0) return;
+      waiting.get(key)?.forEach((f) => f(answer));
+      waiting.delete(key);
+    },
+    (e) => put(key, { asking: watching.has(key) ? { ...asking, problem: aiProblem(e) } : null }),
+  );
+  return true;
+}
+
+/** Calls back with the explanation, at once if it's here. */
+export function whenExplained(w: TalkAbout, tell: (explanation: string) => void) {
+  const key = keyOf(w);
+  const first = talks.get(key)?.said?.[0];
+  if (first) return tell(first.answer);
+  waiting.set(key, [...(waiting.get(key) ?? []), tell]);
+}
+
+let list: string[] = [];
 let loading: Promise<void> | null = null;
-const subscribers = new Set<(l: LookedUp[]) => void>();
+const subscribers = new Set<(l: string[]) => void>();
 
 function load(): Promise<void> {
-  loading ??= backend.getSetting(KEY).then(
-    (json) => {
-      try {
-        const kept: unknown = JSON.parse(json ?? "[]");
-        if (Array.isArray(kept)) list = kept.filter((l) => typeof l?.text === "string" && typeof l.lang === "string" && typeof l.answer === "string");
-      } catch {
-        // Unreadable: start again with an empty list.
-      }
-      for (const l of list) if (l.answer) explained.set(explainedKey(l.lang, "", l.text), l.answer);
-    },
+  loading ??= backend.lookups().then(
+    (l) => void (list = l),
     () => {},
   );
   return loading;
 }
 
-async function change(to: (l: LookedUp[]) => LookedUp[]) {
+async function change(to: (l: string[]) => string[], keep: () => Promise<void>) {
   await load();
-  list = to(list).slice(0, MOST);
+  list = to(list);
   subscribers.forEach((f) => f(list));
-  await backend.setSetting(KEY, JSON.stringify(list)).catch(() => {});
+  await keep().catch(() => {});
 }
 
-/** Looked up now: to the top of the list, with the answer it may already have. */
-export const remember = (text: string, lang: string) =>
-  change((l) => {
-    const was = l.find((x) => x.text === text);
-    return [was?.lang === lang ? was : { text, lang, answer: "" }, ...l.filter((x) => x.text !== text)];
-  });
+/** Looked up now: to the top of the list. */
+export const remember = (text: string) => change((l) => [text, ...l.filter((x) => x !== text)], () => backend.rememberLookup(text));
 
-export const keepAnswer = (text: string, lang: string, answer: string) => change((l) => l.map((x) => (x.text === text && x.lang === lang ? { text, lang, answer } : x)));
+/** The conversations go too, except those about words in My words. */
+export const clearLookups = () =>
+  change(
+    () => [],
+    async () => {
+      await backend.clearLookups();
+      // Read again when they're next needed. The one being answered goes on.
+      for (const [key, t] of talks) if (!t.asking && !watching.has(key)) talks.delete(key);
+    },
+  );
 
-export const clearLookups = () => {
-  // Those that have left the list too: a key without a sentence is from Look up.
-  for (const k of explained.keys()) if (k.split("|", 2)[1] === "") explained.delete(k);
-  return change(() => []);
-};
-
-/** Null until it is read. */
-export function useLookups(): LookedUp[] | null {
-  const [shown, setShown] = useState<LookedUp[] | null>(null);
+/** Newest first; null until it is read. */
+export function useLookups(): string[] | null {
+  const [shown, setShown] = useState<string[] | null>(null);
   useEffect(() => {
     let live = true;
     subscribers.add(setShown);
