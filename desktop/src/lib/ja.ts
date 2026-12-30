@@ -1217,7 +1217,7 @@ export const ja: Record<string, string> = {
   "Looked up before": "以前調べたもの",
   "Search words and chats": "単語や会話を検索",
   "Search what you looked up and the conversations": "調べた単語と会話を検索",
-  "Clear the whole list? The AI's answers to your questions go too, except for words in My words.": "リストをすべて消去しますか？AI が質問に答えた内容も消えます（マイ単語にある単語は残ります）。",
+  "Clear the whole list? The AI's answers to your questions go too, except for words in My words or in an episode.": "リストをすべて消去しますか？AI が質問に答えた内容も消えます（マイ単語にある単語と、エピソードで質問した単語は残ります）。",
   "Clear": "消去",
   "Look up a word": "単語を調べる",
   "Words from films, videos or books outside Eksigo go in with Look up.": "Eksigo の外の映画、動画、本で出会った単語は「調べる」から追加できます。",

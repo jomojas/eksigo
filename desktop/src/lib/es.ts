@@ -1217,7 +1217,7 @@ export const es: Record<string, string> = {
   "Looked up before": "Consultado antes",
   "Search words and chats": "Buscar palabras y chats",
   "Search what you looked up and the conversations": "Buscar en palabras y conversaciones",
-  "Clear the whole list? The AI's answers to your questions go too, except for words in My words.": "¿Borrar toda la lista? También se borran las respuestas de la IA a tus preguntas, salvo las de las palabras de Mis palabras.",
+  "Clear the whole list? The AI's answers to your questions go too, except for words in My words or in an episode.": "¿Borrar toda la lista? También se borran las respuestas de la IA a tus preguntas, salvo las de las palabras de Mis palabras o de un episodio.",
   "Clear": "Borrar",
   "Look up a word": "Consultar una palabra",
   "Words from films, videos or books outside Eksigo go in with Look up.": "Las palabras de películas, vídeos o libros fuera de Eksigo se añaden desde Consultar.",

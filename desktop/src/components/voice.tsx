@@ -179,6 +179,8 @@ export function useVoice({
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    // For the list of a Chinese, Japanese or Korean keyboard, in another field. WebKit says so only with 229.
+    if (e.isComposing || e.keyCode === 229) return;
     // Another field may still be writing its question down: a key is for the one being spoken in, and for one only.
     if (speaker && speaker !== me) return;
     e.stopImmediatePropagation();

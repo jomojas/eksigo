@@ -995,7 +995,10 @@ const EARLIER: usize = 8;
 /// Or, with `question`, the learner's own question about them. The answer is kept with the conversation.
 pub async fn explain(db: &Db, w: &Words<'_>, question: Option<&str>, on_text: OnText<'_>) -> Result<String, AiError> {
     let question = question.map(str::trim).filter(|q| !q.is_empty());
-    let said = lookups::talk(&db.conn(), w)?;
+    let (said, cleared) = {
+        let conn = db.conn();
+        (lookups::talk(&conn, w)?, lookups::cleared_times())
+    };
     // Explained already: not asked twice.
     if question.is_none() && let Some(first) = said.first() {
         return Ok(first.answer.clone());
@@ -1007,7 +1010,13 @@ pub async fn explain(db: &Db, w: &Words<'_>, question: Option<&str>, on_text: On
     };
     let answer = ask(db, &Ask { feature, lang: w.lang, turns: conversation(about, &said, question), part: None }, on_text).await?;
     let answer = answer.trim();
-    lookups::keep(&db.conn(), w, question.unwrap_or_default(), answer)?;
+    // The list can't be cleared between looking and keeping: both have the database to themselves.
+    let conn = db.conn();
+    let keep = if cleared == lookups::cleared_times() { lookups::keep } else { lookups::keep_late };
+    // It is here and paid for: shown also when it can't be kept (the disk is full), rather than asked for again.
+    if let Err(e) = keep(&conn, w, question.unwrap_or_default(), answer) {
+        eprintln!("couldn't keep the answer about words: {e:#}");
+    }
     Ok(answer.to_string())
 }
 

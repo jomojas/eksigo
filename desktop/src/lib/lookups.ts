@@ -18,6 +18,17 @@ const watching = new Map<string, Set<() => void>>();
 /** Told the explanation when it comes. */
 const waiting = new Map<string, ((explanation: string) => void)[]>();
 
+/** How often the list was cleared. */
+let cleared = 0;
+/** How many answers have come, for a page that shows conversations by other means (My words). */
+let answers = 0;
+const hearing = new Set<() => void>();
+const hear = (f: () => void) => {
+  hearing.add(f);
+  return () => void hearing.delete(f);
+};
+export const useAnswers = () => useSyncExternalStore(hear, () => answers);
+
 const keyOf = (w: TalkAbout) => JSON.stringify([w.lang, w.sentence, w.text]);
 
 function put(key: string, change: Partial<Talk>) {
@@ -32,6 +43,9 @@ function read(w: TalkAbout) {
   const got = (said: Exchange[]) => talks.get(key)?.said || put(key, { said });
   backend.wordsTalk(w.lang, w.text, w.sentence).then(got, () => got([]));
 }
+
+/** The list was cleared while an answer was on its way: what is left of the conversation. */
+const afterClearing = (w: TalkAbout) => backend.wordsTalk(w.lang, w.text, w.sentence).catch((): Exchange[] => []);
 
 export function useTalk(w: TalkAbout): Talk {
   const key = keyOf(w);
@@ -63,19 +77,37 @@ export function askAbout(w: TalkAbout, question: string | null): boolean {
   if (!now?.said || (now.asking && !now.asking.problem) || (question === null && now.said.length > 0)) return false;
   const asking = { question: question ?? "", text: "", problem: null };
   put(key, { asking });
+  const before = cleared;
+  // The words were looked up again after their conversation was cleared: explained anew, without the old question.
+  const startOver = () => {
+    put(key, { said: [], asking: null });
+    askAbout(w, null);
+  };
   const onText = (piece: string) => {
     asking.text += piece;
     put(key, { asking: { ...asking } });
   };
   backend.aiExplain(w.lang, w.text, w.sentence, w.lookUp, question, onText).then(
-    (answer) => {
-      const said = talks.get(key)?.said ?? [];
-      put(key, { said: [...said, { question: question ?? "", answer }], asking: null });
-      if (said.length > 0) return;
+    async (answer) => {
+      const now = { question: question ?? "", answer };
+      const said = cleared === before ? (talks.get(key)?.said ?? []) : await afterClearing(w);
+      // It may not have been kept: shown all the same while the card is open.
+      if (cleared === before) put(key, { said: [...said, now], asking: null });
+      else if (!watching.has(key)) talks.delete(key);
+      else if (said.length || question === null) put(key, { said: said.length ? said : [now], asking: null });
+      else startOver();
+      answers++;
+      hearing.forEach((f) => f());
+      if (question !== null) return;
       waiting.get(key)?.forEach((f) => f(answer));
       waiting.delete(key);
     },
-    (e) => put(key, { asking: watching.has(key) ? { ...asking, problem: aiProblem(e) } : null }),
+    async (e) => {
+      const said = cleared === before ? null : await afterClearing(w);
+      if (said && !watching.has(key)) talks.delete(key);
+      else if (said?.length === 0 && question !== null) startOver();
+      else put(key, { ...(said && { said }), asking: watching.has(key) ? { ...asking, problem: aiProblem(e) } : null });
+    },
   );
   return true;
 }
@@ -115,6 +147,7 @@ export const clearLookups = () =>
   change(
     () => [],
     async () => {
+      cleared++;
       await backend.clearLookups();
       // Read again when they're next needed. The one being answered goes on.
       for (const [key, t] of talks) if (!t.asking && !watching.has(key)) talks.delete(key);

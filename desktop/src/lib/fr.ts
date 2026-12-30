@@ -1217,7 +1217,7 @@ export const fr: Record<string, string> = {
   "Looked up before": "Déjà cherchés",
   "Search words and chats": "Mots et échanges",
   "Search what you looked up and the conversations": "Chercher dans les mots et les conversations",
-  "Clear the whole list? The AI's answers to your questions go too, except for words in My words.": "Effacer toute la liste ? Les réponses de l'IA à vos questions sont effacées aussi, sauf pour les mots de Mes mots.",
+  "Clear the whole list? The AI's answers to your questions go too, except for words in My words or in an episode.": "Effacer toute la liste ? Les réponses de l'IA à vos questions sont effacées aussi, sauf pour les mots de Mes mots ou d'un épisode.",
   "Clear": "Effacer",
   "Look up a word": "Chercher un mot",
   "Words from films, videos or books outside Eksigo go in with Look up.": "Les mots des films, vidéos ou livres hors d’Eksigo s’ajoutent avec Chercher un mot.",

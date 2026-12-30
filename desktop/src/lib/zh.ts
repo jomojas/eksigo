@@ -1308,7 +1308,7 @@ export const zh: Record<string, string> = {
   "Looked up before": "以前查过",
   "Search words and chats": "搜索单词和对话",
   "Search what you looked up and the conversations": "搜索查过的单词和对话",
-  "Clear the whole list? The AI's answers to your questions go too, except for words in My words.": "清空整个列表？AI 对你提问的回答也会一起删除，“我的单词”里的词除外。",
+  "Clear the whole list? The AI's answers to your questions go too, except for words in My words or in an episode.": "清空整个列表？AI 对你提问的回答也会一起删除，“我的单词”里的词和在单集里问过的词除外。",
   "Clear": "清空",
   "Look up a word": "查一个词",
   "Words from films, videos or books outside Eksigo go in with Look up.": "Eksigo 之外的电影、视频或书里的词，用“查词”加进来。",
