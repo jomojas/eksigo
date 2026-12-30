@@ -393,12 +393,13 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Downloads the real model and checks it: `cargo test -- --ignored downloads_the_model`.
+    /// Downloads the real model and checks it: `cargo test -- --ignored downloads_the_model`. Another one with
+    /// EKSIGO_TEST_MODEL_ID; stopped halfway, it goes on the next time with the same EKSIGO_TEST_DIR.
     #[tokio::test]
     #[ignore = "downloads 148 MB"]
     async fn downloads_the_model() {
-        let dir = std::env::temp_dir().join(format!("eksigo-model-dl-{}", std::process::id()));
-        let m = find(DEFAULT).unwrap();
+        let dir = std::env::var("EKSIGO_TEST_DIR").map_or_else(|_| std::env::temp_dir().join(format!("eksigo-model-dl-{}", std::process::id())), PathBuf::from);
+        let m = find(&std::env::var("EKSIGO_TEST_MODEL_ID").unwrap_or(DEFAULT.into())).unwrap();
         let reports = std::sync::Mutex::new(0);
         let t = std::time::Instant::now();
         let p = download(&dir, m, &AtomicBool::new(false), &|_| *reports.lock().unwrap() += 1).await.unwrap();
