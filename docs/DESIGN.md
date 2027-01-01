@@ -188,15 +188,17 @@ Checking a typed translation needs an LLM, so it can only come later, as an AI f
   2. **Each utterance's language is detected by itself,** and only English ones are transcribed, **word for word** with the same prompt as Speak, so mistakes stay in. Chinese ones are dropped, never transcribed as English: Whisper told the language is English translates Chinese speech into English, which would then be marked as the learner's English. An utterance that mixes both is kept only when it is mostly English.
   3. **Each piece's audio is deleted as soon as it is transcribed.** At most a few minutes of audio exist at any time. If the app quits first, what is left is transcribed at the next start, then deleted. On a slow computer the pieces queue and finish after Stop.
 - **After Stop,** a notification says *Conversation saved: 2 h 40 min, you spoke English for 48 min*, and the last piece is finished.
-- **Sent automatically:** the text then goes to the AI by itself, with no review step. Under about 30 seconds of English, nothing is sent and the conversation says *Too little English to review*. When the limit is reached or there is no connection, the text is kept and sent when it can be (*Waiting for the AI*). A long session goes in parts of about 20 minutes of English speech, answered as one feedback that names the most important points first. Never the audio.
+- **Sent automatically:** the text then goes to the AI by itself, with no review step. Under about 30 seconds of English, nothing is sent and the conversation says *Too little English to review*. When the limit is reached or there is no connection, the text is kept and sent when it can be (*Waiting for the AI*). Never the audio.
 - **Feedback**, in the learner's language with English kept in English, and the AI told it is casual speech: fillers, half sentences and *yeah, no, totally* are normal, not mistakes; and, as in Speak, verb and plural endings in the text may be wrong either way.
-  1. A short summary: how it went and the one thing to work on.
-  2. **Grammar mistakes**, each quoted with its minute in the conversation, corrected and explained in a line.
-  3. **More natural:** what a native speaker would say instead.
-  4. **Your habits:** patterns across the conversation (*"very" 14 times: try "really", "pretty", "super"*; *always "I think" to start*), with alternatives.
-  5. **Said better:** 3–5 of the learner's own sentences rewritten as a native speaker would say them.
+  1. A short summary: how it went, the one thing to work on, and what improved since last time.
+  2. **What you said, as an article (decided 2027-01-01).** Everything the learner said, sentence by sentence, and under **every** sentence its review: the whole sentence as a native speaker would say it (what changed in colour), then each mistake with its correction and a line on why, then why the new expression sounds more natural. A sentence with nothing to change says *Said well*. At first the AI picked some mistakes, expressions and sentences into lists; the owner wants to go through all they said, like a corrected essay.
+     - The sentences are numbered and go 30 at a time (or 450 words); each answer is kept and shown as it comes, so the page fills from the top, and after a limit it carries on where it stopped. One the AI leaves out is asked once more. Then one request looks at the whole for the summary and the habits.
+     - What the AI says is wrong is only marked when those words are really in the sentence.
+     - For Eksigo AI, the sentences are marked without the model's "thinking". Tested 2027-01-01 with 50 made-up sentences in four languages: as good to within a sentence or two, at a quarter of the cost and time. So every sentence costs about what the lists did, a cent or two per conversation.
+     - Conversations from before show what the AI picked then, under the sentences it belongs to, and offer **Review every sentence**.
+  3. **Your habits:** patterns across the conversation (*"very" 14 times: try "really", "pretty", "super"*; *always "I think" to start*), with alternatives. Counted by the app.
 
-  The corrections and expressions can be added to My words one at a time or all at once (*Add these N to My words*), so they sync to the phone and come back in review. There is no ▶ to hear oneself, since the audio is gone. *What you said* shows the whole text.
+  The expressions can be added to My words one at a time or all at once (*Add all N to My words*), with the better sentence as their example, so they sync to the phone and come back in review. There is no ▶ to hear oneself, since the audio is gone.
 - **Kept:** the text and the feedback, on the computer only (not synced), until the learner deletes the conversation. Each conversation's feedback is asked once; a later one says what improved since the last (*"at afternoon" is gone; "very" still 9 times*).
 - The minutes the learner spoke count towards the streak and Progress (kind `speaking`).
 - **Not in the first version:** telling the learner's voice from the other person's, the other app's sound, and the phone.
@@ -269,7 +271,7 @@ Checking a typed translation needs an LLM, so it can only come later, as an AI f
 | Word or phrase in context | Its meaning in this sentence, usage, examples, in the learner's language | ~$0.0005 |
 | Sentence explanation and translation | For a sentence still not understood after seeing the answer | ~$0.001 |
 | Speak | Parts by topic, expressions to use, feedback on each retelling (grammar, native expressions, a revised version) | a few cents per long episode + per attempt |
-| Real Talk | Feedback on the learner's own conversations: grammar, native expressions, habits, sentences said better | about a cent per conversation |
+| Real Talk | Every sentence of the learner's own conversations: mistakes, a better way to say it; habits | a cent or two per conversation |
 | Weekly report | Across sessions: what's improving, what to focus on | ~$0.005 |
 
 \*Rough figures at DeepSeek-class prices (2026-11-10). The server counts what each request really costs (section 6).

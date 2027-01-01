@@ -123,6 +123,10 @@ def test_what_the_ai_company_gets(client, on, company, tester):
     ask(client, tester, "why", lang="ko")
     assert company.asked[1]["response_format"] == {"type": "json_object"}
     assert "notes) in Korean" in company.asked[1]["messages"][0]["content"]
+    # Marking sentence by sentence is good enough without thinking, at a quarter of the cost.
+    ask(client, tester, "real-talk-lines")
+    assert company.asked[2]["thinking"] == {"type": "disabled"} and "reasoning_effort" not in company.asked[2]
+    assert "thinking" not in company.asked[1]
 
 
 def test_the_text_is_never_stored_or_logged(client, on, company, tester, caplog):

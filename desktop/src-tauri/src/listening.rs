@@ -197,7 +197,7 @@ pub fn models_ready(app: &AppHandle) -> bool {
 }
 
 /// The language the feedback is written in: the one word meanings are in (Settings), else the computer's.
-fn learner_language(db: &Db) -> String {
+pub fn learner_language(db: &Db) -> String {
     let chosen = db.get_setting("meanings").ok().flatten().unwrap_or_default();
     let code = if chosen.is_empty() { sys_locale::get_locale().unwrap_or_default() } else { chosen };
     code.split(['-', '_']).next().unwrap_or("en").to_ascii_lowercase()
@@ -631,7 +631,7 @@ pub async fn send_waiting(app: &AppHandle, starting: bool) {
     let ids = realtalk_feedback::to_send(&db.conn(), starting).unwrap_or_default();
     for id in ids {
         let lang = learner_language(&db);
-        let result = realtalk_feedback::send(&db, &app.state::<Sending>(), &lang, id).await;
+        let result = realtalk_feedback::send(&db, &app.state::<Sending>(), &lang, id, &|| changed(app)).await;
         let _ = app.emit("ai", ai::status(&db));
         changed(app);
         // The rest would be refused the same way.

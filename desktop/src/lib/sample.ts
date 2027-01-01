@@ -8,6 +8,7 @@ import type {
   RealTalkFeedback,
   RealTalkNow,
   RealTalkPage,
+  SaidLine,
   SaidWord,
   Heard,
   SyncStatus,
@@ -741,37 +742,57 @@ let rtConversations: Conversation[] = [
   { id: 0, startedAt: now() - 12 * 86_400, ms: 1_800_000, englishMs: 900_000, doneMs: 1_800_000, state: "done", title: "A film the other person liked", error: null },
 ];
 
-const rtSaid = [
-  { startMs: 64_000, endMs: 69_000, text: "Yesterday I go to the interview and it was very very long." },
-  { startMs: 312_000, endMs: 316_000, text: "I think we can meet at afternoon, if you are free." },
-  { startMs: 941_000, endMs: 948_000, text: "I think the weather is very nice, so I want to make a travel." },
-  { startMs: 1_820_000, endMs: 1_826_000, text: "I think they will give me the answer in two week." },
+const rtLine = (atMs: number, said: string, review: Partial<SaidLine> = {}): SaidLine => ({ atMs, said, reviewed: true, mistakes: [], better: "", note: "", phrase: "", ...review });
+const rtLines: SaidLine[] = [
+  rtLine(12_000, "Hey, how was your weekend?"),
+  rtLine(64_000, "Yesterday I ⟦go⟧ to the interview and it was very very long.", {
+    mistakes: [{ wrong: "go", right: "went", why: "It happened yesterday, so the past tense." }],
+    better: "I ⟦had⟧ the interview yesterday, and it ⟦went on forever⟧.",
+    note: "“Went on forever” is how people complain about something long.",
+    phrase: "went on forever",
+  }),
+  rtLine(71_000, "They ⟦ask⟧ me ⟦many question⟧ about my last job.", {
+    mistakes: [
+      { wrong: "ask", right: "asked", why: "You're telling what happened." },
+      { wrong: "many question", right: "many questions", why: "More than one, so the plural." },
+    ],
+    better: "They ⟦asked⟧ me ⟦a lot of questions⟧ about my last job.",
+    phrase: "a lot of questions",
+  }),
+  rtLine(79_000, "I was so nervous that I forgot what I wanted to say."),
+  rtLine(312_000, "I think we can meet ⟦at⟧ afternoon, if you are free.", {
+    mistakes: [{ wrong: "at", right: "in the", why: "Parts of the day take “in the”." }],
+    better: "We could ⟦meet up in the afternoon⟧, if you're free.",
+    note: "“Meet up” is what friends say.",
+    phrase: "meet up",
+  }),
+  rtLine(941_000, "I think the weather is very nice, so I want to ⟦make a travel⟧.", {
+    mistakes: [{ wrong: "make a travel", right: "take a trip", why: "“Travel” isn't one journey; “a trip” is." }],
+    better: "The weather's ⟦lovely⟧, so I want to ⟦take a trip⟧.",
+    phrase: "take a trip",
+  }),
+  rtLine(1_280_000, "Yeah, totally."),
+  rtLine(1_820_000, "I think they will give me the answer in two ⟦week⟧.", {
+    mistakes: [{ wrong: "week", right: "weeks", why: "More than one, so the plural." }],
+    better: "I should ⟦hear back⟧ in ⟦a couple of weeks⟧.",
+    note: "“Hear back” is the usual way to say that an answer comes.",
+    phrase: "hear back",
+  }),
 ];
+const rtUnread = (l: SaidLine) => rtLine(l.atMs, l.said.replace(/[⟦⟧]/g, ""), { reviewed: false });
 
 const rtFeedback: RealTalkFeedback = {
   title: "Weekend plans and a job interview",
   summary: "You kept the conversation going and explained the interview clearly. Most slips were in the past tense when you told a story.",
   focus: "Use the past tense when you tell what happened: “I went”, “they asked”.",
   sinceLast: "“Explain me” is gone. “Very” is still there, 9 times.",
-  grammar: [
-    { said: "Yesterday I ⟦go⟧ to the interview", fix: "Yesterday I ⟦went⟧ to the interview", why: "It happened yesterday, so the past tense.", phrase: "went to the interview", atMs: 64_000, sentence: "Yesterday I went to the interview and it was very very long." },
-    { said: "we can meet ⟦at⟧ afternoon", fix: "we can meet ⟦in the⟧ afternoon", why: "Parts of the day take “in the”.", phrase: "in the afternoon", atMs: 312_000, sentence: "I think we can meet in the afternoon, if you are free." },
-    { said: "in two ⟦week⟧", fix: "in two ⟦weeks⟧", why: "More than one, so the plural.", phrase: "in two weeks", atMs: 1_820_000, sentence: "I think they will give me the answer in two weeks." },
-  ],
-  natural: [
-    { said: "I want to ⟦make a travel⟧", fix: "I want to ⟦take a trip⟧", why: "A native speaker takes a trip.", phrase: "take a trip", atMs: 941_000, sentence: "I think the weather is very nice, so I want to take a trip." },
-    { said: "it was ⟦very very long⟧", fix: "it ⟦went on forever⟧", why: "How people complain about something long.", phrase: "went on forever", atMs: 64_000, sentence: "Yesterday I went to the interview and it went on forever." },
-  ],
   habits: [
     { word: "very", opener: false, count: 9, alternatives: ["really", "pretty", "super"], note: "" },
     { word: "I think", opener: true, count: 14, alternatives: ["I'd say", "To me", "Probably"], note: "You start most opinions this way." },
   ],
-  better: [
-    { said: "Yesterday I go to the interview and it was very very long.", better: "I had that interview yesterday, and it went on forever." },
-    { said: "I think we can meet at afternoon, if you are free.", better: "We could meet up in the afternoon, if you're free." },
-    { said: "I think they will give me the answer in two week.", better: "I should hear back in a couple of weeks." },
-  ],
 };
+/** The older conversation, before its button was pressed: only some sentences were picked. */
+let rtOldReviewed = false;
 
 function rtTick() {
   if (!rtNow) return;
@@ -842,12 +863,24 @@ export const realTalkSample = {
   conversation(id: number): ConversationDetail {
     const c = rtConversations.find((x) => x.id === id);
     if (!c) throw "That conversation isn't there any more.";
-    const feedback = c.state !== "done" ? null : id === 0 ? { ...rtFeedback, title: c.title, sinceLast: "", natural: rtFeedback.natural.slice(0, 1), grammar: [...rtFeedback.grammar, ...rtFeedback.grammar.slice(0, 2)] } : rtFeedback;
+    const feedback = c.state !== "done" ? null : id === 0 ? { ...rtFeedback, title: c.title, sinceLast: "" } : rtFeedback;
+    const lines =
+      id === 0 && !rtOldReviewed
+        ? rtLines.map((l, i) => (i === 1 || i === 5 ? { ...l, reviewed: false } : rtUnread(l)))
+        : c.state === "done"
+          ? rtLines
+          : c.state === "short"
+            ? [rtUnread(rtLines[0])]
+            : rtLines.map((l, i) => (c.state !== "processing" && i < 3 ? l : rtUnread(l)));
     const stuck = rtStuck() && c.state === "processing";
     const error = stuck ? "Part of the audio couldn't be saved yet. Free some space on this computer, then try again." : c.error;
-    return { ...c, error, feedback, utterances: c.state === "short" ? rtSaid.slice(0, 1) : rtSaid, audioLeft: c.state === "processing" || rtStuck() };
+    return { ...c, error, feedback, lines, audioLeft: c.state === "processing" || rtStuck() };
   },
   retryRealTalk() {
+    emit("conversations", null);
+  },
+  reviewConversation(id: number) {
+    rtOldReviewed = rtOldReviewed || id === 0;
     emit("conversations", null);
   },
   deleteConversation(id: number) {

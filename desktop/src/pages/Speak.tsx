@@ -1272,10 +1272,10 @@ function Check({
 // ---------- D25: the feedback
 
 /** Words with the ones in ⟦ ⟧ drawn as `kind`: struck out (what was said), underlined (the fix) or highlighted. */
-export function Marked({ text, kind }: { text: string; kind: "said" | "fix" | "hl" }) {
+export function Marked({ text, kind }: { text: string; kind: "said" | "fix" | "hl" | "wrong" }) {
   return (
     <>
-      {marks(text).map((m, i) => (m.marked ? kind === "said" ? <s key={i}>{m.text}</s> : kind === "fix" ? <u key={i}>{m.text}</u> : <span key={i} className="sp-hl">{m.text}</span> : <span key={i}>{m.text}</span>))}
+      {marks(text).map((m, i) => (m.marked ? kind === "said" ? <s key={i}>{m.text}</s> : kind === "fix" ? <u key={i}>{m.text}</u> : <span key={i} className={kind === "hl" ? "sp-hl" : "rt-wrong"}>{m.text}</span> : <span key={i}>{m.text}</span>))}
     </>
   );
 }

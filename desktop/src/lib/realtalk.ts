@@ -2,9 +2,9 @@
 // the feedback suggests to My words.
 
 import { useSyncExternalStore } from "react";
-import { backend, type RealTalkFix, type SavedWord } from "./backend";
+import { backend, type SaidLine, type SavedWord } from "./backend";
 import { t } from "./i18n";
-import { markedPart } from "./speak";
+import { markedPart, unmarked } from "./speak";
 
 /** Starts and stops listening from any app (listening.rs registers it). Shown with `Kbd`. */
 export const SHORTCUT = "Alt Shift Space";
@@ -62,10 +62,12 @@ export function trayLabels(): Record<string, string> {
   };
 }
 
-/** Adds a correction or a more natural expression to My words, with the learner's own sentence, put right, as its
- * example. The dictionary's meaning when it has one. */
-export async function saveSaid(lang: string, conversationId: number, f: RealTalkFix): Promise<SavedWord> {
-  const text = f.phrase || markedPart(f.fix);
+/** The words of a sentence's better version worth learning. */
+export const worthLearning = (l: SaidLine) => l.phrase || markedPart(l.better);
+
+/** Adds them to My words, with the better sentence as their example. The dictionary's meaning when it has one. */
+export async function saveSaid(lang: string, conversationId: number, l: SaidLine): Promise<SavedWord> {
+  const text = worthLearning(l);
   const found = await backend.lookup(lang, text).catch(() => null);
   const entry = found?.whole ? found.entry : null;
   return backend.addSaidWord({
@@ -73,8 +75,8 @@ export async function saveSaid(lang: string, conversationId: number, f: RealTalk
     headword: entry?.headword ?? "",
     ipa: entry?.ipa ?? "",
     meaning: entry?.meaning ?? "",
-    explanation: f.why,
+    explanation: [...l.mistakes.map((m) => m.why), l.note].filter(Boolean).join(" "),
     conversationId,
-    sentence: f.sentence,
+    sentence: unmarked(l.better),
   });
 }
