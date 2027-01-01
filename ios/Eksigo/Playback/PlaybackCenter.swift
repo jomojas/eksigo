@@ -607,4 +607,25 @@ nonisolated enum AudioSession {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
         queue.async { try? AVAudioSession.sharedInstance().setActive(true) }
     }
+
+    /// The microphone instead (Real Talk).
+    static func record() async throws {
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+            queue.async {
+                done.resume(with: Result {
+                    try AVAudioSession.sharedInstance().setCategory(.record, mode: .default)
+                    try AVAudioSession.sharedInstance().setActive(true)
+                })
+            }
+        }
+    }
+
+    /// Gives it back, unless something plays already.
+    static func endRecord() {
+        queue.async {
+            let session = AVAudioSession.sharedInstance()
+            guard session.category == .record else { return }
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
 }

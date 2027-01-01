@@ -3,6 +3,33 @@ import Foundation
 
 /// Made-up records, as if synced from the computer, to try the screens in the simulator (`-sample YES`).
 enum Sample {
+    /// Real Talk: one reviewed, one on its way, one waiting for the limit.
+    static var talks: [Talk] {
+        func line(_ id: Int, _ said: String, _ better: String = "", _ mistakes: [(String, String, String)] = [], note: String = "", phrase: String = "", reviewed: Bool = true) -> SaidLine {
+            SaidLine(id: id, at: Double(id) * 9, said: said, reviewed: reviewed, mistakes: mistakes.map { .init(wrong: $0.0, right: $0.1, why: $0.2) },
+                     better: better, note: note, phrase: phrase)
+        }
+        let lines = [
+            line(0, "So how was your week? Mine was a little crazy."),
+            line(1, "Yesterday I ⟦have⟧ the interview and it was very very long.", "I ⟦had⟧ the interview yesterday, and it ⟦went on forever⟧.",
+                 [("have", "had", "昨天的事，用过去时。")], note: "“went on forever” 形容一件事长得没完没了，比 very very long 更像口语。", phrase: "went on forever"),
+            line(2, "They ⟦ask⟧ me ⟦much question⟧ about my last job.", "They ⟦asked⟧ me ⟦a lot of questions⟧ about my last job.",
+                 [("ask", "asked", "过去时。"), ("much question", "a lot of questions", "question 可数，不用 much。")], phrase: "a lot of questions"),
+            line(3, "I think I did okay, but I'm not sure."),
+            line(4, "We can meet ⟦at afternoon⟧ if you have time.", "We could ⟦meet up in the afternoon⟧, if you're free.",
+                 [("at afternoon", "in the afternoon", "早上、下午、晚上用 in the。")], note: "朋友之间见面，常说 meet up。", phrase: "meet up"),
+            line(5, "I should have an answer in two weeks.", "I should ⟦hear back⟧ in ⟦a couple of weeks⟧.", note: "hear back 就是“收到回复”，面试后最常这么说。", phrase: "hear back"),
+        ]
+        let feedback = TalkFeedback(title: "Catching up after the interview", summary: "你讲得很清楚，朋友一听就懂。大部分错误都是说过去的事时用了现在时。",
+                                    focus: "讲昨天的事时，动词用过去时：had、asked、went。", sinceLast: "上次的 “at afternoon” 还在，再练一练。",
+                                    habits: [.init(word: "very", count: 9, alternatives: ["really", "pretty", "super"], note: "换着说，听起来更自然。"),
+                                             .init(word: "I think", opener: true, count: 6, alternatives: ["I guess", "I feel like"])])
+        let plain = lines.map { l in SaidLine(id: l.id, at: l.at, said: l.text) }
+        return [Talk(id: "1", startedAt: .now - 1200, seconds: 640, state: .asking, lines: Array(lines.prefix(3)) + plain.dropFirst(3)),
+                Talk(id: "2", startedAt: .now - 90_000, seconds: 1860, spoken: 700, state: .done, lines: lines, feedback: feedback),
+                Talk(id: "3", startedAt: .now - 200_000, seconds: 300, state: .asking, lines: plain, problem: ChatGPT.Problem.limit.message)]
+    }
+
     static func fill(_ store: RecordStore) {
         guard store.words.isEmpty else { return }
         let now = Int(Date.now.timeIntervalSince1970)

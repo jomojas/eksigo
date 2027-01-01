@@ -1,0 +1,47 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "NSMicrophoneUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Real Talk records a conversation when you press Record. It is turned into text on this iPhone, and then the recording is deleted."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Real Talk graba una conversación cuando pulsas Grabar. Se convierte en texto en este iPhone y luego se elimina la grabación."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Real Talk enregistre une conversation quand vous appuyez sur Enregistrer. Elle est mise en texte sur cet iPhone, puis l’enregistrement est supprimé."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リアルトークは、録音を押すと会話を録音します。このiPhone上で文字にした後、録音は削除されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "리얼 토크는 녹음을 누르면 대화를 녹음해요. 이 iPhone에서 텍스트로 바꾼 뒤 녹음은 삭제돼요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按下录音后，实战对话会录下对话，在这部 iPhone 上转成文字，然后删除录音。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
