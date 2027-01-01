@@ -83,6 +83,8 @@ pub struct Line {
     pub note: String,
     /// The few words of `better` worth learning, for My words.
     pub phrase: String,
+    /// What `phrase` means, for My words; empty in reviews from before 2027-01-01.
+    pub meaning: String,
     /// How much this helps the learner, for the order on the page: the AI's 1 to 10, and above that the ones it picked
     /// out of the whole conversation, the first of them highest.
     pub help: u32,
@@ -192,6 +194,7 @@ struct Answer {
     better: String,
     note: String,
     phrase: String,
+    meaning: String,
     help: serde_json::Value,
 }
 
@@ -226,8 +229,10 @@ fn review(line: &Line, a: Answer) -> Line {
     let better = if tokens(&plain(&a.better)) == tokens(&text) { String::new() } else { a.better.trim().to_string() };
     let changed = !better.is_empty();
     let better_words = plain(&better);
-    let phrase = Some(plain(&a.phrase))
-        .filter(|p| place(p, &better_words.split_whitespace().collect::<Vec<_>>()).is_some())
+    let given = Some(plain(&a.phrase)).filter(|p| place(p, &better_words.split_whitespace().collect::<Vec<_>>()).is_some());
+    // The meaning is of the AI's own phrase, not of what stands in for it.
+    let meaning = given.as_ref().map(|_| a.meaning.trim().to_string()).unwrap_or_default();
+    let phrase = given
         .or_else(|| better.split_once('⟦').and_then(|(_, r)| r.split_once('⟧')).map(|(p, _)| p.trim().to_string()))
         .unwrap_or_default();
     Line {
@@ -238,6 +243,7 @@ fn review(line: &Line, a: Answer) -> Line {
         better,
         note: if changed { a.note.trim().into() } else { String::new() },
         phrase,
+        meaning,
         help: a.help.as_f64().filter(|_| changed).unwrap_or(0.0).clamp(0.0, 10.0) as u32,
     }
 }
@@ -706,12 +712,13 @@ mod tests {
             better: "Yesterday I ⟦went⟧ to the interview, and he ⟦didn't ask many questions⟧.".into(),
             note: " n ".into(),
             phrase: "ask many questions".into(),
+            meaning: " 问很多问题 ".into(),
         };
         let l = review(&said, a);
         assert_eq!(l.said, "Yesterday I ⟦go⟧ to the interview, and ⟦he don't⟧ ask ⟦much question.⟧");
         assert_eq!(l.text(), said.said);
         assert_eq!(l.mistakes.len(), 3, "one never said and one that changes nothing are dropped");
-        assert_eq!((l.note.as_str(), l.phrase.as_str(), l.reviewed), ("n", "ask many questions", true));
+        assert_eq!((l.note.as_str(), l.phrase.as_str(), l.meaning.as_str(), l.reviewed), ("n", "ask many questions", "问很多问题", true));
 
         // Mistakes next to each other stay apart.
         let l = review(&line("I very like it"), Answer { mistakes: vec![mistake("I", "We"), mistake("very like", "really like")], ..Answer::default() });
@@ -721,8 +728,8 @@ mod tests {
         let l = review(&line("Yeah, totally."), Answer { better: "Yeah totally!".into(), note: "x".into(), phrase: "totally".into(), ..Answer::default() });
         assert_eq!((l.better.as_str(), l.note.as_str(), l.phrase.as_str(), l.reviewed), ("", "", "", true));
         // A phrase that isn't in it gives way to what changed.
-        let l = review(&line("It was very very long."), Answer { better: "It ⟦went on forever⟧.".into(), phrase: "take ages".into(), ..Answer::default() });
-        assert_eq!(l.phrase, "went on forever");
+        let l = review(&line("It was very very long."), Answer { better: "It ⟦went on forever⟧.".into(), phrase: "take ages".into(), meaning: "花很久".into(), ..Answer::default() });
+        assert_eq!((l.phrase.as_str(), l.meaning.as_str()), ("went on forever", ""));
     }
 
     #[test]

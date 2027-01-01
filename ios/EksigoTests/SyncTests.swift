@@ -48,10 +48,12 @@ struct SyncTests {
         let told = Told()
         func watch() { withObservationTracking { _ = s.word("hear back") } onChange: { MainActor.assumeIsolated { told.times += 1 } } }
         var line = SaidLine(id: 0, at: 0, said: "I get an answer.")
-        (line.better, line.phrase) = ("I ⟦hear back⟧.", "hear back")
+        (line.better, line.phrase, line.meaning, line.note) = ("I ⟦hear back⟧.", "hear back", "收到回复", "Used after an interview.")
+        line.mistakes = [.init(wrong: "get", right: "hear", why: "A verb.")]
         watch()
         s.saveSaid(line, of: Talk(id: "a", startedAt: .now))
         #expect(told.times == 1 && s.word("hear back")?.contexts.first?.sentence == "I hear back.")
+        #expect(s.word("hear back")?.meaning == "收到回复" && s.word("hear back")?.explanation == "A verb. Used after an interview.")
         watch()
         s.remove("word", "hear back")
         #expect(told.times == 2 && s.word("hear back") == nil)

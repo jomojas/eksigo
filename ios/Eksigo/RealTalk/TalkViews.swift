@@ -498,8 +498,8 @@ struct SentenceReview: View {
 }
 
 extension RecordStore {
-    /// Adds the words of a better sentence worth learning to Words, with that sentence as their example. The reasons
-    /// stand in for a meaning: there is no dictionary on the phone.
+    /// Adds the words of a better sentence worth learning to Words, with that sentence as their example, the AI's
+    /// meaning (there is no dictionary on the phone), and what was wrong as the explanation.
     func saveSaid(_ l: SaidLine, of t: Talk) {
         let now = Int(Date.now.timeIntervalSince1970)
         let context: [String: Any] = ["title": "Real Talk", "source": "Real Talk", "idx": l.id, "sentence": l.better.unmarked, "typed": "",
@@ -508,6 +508,7 @@ extension RecordStore {
         guard !key.isEmpty else { return }
         if json("word", key) != nil {
             update("word", key) { word in
+                if (word["meaning"] as? String ?? "").isEmpty { word["meaning"] = l.meaning ?? "" }
                 var all = word["contexts"] as? [[String: Any]] ?? []
                 guard !all.contains(where: { $0["sentence"] as? String == l.better.unmarked }) else { return }
                 all.append(context)
@@ -515,8 +516,8 @@ extension RecordStore {
             }
             return
         }
-        let meaning = l.note.isEmpty ? l.mistakes.map(\.why).filter { !$0.isEmpty }.joined(separator: "\n") : l.note
-        put("word", key, ["text": l.phrase, "headword": "", "ipa": "", "meaning": meaning, "note": "", "explanation": "", "card": NSNull(),
+        let why = (l.mistakes.map(\.why) + [l.note]).filter { !$0.isEmpty }.joined(separator: " ")
+        put("word", key, ["text": l.phrase, "headword": "", "ipa": "", "meaning": l.meaning ?? "", "note": "", "explanation": why, "card": NSNull(),
                           "dueAt": NSNull(), "level": "new", "addedAt": now, "contexts": [context]])
     }
 }
