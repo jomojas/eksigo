@@ -41,6 +41,59 @@ struct SyncTests {
         #expect(s.records(dirtyOnly: true).isEmpty)
     }
 
+    /// A screen asking for one word hears about it: the + in Real Talk turned into a tick only after leaving the page.
+    @Test func aWordSavedOrRemovedShowsAtOnce() throws {
+        final class Told { var times = 0 }
+        let s = try store()
+        let told = Told()
+        func watch() { withObservationTracking { _ = s.word("hear back") } onChange: { MainActor.assumeIsolated { told.times += 1 } } }
+        var line = SaidLine(id: 0, at: 0, said: "I get an answer.")
+        (line.better, line.phrase) = ("I ⟦hear back⟧.", "hear back")
+        watch()
+        s.saveSaid(line, of: Talk(id: "a", startedAt: .now))
+        #expect(told.times == 1 && s.word("hear back")?.contexts.first?.sentence == "I hear back.")
+        watch()
+        s.remove("word", "hear back")
+        #expect(told.times == 2 && s.word("hear back") == nil)
+    }
+
+    @Test func aRemovedWordGoesEverywhereAndCanBeSavedAgain() throws {
+        let s = try store()
+        let later = RecordStore.nowMs() + 60_000
+        try s.apply([SyncChange(kind: "word", key: "gist", changedAt: later, data: AnyJSON(["text": "gist", "meaning": "old"]))])
+        s.remove("word", "gist")
+        let gone = s.records(dirtyOnly: true)
+        #expect(s.words.isEmpty && gone.count == 1 && gone[0].removed && gone[0].changedAt > later, "newer than the copy it removes")
+        // An older copy from the computer doesn't bring it back.
+        try s.apply([SyncChange(kind: "word", key: "gist", changedAt: later, data: AnyJSON(["text": "gist"]))])
+        #expect(s.words.isEmpty)
+        // Saved again: a new word, sent as one.
+        s.put("word", "gist", ["text": "gist", "meaning": "new"])
+        #expect(s.words.map(\.meaning) == ["new"] && s.records(dirtyOnly: true).map(\.removed) == [false])
+        s.remove("word", "gist")
+        try s.sent(s.records(dirtyOnly: true).map { SyncChange(kind: $0.kind, key: $0.key, changedAt: $0.changedAt, deleted: true) })
+        #expect(s.isEmpty)
+        s.remove("word", "gist")
+        #expect(s.isEmpty)
+    }
+
+    /// The app up to 2.0.2 had `deleted` in its database; what it saved is still there after the update.
+    @Test func wordsSavedByTheAppBeforeAreKept() throws {
+        let file = URL.temporaryDirectory.appending(path: UUID().uuidString + ".store")
+        do {
+            let old = try ModelContainer(for: Schema([Subscription.self, EpisodeRecord.self, Before.SyncRecord.self]), configurations: ModelConfiguration(url: file))
+            old.mainContext.insert(Before.SyncRecord(kind: "word", key: "gist", data: Data(#"{"text":"gist","meaning":"m"}"#.utf8), changedAt: 5, dirty: true))
+            try old.mainContext.save()
+        }
+        let new = try ModelContainer(for: Schema(Store.schema), configurations: ModelConfiguration(url: file))
+        let s = RecordStore(context: new.mainContext, defaults: UserDefaults(suiteName: "sync-test-\(UUID())")!)
+        #expect(s.words.map(\.meaning) == ["m"] && s.records(dirtyOnly: true).map(\.changedAt) == [5])
+        s.remove("word", "gist")
+        // Also after the app is opened again.
+        let again = RecordStore(context: ModelContext(new), defaults: UserDefaults(suiteName: "sync-test-\(UUID())")!)
+        #expect(again.words.isEmpty && again.records(dirtyOnly: true).map(\.removed) == [true])
+    }
+
     @Test func anotherAccountKeepsOnlyThisPhonesListeningAndDays() throws {
         let s = try store()
         try s.apply([SyncChange(kind: "word", key: "gist", changedAt: 1, data: AnyJSON(["text": "gist"])),
@@ -258,5 +311,26 @@ struct AccountTests {
         #expect(Keychain.token == "new-session")
         account.forget(token: "new-session")
         #expect(Keychain.token == nil)
+    }
+}
+
+private enum Before {
+    @Model final class SyncRecord {
+        @Attribute(.unique) var id: String
+        var kind: String
+        var key: String
+        var data: Data
+        var changedAt: Int64
+        var dirty: Bool
+        var deleted = false
+
+        init(kind: String, key: String, data: Data, changedAt: Int64, dirty: Bool) {
+            id = Eksigo.SyncRecord.id(kind, key)
+            self.kind = kind
+            self.key = key
+            self.data = data
+            self.changedAt = changedAt
+            self.dirty = dirty
+        }
     }
 }

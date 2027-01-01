@@ -50,7 +50,7 @@ final class RecordStore {
         _ = version  // observed
         if let cache, cache.version == version { return cache.lists }
         var l = Lists()
-        for r in byId.values where !r.deleted {
+        for r in byId.values where !r.removed {
             switch r.kind {
             case "word": l.words.append(.from(data: r.data))
             case "review": l.reviews.append(.from(data: r.data))
@@ -79,7 +79,8 @@ final class RecordStore {
     var listens: [Listen] { lists.listens }
 
     func word(_ key: String) -> Word? {
-        guard let r = byId[SyncRecord.id("word", key)], !r.deleted else { return nil }
+        _ = version  // observed, so a word just saved or removed shows at once
+        guard let r = byId[SyncRecord.id("word", key)], !r.removed else { return nil }
         return .from(data: r.data)
     }
 
@@ -101,7 +102,7 @@ final class RecordStore {
             r.data = data
             r.changedAt = max(now, r.changedAt + 1)
             r.dirty = true
-            r.deleted = false
+            r.removed = false
         } else {
             let r = SyncRecord(kind: kind, key: key, data: data, changedAt: now, dirty: true)
             context.insert(r)
@@ -117,8 +118,17 @@ final class RecordStore {
         put(kind, key, json, soon: soon)
     }
 
+    /// Removes a record here and, with the next sync, on every device.
+    func remove(_ kind: String, _ key: String) {
+        guard let r = byId[SyncRecord.id(kind, key)], !r.removed else { return }
+        r.removed = true
+        r.changedAt = max(Self.nowMs(), r.changedAt + 1)
+        r.dirty = true
+        changed(soon: true)
+    }
+
     func json(_ kind: String, _ key: String) -> [String: Any]? {
-        guard let r = byId[SyncRecord.id(kind, key)], !r.deleted else { return nil }
+        guard let r = byId[SyncRecord.id(kind, key)], !r.removed else { return nil }
         return r.json
     }
 
@@ -187,7 +197,7 @@ final class RecordStore {
             // A word here and from elsewhere: the newer copy wins, and each keeps the other's sentences (DESIGN.md
             // section 7). The computer sends a word too large without its oldest sentences or with shortened texts;
             // what this phone has of them stays.
-            if let here, !here.deleted, !c.deleted, c.kind == "word", let theirs = c.data?.value as? [String: Any] {
+            if let here, !here.removed, !c.deleted, c.kind == "word", let theirs = c.data?.value as? [String: Any] {
                 let mine = here.json
                 if here.dirty && here.changedAt > c.changedAt {
                     let merged = Self.mergingSentences(mine, from: theirs)
@@ -217,7 +227,7 @@ final class RecordStore {
                 here.data = data
                 here.changedAt = c.changedAt
                 here.dirty = false
-                here.deleted = false
+                here.removed = false
             } else {
                 let r = SyncRecord(kind: c.kind, key: c.key, data: data, changedAt: c.changedAt, dirty: false)
                 context.insert(r)
@@ -283,7 +293,7 @@ final class RecordStore {
         for c in changes {
             let id = SyncRecord.id(c.kind, c.key)
             guard let r = byId[id], r.changedAt == c.changedAt else { continue }
-            if r.deleted {
+            if r.removed {
                 context.delete(r)
                 byId[id] = nil
             } else {
