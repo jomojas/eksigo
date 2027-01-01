@@ -110,6 +110,21 @@ pub fn split(words: &[Word]) -> Vec<Sentence> {
 /// What someone said in a conversation, a sentence at a time, for reading (Real Talk): unlike for dictation, sentences
 /// stay whole unless they run on for very long, and a pause to think doesn't end one.
 pub fn said(words: &[Word]) -> Vec<Vec<Word>> {
+    said_whole(words).into_iter().flat_map(|s| break_over(s, SAID_MAX_WORDS, i64::MAX)).collect()
+}
+
+/// How many of the sentences `said` makes of `words` stay as they are whatever is said next, when everything up to
+/// `heard_to` has been written down. The last one may still go on.
+pub fn said_for_good(words: &[Word], heard_to: i64) -> usize {
+    let mut whole = said_whole(words);
+    if words.last().is_some_and(|w| heard_to - w.end_ms < SAID_PAUSE_MS) {
+        whole.pop();
+    }
+    whole.into_iter().map(|s| break_over(s, SAID_MAX_WORDS, i64::MAX).len()).sum()
+}
+
+/// The sentences, however long.
+fn said_whole(words: &[Word]) -> Vec<Vec<Word>> {
     let mut out: Vec<Vec<Word>> = Vec::new();
     let mut current: Vec<Word> = Vec::new();
     for (i, w) in words.iter().enumerate() {
@@ -119,7 +134,7 @@ pub fn said(words: &[Word]) -> Vec<Vec<Word>> {
         // "Yeah." goes with what follows it.
         let full_stop = current.len() >= MIN_WORDS && ends_sentence(&w.text) && next.is_none_or(|n| starts_upper(&n.text));
         if pause || full_stop {
-            out.extend(break_over(std::mem::take(&mut current), SAID_MAX_WORDS, i64::MAX));
+            out.push(std::mem::take(&mut current));
         }
     }
     out

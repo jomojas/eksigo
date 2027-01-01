@@ -742,7 +742,7 @@ let rtConversations: Conversation[] = [
   { id: 0, startedAt: now() - 12 * 86_400, ms: 1_800_000, englishMs: 900_000, doneMs: 1_800_000, state: "done", title: "A film the other person liked", error: null },
 ];
 
-const rtLine = (atMs: number, said: string, review: Partial<SaidLine> = {}): SaidLine => ({ atMs, said, reviewed: true, mistakes: [], better: "", note: "", phrase: "", ...review });
+const rtLine = (atMs: number, said: string, review: Partial<SaidLine> = {}): SaidLine => ({ atMs, said, reviewed: true, mistakes: [], better: "", note: "", phrase: "", help: 0, ...review });
 const rtLines: SaidLine[] = [
   rtLine(12_000, "Hey, how was your weekend?"),
   rtLine(64_000, "Yesterday I ⟦go⟧ to the interview and it was very very long.", {
@@ -750,6 +750,7 @@ const rtLines: SaidLine[] = [
     better: "I ⟦had⟧ the interview yesterday, and it ⟦went on forever⟧.",
     note: "“Went on forever” is how people complain about something long.",
     phrase: "went on forever",
+    help: 25,
   }),
   rtLine(71_000, "They ⟦ask⟧ me ⟦many question⟧ about my last job.", {
     mistakes: [
@@ -758,6 +759,7 @@ const rtLines: SaidLine[] = [
     ],
     better: "They ⟦asked⟧ me ⟦a lot of questions⟧ about my last job.",
     phrase: "a lot of questions",
+    help: 22,
   }),
   rtLine(79_000, "I was so nervous that I forgot what I wanted to say."),
   rtLine(312_000, "I think we can meet ⟦at⟧ afternoon, if you are free.", {
@@ -765,11 +767,13 @@ const rtLines: SaidLine[] = [
     better: "We could ⟦meet up in the afternoon⟧, if you're free.",
     note: "“Meet up” is what friends say.",
     phrase: "meet up",
+    help: 21,
   }),
   rtLine(941_000, "I think the weather is very nice, so I want to ⟦make a travel⟧.", {
     mistakes: [{ wrong: "make a travel", right: "take a trip", why: "“Travel” isn't one journey; “a trip” is." }],
     better: "The weather's ⟦lovely⟧, so I want to ⟦take a trip⟧.",
     phrase: "take a trip",
+    help: 24,
   }),
   rtLine(1_280_000, "Yeah, totally."),
   rtLine(1_820_000, "I think they will give me the answer in two ⟦week⟧.", {
@@ -777,6 +781,7 @@ const rtLines: SaidLine[] = [
     better: "I should ⟦hear back⟧ in ⟦a couple of weeks⟧.",
     note: "“Hear back” is the usual way to say that an answer comes.",
     phrase: "hear back",
+    help: 23,
   }),
 ];
 const rtUnread = (l: SaidLine) => rtLine(l.atMs, l.said.replace(/[⟦⟧]/g, ""), { reviewed: false });
@@ -796,7 +801,7 @@ let rtOldReviewed = false;
 
 function rtTick() {
   if (!rtNow) return;
-  if (!rtNow.paused) rtNow = { ...rtNow, ms: rtNow.ms + 1000, englishMs: rtNow.englishMs + (rtNow.ms % 3000 === 0 ? 1000 : 0) };
+  if (!rtNow.paused) rtNow = { ...rtNow, ms: rtNow.ms + 1000, englishMs: rtNow.englishMs + (rtNow.ms % 3000 === 0 ? 1000 : 0), reviewed: Math.floor(rtNow.ms / 10_000) };
   emit("realtalk", rtNow);
 }
 
@@ -842,7 +847,7 @@ export const realTalkSample = {
     }, 350);
   },
   startListening() {
-    rtNow = { conversationId: 99, ms: 0, englishMs: 0, paused: false, silent: false };
+    rtNow = { conversationId: 99, ms: 0, englishMs: 0, reviewed: 0, paused: false, silent: false };
     rtTimer = window.setInterval(rtTick, 1000);
     emit("realtalk", rtNow);
   },

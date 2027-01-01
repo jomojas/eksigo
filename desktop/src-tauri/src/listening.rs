@@ -126,6 +126,8 @@ pub struct Now {
     pub ms: i64,
     /// English written down so far (it runs a piece behind).
     pub english_ms: i64,
+    /// Sentences the AI has been through already.
+    pub reviewed: usize,
     pub paused: bool,
     pub silent: bool,
 }
@@ -504,8 +506,10 @@ pub fn now(app: &AppHandle) -> Option<Now> {
         let s = c.status.lock().unwrap().clone();
         (c.id, s)
     };
-    let english_ms = realtalk::get(&app.state::<Db>().conn(), id).map_or(0, |c| c.english_ms);
-    Some(Now { conversation_id: id, ms: s.ms, english_ms, paused: s.paused, silent: s.silent })
+    let conn = app.state::<Db>();
+    let conn = conn.conn();
+    let english_ms = realtalk::get(&conn, id).map_or(0, |c| c.english_ms);
+    Some(Now { conversation_id: id, ms: s.ms, english_ms, reviewed: realtalk_feedback::reviewed_so_far(&conn, id), paused: s.paused, silent: s.silent })
 }
 
 /// Eksigo is quitting: what has been heard is saved, to be written down next time.
@@ -597,7 +601,11 @@ fn write_down(app: AppHandle, wake: mpsc::Receiver<()>) {
     loop {
         let db = app.state::<Db>();
         let Ok(data) = app.path().app_data_dir() else { return };
-        match realtalk::work_through(&db, &data, &mut backlog, &mut ear, &|| load_ear(&app), &|| changed(&app)) {
+        match realtalk::work_through(&db, &data, &mut backlog, &mut ear, &|| load_ear(&app), &|| {
+            changed(&app);
+            let a = app.clone();
+            tauri::async_runtime::spawn(async move { send_live(&a).await });
+        }) {
             Ok(done) if !done.is_empty() => {
                 // Time speaking counts towards the streak and Progress.
                 let _ = app.emit("activity", ());
@@ -623,6 +631,21 @@ fn write_down(app: AppHandle, wake: mpsc::Receiver<()>) {
 /// Try again, on a conversation that couldn't be made ready: a pass now rather than within the minute.
 pub fn retry(app: &AppHandle) {
     let _ = app.state::<Listening>().worker.send(());
+}
+
+/// Sends what has been written down of a conversation still going on. Whatever goes wrong is tried again later, and
+/// said once listening has stopped.
+async fn send_live(app: &AppHandle) {
+    let db = app.state::<Db>();
+    if ai::status(&db).using.is_none() {
+        return;
+    }
+    let ids = realtalk_feedback::live(&db.conn(), &app.state::<Sending>()).unwrap_or_default();
+    for id in ids {
+        if realtalk_feedback::send(&db, &app.state::<Sending>(), &learner_language(&db), id, &|| changed(app)).await.is_err() {
+            return;
+        }
+    }
 }
 
 /// Sends what is waiting for the AI. `starting`: also what was given up on until now.

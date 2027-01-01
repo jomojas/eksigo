@@ -62,6 +62,12 @@ export function trayLabels(): Record<string, string> {
   };
 }
 
+/** The sentences there is something to learn from, the most helpful first. */
+export const mostHelpfulFirst = (lines: SaidLine[]) =>
+  lines
+    .filter((l) => l.better || l.mistakes.length > 0)
+    .sort((a, b) => b.help - a.help || b.mistakes.length - a.mistakes.length || a.atMs - b.atMs);
+
 /** The words of a sentence's better version worth learning. */
 export const worthLearning = (l: SaidLine) => l.phrase || markedPart(l.better);
 

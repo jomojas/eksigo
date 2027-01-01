@@ -99,7 +99,7 @@ struct RealTalkView: View {
             VStack(alignment: .leading, spacing: 16) {
                 step("waveform", "Talk as you normally would", "With a friend, a colleague, or by yourself. Calls can't be recorded: iOS keeps the microphone for the call.")
                 step("text.alignleft", "It becomes an article", "Everything you said in English, sentence by sentence. The sound is turned into text on this phone, then deleted.")
-                step("checkmark.bubble", "Every sentence is reviewed", "Under each one: what was wrong, and how a native speaker would say it.")
+                step("checkmark.bubble", "Every sentence is reviewed", "While you're still talking. The most helpful corrections come first: what was wrong, and how a native speaker would say it.")
             }
             .card(padding: 18)
         }
@@ -161,7 +161,7 @@ private struct TalkRow: View {
     var body: some View {
         NavigationLink(value: Route.talk(talk.id)) {
             Row(title: talk.title, subtitle: "\(talk.when) · \(state)", chevron: true, leading: { EmptyView() }, trailing: {
-                if talks.working == talk.id { ProgressView().controlSize(.small) }
+                if talks.busy(talk.id) { ProgressView().controlSize(.small) }
             })
         }
         .buttonStyle(.plain)
@@ -218,6 +218,10 @@ struct RecordingView: View {
                     .multilineTextAlignment(.center).padding(.top, 16)
             }
             Spacer()
+            if let t = talks.current, !t.lines.isEmpty {
+                Text("Sentences: \(t.lines.count) · reviewed: \(t.reviewedCount)").font(Theme.text(15, .medium)).foregroundStyle(Theme.inkSubtle)
+                    .monospacedDigit().padding(.bottom, 10)
+            }
             Text("You can lock the phone: it keeps listening. It stops by itself after 3 hours.").font(Theme.text(14)).foregroundStyle(Theme.inkSubtle)
                 .multilineTextAlignment(.center).padding(.bottom, 20)
             HStack(spacing: 12) {
@@ -231,17 +235,22 @@ struct RecordingView: View {
         .padding(.horizontal, 24).padding(.bottom, 16)
         .canvas()
         .onChange(of: r.seconds) { levels = levels.dropFirst() + [r.level] }
-        .confirm("Discard this recording?", isPresented: $discarding, "Discard", message: "It is deleted and not reviewed.") { talks.discard() }
+        .confirm("Discard this recording?", isPresented: $discarding, "Discard", message: "Its sound and text are deleted.") { talks.discard() }
     }
 }
 
-/// One conversation: how it went, then everything the learner said as an article, each sentence with its review.
+/// One conversation: how it went, what to say better with the most helpful first, and, folded up, everything the learner
+/// said in the order they said it.
 struct TalkView: View {
     let id: String
     @Environment(TalkStore.self) private var talks
     @Environment(RecordStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var deleting = false
+    @State private var all = false
+    @State private var unfolded = false
+    /// So many corrections are shown at first, so what comes after them is in reach.
+    private static let shown = 20
 
     var body: some View {
         if let t = talks.talk(id) {
@@ -253,14 +262,21 @@ struct TalkView: View {
                     }
                     TalkProgress(talk: t)
                     if let f = t.feedback { summary(f, t) }
-                    if !t.lines.isEmpty {
-                        Text("What you said").font(Theme.display(22)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
-                        let next = t.state == .asking && talks.working == t.id ? t.lines.first { !$0.reviewed && !t.givenUp.contains($0.id) }?.id : nil
-                        ForEach(t.lines) { l in
-                            SentenceReview(line: l, reviewing: l.id == next, saved: saved(l)) { save(l, t) }
+                    let toLearn = t.toLearn
+                    if !toLearn.isEmpty {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("What to say better").font(Theme.display(22)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+                            Text("Most helpful first").font(Theme.text(14)).foregroundStyle(Theme.inkSubtle)
+                        }
+                        ForEach(all ? toLearn : Array(toLearn.prefix(Self.shown))) { l in
+                            SentenceReview(line: l, saved: saved(l)) { save(l, t) }
+                        }
+                        if !all, toLearn.count > Self.shown {
+                            Button("Show all \(toLearn.count)") { all = true }.buttonStyle(.eks(.secondary, small: true))
                         }
                     }
                     if let f = t.feedback, !f.habits.isEmpty { habits(f.habits) }
+                    if !t.lines.isEmpty { everything(t) }
                     if t.state != .writing {
                         Note("The sound was deleted once it was text. The text stays on this phone.")
                     }
@@ -280,6 +296,37 @@ struct TalkView: View {
             }
         } else {
             Color.clear.canvas()
+        }
+    }
+
+    /// Folded up: to read it again, or to look up what was said when.
+    private func everything(_ t: Talk) -> some View {
+        LazyVStack(alignment: .leading, spacing: 14) {
+            Button { unfolded.toggle() } label: {
+                HStack(spacing: 8) {
+                    Text("Everything you said").font(Theme.display(22)).foregroundStyle(Theme.ink)
+                    Text("\(t.lines.count)").font(Theme.text(15)).foregroundStyle(Theme.inkSubtle)
+                    Spacer()
+                    Image(systemName: "chevron.down").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.inkSubtle)
+                        .rotationEffect(.degrees(unfolded ? 180 : 0))
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityValue(L(unfolded ? "Open" : "Closed"))
+            if unfolded {
+                ForEach(t.lines) { l in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(Stats.clock(l.at)).font(Theme.mono(13, .regular)).foregroundStyle(Theme.inkSubtle).frame(minWidth: 46, alignment: .leading)
+                        Text(SentenceReview.said(l.said)).font(Theme.text(16)).lineSpacing(3).foregroundStyle(Theme.ink).textSelection(.enabled)
+                        if l.saidWell {
+                            Spacer(minLength: 0)
+                            Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.success).accessibilityLabel("Said well")
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -368,32 +415,24 @@ private struct TalkProgress: View {
     }
 
     private var done: Double {
-        if talk.state == .writing { return talks.working == talk.id ? talks.written : 0 }
+        if talk.state == .writing { return min(1, (talk.heardTo ?? 0) / max(1, talk.seconds)) }
         return Double(talk.reviewedCount) / Double(max(1, talk.lines.count))
     }
 }
 
-/// One sentence of the article, and under it what the AI says about it.
+/// One sentence to learn from, and under it what the AI says about it.
 struct SentenceReview: View {
     let line: SaidLine
-    var reviewing = false
     var saved = false
     var save: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(Self.said(line.said)).font(Theme.text(18)).lineSpacing(4).foregroundStyle(Theme.ink)
-            if reviewing {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Reviewing…").font(Theme.text(14)).foregroundStyle(Theme.inkSubtle)
-                }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Stats.clock(line.at)).font(Theme.mono(13, .regular)).foregroundStyle(Theme.inkSubtle)
+                Text(Self.said(line.said)).font(Theme.text(18)).lineSpacing(4).foregroundStyle(Theme.ink)
             }
-            if line.saidWell {
-                Label("Said well", systemImage: "checkmark").font(Theme.text(14, .medium)).foregroundStyle(Theme.success)
-            } else if line.reviewed {
-                review
-            }
+            review
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .textSelection(.enabled)
@@ -426,7 +465,7 @@ struct SentenceReview: View {
         .overlay(alignment: .leading) { Capsule().fill(Theme.primary.opacity(0.35)).frame(width: 3) }
     }
 
-    private static func said(_ text: String) -> AttributedString {
+    static func said(_ text: String) -> AttributedString {
         text.marks.reduce(into: AttributedString()) { out, part in
             var a = AttributedString(part.0)
             if part.1 {

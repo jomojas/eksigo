@@ -2869,7 +2869,7 @@ body.watch-full .statusbar {
   font-size: 13px;
   color: var(--ink-subtle);
 }
-/* What was said, as an article: under each sentence, its review. */
+/* The sentences with their corrections, and everything said, in an article's type. */
 .rt-article {
   display: flex;
   flex-direction: column;
@@ -2931,4 +2931,51 @@ body.watch-full .statusbar {
 }
 .rt-well {
   color: var(--semantic-success);
+}
+.rt-more {
+  align-self: flex-start;
+}
+.rt-order {
+  font-size: 12px;
+}
+.rt-all summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  list-style: none;
+  cursor: pointer;
+  font: 500 16px/1.3 var(--font-text);
+  color: var(--ink);
+}
+.rt-all summary::-webkit-details-marker {
+  display: none;
+}
+.rt-all summary::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin: 0 4px 0 2px;
+  flex-shrink: 0;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  rotate: -45deg;
+}
+.rt-all[open] summary::before {
+  rotate: 45deg;
+}
+.rt-all .rt-article {
+  gap: 8px;
+  padding-top: 8px;
+}
+.rt-all .rt-sentence:nth-child(n + 9) {
+  contain-intrinsic-size: auto none auto 26px;
+}
+.rt-all .rt-words {
+  font-size: 15px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rt-all summary::before {
+    transition: rotate 0.15s;
+  }
 }
