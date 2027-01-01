@@ -22,4 +22,17 @@ struct LanguageTests {
         #expect(L(1, "%lld word", "%lld words") == "1 word")
         #expect(L(2, "%lld word", "%lld words") == "2 words")
     }
+
+    /// What the code asks for has a translation in every language.
+    @Test func realTalkSpeaksEveryLanguage() {
+        defer { AppLanguage.chosen = .system }
+        for lang in [AppLanguage.chinese, .japanese, .korean, .french, .spanish] {
+            AppLanguage.chosen = lang
+            for p in [ChatGPT.Problem.notConnected, .limit, ChatGPT.problem(500, ""), ChatGPT.problem(403, "user_not_eligible")] {
+                #expect(L(p.message) != p.message)
+            }
+            let n = L("Reviewed so far: %lld of %lld sentences", 3, 40)
+            #expect(n.contains("3") && n.contains("40"))
+        }
+    }
 }

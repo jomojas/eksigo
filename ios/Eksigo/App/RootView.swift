@@ -1,12 +1,13 @@
 import SwiftUI
 
-/// The tabs (Listen, Library, Words, and Search on its own on the right), the mini player above them, and what opens
+/// The tabs (Listen, Library, Real Talk, Words, and Search on its own on the right), the mini player above them, and what opens
 /// over them: the player and the word practice. Me is the round button at the top of Listen. The Welcome page comes
 /// first, once.
 struct RootView: View {
     @Environment(AppUI.self) private var ui
     @Environment(PlaybackCenter.self) private var center
     @Environment(Transcripts.self) private var transcripts
+    @Environment(TalkStore.self) private var talks
 
     var body: some View {
         @Bindable var ui = ui
@@ -15,6 +16,7 @@ struct RootView: View {
                 TabView(selection: $ui.tab) {
                     Tab("Listen", systemImage: "headphones", value: AppUI.Tab.listen) { stack { ListenView() } }
                     Tab("Library", systemImage: "square.stack", value: AppUI.Tab.library) { stack { LibraryView() } }
+                    Tab("Real Talk", systemImage: "waveform", value: AppUI.Tab.talk) { stack { RealTalkView() } }
                     Tab("Words", systemImage: "text.book.closed", value: AppUI.Tab.words) { stack { WordsView() } }
                     Tab(value: AppUI.Tab.search, role: .search) { stack { SearchView() } }
                 }
@@ -24,6 +26,7 @@ struct RootView: View {
             }
         }
         .fullScreenCover(isPresented: $ui.showPlayer) { NowPlayingView() }
+        .fullScreenCover(isPresented: .init(get: { talks.recorder.id != nil }, set: { _ in })) { RecordingView() }
         // The transcript follows the episode playing; a streamed one downloads by itself on Wi-Fi, since only its own
         // file gives the right times.
         .task(id: TranscriptWatch(key: center.episode?.key,
@@ -98,6 +101,8 @@ enum Route: Hashable {
     case forLearners
     /// Apple's top shows, all or one topic (an Apple genre id).
     case topShows(Int?)
+    /// A conversation in Real Talk.
+    case talk(String)
 
     @ViewBuilder var view: some View {
         switch self {
@@ -112,6 +117,7 @@ enum Route: Hashable {
         case .upNext: UpNextView(asPage: true)
         case .forLearners: ForLearnersView()
         case .topShows(let genre): TopShowsView(genre: genre)
+        case .talk(let id): TalkView(id: id)
         }
     }
 }

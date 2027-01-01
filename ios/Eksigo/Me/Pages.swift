@@ -504,6 +504,7 @@ struct AccuracyLine: View {
 /// Settings (design P21).
 struct SettingsView: View {
     @Environment(AppSettings.self) private var settings
+    @Environment(TalkStore.self) private var talks
     @Environment(PlaybackCenter.self) private var center
 
     var body: some View {
@@ -524,6 +525,16 @@ struct SettingsView: View {
                         })
                     }
                     .buttonStyle(.plain)
+                }
+            }
+            if talks.chatGPT.connected {
+                Block("Real Talk") {
+                    RowGroup {
+                        Row("ChatGPT", subtitle: talks.chatGPT.email ?? L("Connected")) {
+                            Button("Disconnect") { Task { await talks.chatGPT.disconnect() } }.buttonStyle(.eks(.secondary, small: true))
+                        }
+                    }
+                    Note("Reviews what you say in Real Talk. It gets the text, never the sound.")
                 }
             }
             Block("General") {

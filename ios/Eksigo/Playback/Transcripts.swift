@@ -258,7 +258,7 @@ final class Transcripts {
 
     /// The words of a result, each with its time.
     @available(iOS 26.0, *)
-    nonisolated private static func words(_ text: AttributedString) -> [Transcript.Word] {
+    nonisolated static func words(_ text: AttributedString) -> [Transcript.Word] {
         var out: [Transcript.Word] = []
         for run in text.runs {
             guard let range = run[AttributeScopes.SpeechAttributes.TimeRangeAttribute.self] else { continue }
@@ -278,7 +278,7 @@ final class Transcripts {
     }
 
     @available(iOS 26.0, *)
-    nonisolated private static func englishLocale() async -> Locale? {
+    nonisolated static func englishLocale() async -> Locale? {
         let preferred = Locale(identifier: Locale.current.region?.identifier == "GB" ? "en-GB" : "en-US")
         return await SpeechTranscriber.supportedLocale(equivalentTo: preferred)
     }

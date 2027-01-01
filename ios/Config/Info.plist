@@ -10,6 +10,8 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Real Talk records a conversation when you press Record. It is turned into text on this iPhone, and then the recording is deleted.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

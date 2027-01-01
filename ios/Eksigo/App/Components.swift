@@ -534,6 +534,17 @@ struct CoverTile: View {
 }
 
 extension View {
+    /// The one pop-up that asks before something is deleted: a box in the middle of the screen, never the kind that
+    /// hangs on a button. The texts are short enough for a line each where they can be.
+    func confirm(_ title: String, isPresented: Binding<Bool>, _ button: String, message: String, perform: @escaping () -> Void) -> some View {
+        alert(L(title), isPresented: isPresented) {
+            Button("Cancel", role: .cancel) {}
+            Button(L(button), role: .destructive, action: perform)
+        } message: {
+            Text(L(message))
+        }
+    }
+
     /// A card that opens a page on a tap, and only a tap: a finger that drags (to scroll, or sideways) never opens
     /// it, unlike a NavigationLink, which on iOS 26 and later starts pushing under a sideways drag.
     func tapToOpen(_ open: Binding<Bool>) -> some View {

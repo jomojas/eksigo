@@ -136,7 +136,7 @@ final class Account {
     }
 }
 
-/// The session token, in the Keychain (this device only, readable after the first unlock so background requests work).
+/// The session token and ChatGPT's, in the Keychain (this device only, readable after the first unlock so background requests work).
 nonisolated enum Keychain {
     private static let service = "com.eksigo.app.session"
     private static let lock = NSLock()
@@ -146,26 +146,37 @@ nonisolated enum Keychain {
         get {
             lock.lock(); defer { lock.unlock() }
             if let cached { return cached }
-            var item: CFTypeRef?
-            let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                                        kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
-            let status = SecItemCopyMatching(query as CFDictionary, &item)
-            let value = status == errSecSuccess ? (item as? Data).flatMap { String(data: $0, encoding: .utf8) } : nil
+            let (value, sure) = find(service)
             // Only a definite answer is remembered: a read that fails (the keychain not ready yet at launch) is tried again.
-            if status == errSecSuccess || status == errSecItemNotFound { cached = .some(value) }
+            if sure { cached = .some(value) }
             return value
         }
         set {
             lock.lock(); defer { lock.unlock() }
-            let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
-            SecItemDelete(query as CFDictionary)
-            if let newValue {
-                var add = query
-                add[kSecValueData as String] = Data(newValue.utf8)
-                add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-                SecItemAdd(add as CFDictionary, nil)
-            }
+            write(service, newValue)
             cached = .some(newValue)
         }
+    }
+
+    static func read(_ service: String) -> String? { find(service).value }
+
+    private static func find(_ service: String) -> (value: String?, sure: Bool) {
+        var item: CFTypeRef?
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                    kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        let value = status == errSecSuccess ? (item as? Data).flatMap { String(data: $0, encoding: .utf8) } : nil
+        return (value, status == errSecSuccess || status == errSecItemNotFound)
+    }
+
+    /// nil removes it.
+    static func write(_ service: String, _ value: String?) {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
+        SecItemDelete(query as CFDictionary)
+        guard let value else { return }
+        var add = query
+        add[kSecValueData as String] = Data(value.utf8)
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(add as CFDictionary, nil)
     }
 }

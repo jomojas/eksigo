@@ -5,7 +5,7 @@ name: ios
 on:
   push:
     branches: [main]
-    paths: ["ios/**", ".github/workflows/ios.yml"]
+    paths: ["ios/**", "backend/app/prompts.json", ".github/workflows/ios.yml"]
   workflow_call:
 
 jobs:

@@ -12,6 +12,7 @@ struct EksigoApp: App {
     @State private var clips = ClipPlayer()
     @State private var transcripts = Transcripts()
     @State private var ui = AppUI()
+    @State private var talks: TalkStore
     @Environment(\.scenePhase) private var phase
 
     init() {
@@ -26,6 +27,16 @@ struct EksigoApp: App {
         let syncer = Syncer(store: store, account: account)
         let center = PlaybackCenter(settings: settings, store: store, context: container.mainContext)
         center.onPause = { [weak syncer] in syncer?.soon(after: 4) }
+        let talks = TalkStore(chatGPT: ChatGPT())
+        talks.onSpoken = { [weak store] seconds in
+            var left = seconds
+            while left > 0 {
+                store?.addSeconds(min(left, 500), kind: "speaking")
+                left -= 500
+            }
+            store?.flush()
+        }
+        _talks = State(initialValue: talks)
         _settings = State(initialValue: settings)
         _store = State(initialValue: store)
         _account = State(initialValue: account)
@@ -44,18 +55,27 @@ struct EksigoApp: App {
                 .environment(clips)
                 .environment(transcripts)
                 .environment(ui)
+                .environment(talks)
                 .tint(Theme.ink)
                 .preferredColorScheme(settings.appearance.scheme)
                 // A new language redraws every page (the texts worked out in code too), and dates follow it.
                 .environment(\.locale, AppLanguage.locale)
                 .id(settings.language)
-                .onAppear {
+                .onAppear { [clips, center, talks] in
                     clips.center = center
-                    center.onPlay = { [weak clips] in clips?.stop() }
+                    // The microphone and the speaker take turns.
+                    center.onPlay = { [weak clips, weak talks] in
+                        clips?.stop()
+                        talks?.recorder.pause()
+                    }
+                    talks.beforeRecording = { [weak clips, weak center] in
+                        clips?.stop()
+                        center?.pauseAll()
+                    }
                 }
                 .task { await syncer.every(minutes: 10) }
                 #if DEBUG
-                .task { await DebugLaunch.run(store: store, ui: ui) }
+                .task { await DebugLaunch.run(store: store, ui: ui, talks: talks) }
                 #endif
         }
         .modelContainer(container)
@@ -64,6 +84,7 @@ struct EksigoApp: App {
             case .active:
                 Task { await account.refresh() }
                 syncer.now()
+                talks.opened()
             case .background:
                 center.saveProgress()
                 store.flush()
@@ -88,7 +109,7 @@ final class AppUI {
         didSet { UserDefaults.standard.set(welcomed, forKey: "welcomed") }
     }
 
-    enum Tab: Hashable { case listen, library, words, search }
+    enum Tab: Hashable { case listen, library, talk, words, search }
 
     /// A short message at the bottom ("Added to Up Next · 4th"), with Undo when it can be taken back.
     struct Toast: Identifiable {
@@ -130,18 +151,21 @@ extension Int {
 
 #if DEBUG
 /// Simulator shortcuts: `-sample YES` fills the phone with made-up words and missed sentences, as if synced from the
-/// computer, to try the screens without an account; `-tab library|words|search` opens a tab; `-openPlayer YES` opens
+/// computer, to try the screens without an account; `-tab library|talk|words|search` opens a tab (`-openTalk 1|2|3` a conversation, `-noTalks YES` Real Talk before the first one, `-recording YES` while it listens); `-openPlayer YES` opens
 /// the player on the episode last played.
 enum DebugLaunch {
-    static func run(store: RecordStore, ui: AppUI) async {
+    static func run(store: RecordStore, ui: AppUI, talks: TalkStore) async {
         let d = UserDefaults.standard
         if d.bool(forKey: "sample") {
             ui.welcomed = true
             Sample.fill(store)
+            talks.fill(d.bool(forKey: "noTalks") ? [] : Sample.talks)
+            if d.bool(forKey: "recording") { talks.recorder.pretend() }
         }
         switch d.string(forKey: "tab") {
         case "library": ui.tab = .library
         case "words": ui.tab = .words
+        case "talk": ui.tab = .talk
         case "search": ui.tab = .search
         default: break
         }
