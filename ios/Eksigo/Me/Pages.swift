@@ -170,6 +170,9 @@ private struct WordCard: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     status
                 }
+                if let day = addedText(word) {
+                    Text(day).font(Theme.text(12)).foregroundStyle(Theme.inkSubtle).lineLimit(1).padding(.top, -5)
+                }
                 if let c = word.episodeContext {
                     SentenceBand(word: word, context: c)
                 }
@@ -245,6 +248,13 @@ func dueText(_ w: Word, now: Int = Int(Date.now.timeIntervalSince1970)) -> Strin
     return days < 60 ? L("in %lld days", days) : days < 365 ? L("in %lld mo", days / 30) : L("in %lld yr", days / 365)
 }
 
+/// "Added 1 Jan 2027": the day the word was saved, on this phone or the computer; always with its year.
+func addedText(_ w: Word) -> String? {
+    guard w.addedAt > 0 else { return nil }
+    return L("Added %@", Date(timeIntervalSince1970: TimeInterval(w.addedAt))
+        .formatted(Date.FormatStyle(locale: AppLanguage.locale).day().month(.abbreviated).year()))
+}
+
 /// A word (design P18): meaning, note, its sentences to play.
 struct WordView: View {
     let key: String
@@ -264,6 +274,7 @@ struct WordView: View {
                         Text(w.text).font(Theme.display(30)).tracking(-0.7).foregroundStyle(Theme.ink)
                         let sub = [w.ipa, w.headword.lowercased() != w.text.lowercased() ? w.headword : ""].filter { !$0.isEmpty }
                         if !sub.isEmpty { Text(sub.joined(separator: " · ")).font(Theme.mono(13)).foregroundStyle(Theme.inkSubtle) }
+                        if let day = addedText(w) { Text(day).font(Theme.text(13)).foregroundStyle(Theme.inkSubtle) }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     RoundButton(symbol: "speaker.wave.2", label: "Say the word", size: 44) { clips.say(w.text) }

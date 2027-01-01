@@ -413,6 +413,8 @@ export const ja: Record<string, string> = {
   "When you practise next": "次に練習するとき",
   "Not yet": "まだ",
   "Next practice": "次の練習",
+  "Added": "追加日",
+  "Added {when}": "{when} に追加",
   "Last practised": "最後の練習",
   "Heard in {n} sentence": "{n} 文で出会った",
   "Heard in {n} sentences": "{n} 文で出会った",

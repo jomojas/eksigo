@@ -20,6 +20,12 @@ export function shortDate(unix: number | null | undefined): string {
   return d.toLocaleDateString(locale(), { day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) });
 }
 
+/** "1 Jan 2027": the day something was added, always with its year. */
+export function addedDate(unix: number): string {
+  if (!unix) return "—";
+  return new Date(unix * 1000).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" });
+}
+
 /** "15 January", from the server's "2027-01-15T09:20:00Z". */
 export function dayMonth(iso: string): string {
   return new Date(iso).toLocaleDateString(locale(), { day: "numeric", month: "long" });

@@ -413,6 +413,8 @@ export const ko: Record<string, string> = {
   "When you practise next": "다음에 연습할 때",
   "Not yet": "아직",
   "Next practice": "다음 연습",
+  "Added": "추가한 날",
+  "Added {when}": "{when} 추가",
   "Last practised": "마지막 연습",
   "Heard in {n} sentence": "{n}개 문장에서 들음",
   "Heard in {n} sentences": "{n}개 문장에서 들음",
