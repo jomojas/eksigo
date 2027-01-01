@@ -452,6 +452,8 @@ export const zh: Record<string, string> = {
   "When you practise next": "下次练习时",
   "Not yet": "还没有",
   "Next practice": "下次练习",
+  "Added": "添加日期",
+  "Added {when}": "添加于 {when}",
   "Last practised": "上次练习",
   "Heard in {n} sentence": "出现在 {n} 个句子中",
   "Heard in {n} sentences": "出现在 {n} 个句子中",

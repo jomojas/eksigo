@@ -8,7 +8,7 @@ import { useNavigate } from "react-router";
 import { Icon } from "../components/Icon";
 import { Page } from "../components/Shell";
 import { backend, type Exchange, type Level, type SavedWord, type WordContext, type WordTalk } from "../lib/backend";
-import { clock, nextPractice, plural } from "../lib/format";
+import { addedDate, clock, nextPractice, plural } from "../lib/format";
 import { useAnswers } from "../lib/lookups";
 import { usePlayer } from "../lib/playback";
 import { firstLine, LEVELS, levelName, speak, usePracticeCounts, useWords } from "../lib/words";
@@ -111,7 +111,13 @@ export function Words() {
                     onClick={() => setSelectedId(w.id)}
                     onFocus={() => setSelectedId(w.id)}
                   >
-                    <b className="ell">{w.text}</b>
+                    <span style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0, padding: "7px 0" }}>
+                      <b className="ell">{w.text}</b>
+                      {w.addedAt > 0 && (
+                        // In the smallest window it takes two lines, so the year is never cut.
+                        <span style={{ fontSize: 12 }}>{t("Added {when}", { when: addedDate(w.addedAt) })}</span>
+                      )}
+                    </span>
                     <span className="ell">{w.note || firstLine(w.meaning) || "—"}</span>
                     <span>{levelName(w.level)}</span>
                     {/* A new word has no date yet: it comes up the next time the learner practises. */}
@@ -185,6 +191,9 @@ function Detail({ word: w }: { word: SavedWord }) {
         )}
       </div>
       <div>
+        <div className="prop">
+          {t("Added")}<b>{addedDate(w.addedAt)}</b>
+        </div>
         <div className="prop">
           {t("Level")}<b>{levelName(w.level)}</b>
         </div>

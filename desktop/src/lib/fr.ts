@@ -413,6 +413,8 @@ export const fr: Record<string, string> = {
   "When you practise next": "À votre prochain entraînement",
   "Not yet": "Pas encore",
   "Next practice": "Prochain entraînement",
+  "Added": "Ajouté le",
+  "Added {when}": "Ajouté le {when}",
   "Last practised": "Dernier entraînement",
   "Heard in {n} sentence": "Entendu dans {n} phrase",
   "Heard in {n} sentences": "Entendu dans {n} phrases",
