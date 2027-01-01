@@ -53,7 +53,7 @@ Free and open source. No account needed.
     </td>
     <td width="50%" valign="top">
       <img src="web/public/shots/en/realtalk.webp" alt="Real Talk: grammar feedback on a conversation">
-      <p><b>Real Talk</b> (uses AI)<br>Press one shortcut when you talk with people on your computer, and get feedback on the English you really speak.</p>
+      <p><b>Real Talk</b> (uses AI)<br>Press one shortcut when you talk with people on your computer. The AI reviews every sentence you say while you talk, and shows the most helpful ones first.</p>
     </td>
   </tr>
   <tr>
