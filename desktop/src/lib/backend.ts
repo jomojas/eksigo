@@ -431,6 +431,8 @@ export type SaidLine = {
   better: string;
   note: string;
   phrase: string;
+  /** What `phrase` means; empty in older reviews. */
+  meaning: string;
   /** How much its correction helps: higher is better (realtalk_feedback.rs). */
   help: number;
 };

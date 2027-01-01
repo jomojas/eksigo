@@ -27,6 +27,8 @@ nonisolated struct SaidLine: Codable, Equatable, Identifiable, Sendable {
     var note = ""
     /// The few words of `better` worth learning, for Words.
     var phrase = ""
+    /// What `phrase` means. Nil in one reviewed before the AI was asked for it.
+    var meaning: String?
     /// How much this helps the learner, for the order on the page: the AI's 1 to 10, and above that the ones it picked
     /// out of the whole conversation, the first of them highest. Nil in one reviewed before there was an order.
     var help: Int?
@@ -251,16 +253,16 @@ nonisolated enum TalkReview {
     private struct Answer: Decodable {
         let n: Int
         let mistakes: [SaidLine.Mistake]
-        let better, note, phrase: String
+        let better, note, phrase, meaning: String
         let help: Double
 
-        enum Key: CodingKey { case n, mistakes, better, note, phrase, help, wrong, right, why }
+        enum Key: CodingKey { case n, mistakes, better, note, phrase, meaning, help, wrong, right, why }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Key.self)
             n = (try? c.decode(Int.self, forKey: .n)) ?? 0
             let text = { (k: Key) in (try? c.decode(String.self, forKey: k)) ?? "" }
-            (better, note, phrase) = (text(.better), text(.note), text(.phrase))
+            (better, note, phrase, meaning) = (text(.better), text(.note), text(.phrase), text(.meaning))
             help = (try? c.decode(Double.self, forKey: .help)) ?? 0
             var all: [SaidLine.Mistake] = []
             if var list = try? c.nestedUnkeyedContainer(forKey: .mistakes) {
@@ -319,6 +321,8 @@ nonisolated enum TalkReview {
         let phrase = a.phrase.unmarked.trimmed
         let fits = place(phrase, in: out.better.unmarked.split(whereSeparator: \.isWhitespace).map(String.init)) != nil
         out.phrase = fits ? phrase : out.better.marks.first { $0.1 }?.0.trimmed ?? ""
+        // The meaning is of the AI's own phrase, not of what stands in for it.
+        out.meaning = fits ? a.meaning.trimmed : ""
         return out
     }
 

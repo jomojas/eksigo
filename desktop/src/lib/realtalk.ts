@@ -71,7 +71,8 @@ export const mostHelpfulFirst = (lines: SaidLine[]) =>
 /** The words of a sentence's better version worth learning. */
 export const worthLearning = (l: SaidLine) => l.phrase || markedPart(l.better);
 
-/** Adds them to My words, with the better sentence as their example. The dictionary's meaning when it has one. */
+/** Adds them to My words, with the better sentence as their example. The dictionary's meaning when it has one,
+ * else the AI's. */
 export async function saveSaid(lang: string, conversationId: number, l: SaidLine): Promise<SavedWord> {
   const text = worthLearning(l);
   const found = await backend.lookup(lang, text).catch(() => null);
@@ -80,7 +81,7 @@ export async function saveSaid(lang: string, conversationId: number, l: SaidLine
     text,
     headword: entry?.headword ?? "",
     ipa: entry?.ipa ?? "",
-    meaning: entry?.meaning ?? "",
+    meaning: entry?.meaning || (l.phrase ? l.meaning : ""),
     explanation: [...l.mistakes.map((m) => m.why), l.note].filter(Boolean).join(" "),
     conversationId,
     sentence: unmarked(l.better),

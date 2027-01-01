@@ -188,6 +188,7 @@ pub fn add_said(conn: &Connection, w: &SaidWord) -> Result<SavedWord> {
     conn.execute(
         "INSERT INTO saved_words (text, headword, ipa, meaning, note, explanation, added_at, updated_at) VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?6)
          ON CONFLICT (text) DO UPDATE SET updated_at = excluded.updated_at,
+           meaning = CASE WHEN saved_words.meaning = '' THEN excluded.meaning ELSE saved_words.meaning END,
            explanation = CASE WHEN saved_words.explanation = '' THEN excluded.explanation ELSE saved_words.explanation END",
         params![text, w.headword, w.ipa, w.meaning, w.explanation.trim(), t],
     )?;
@@ -331,9 +332,9 @@ pub fn get(conn: &Connection, id: i64) -> Result<SavedWord> {
     Ok(w)
 }
 
-/// Every saved word, newest first.
+/// Every saved word, the last added first, as on the phone.
 pub fn list(conn: &Connection) -> Result<Vec<SavedWord>> {
-    let ids: Vec<i64> = conn.prepare("SELECT id FROM saved_words ORDER BY updated_at DESC, id DESC")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    let ids: Vec<i64> = conn.prepare("SELECT id FROM saved_words ORDER BY added_at DESC, id DESC")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
     ids.into_iter().map(|id| get(conn, id)).collect()
 }
 
@@ -419,6 +420,14 @@ mod tests {
         let ctx = &again.contexts[0];
         assert_eq!((ctx.item_id, ctx.idx, ctx.from_ai, ctx.real_talk, ctx.path.as_deref()), (None, 7, true, true, None));
         assert_eq!(w.text, "in the afternoon");
+        // One saved without a meaning gets it when it is added again, and then keeps it.
+        for (meaning, kept) in [("下午", "下午"), ("在下午", "下午")] {
+            assert_eq!(add_said(&c, &SaidWord { meaning: meaning.into(), ..said.clone() }).unwrap().meaning, kept);
+        }
+        // The list goes by the day they were added, not by the last change.
+        let later = add_said(&c, &SaidWord { text: "hear back".into(), ..said.clone() }).unwrap();
+        c.execute("UPDATE saved_words SET added_at = added_at - 86400, updated_at = updated_at + 60 WHERE id = ?1", [w.id]).unwrap();
+        assert_eq!(list(&c).unwrap().iter().map(|x| x.id).collect::<Vec<_>>(), [later.id, w.id]);
         assert!(add_said(&c, &SaidWord { text: " ".into(), ..said }).is_err());
     }
 

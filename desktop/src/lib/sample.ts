@@ -742,7 +742,7 @@ let rtConversations: Conversation[] = [
   { id: 0, startedAt: now() - 12 * 86_400, ms: 1_800_000, englishMs: 900_000, doneMs: 1_800_000, state: "done", title: "A film the other person liked", error: null },
 ];
 
-const rtLine = (atMs: number, said: string, review: Partial<SaidLine> = {}): SaidLine => ({ atMs, said, reviewed: true, mistakes: [], better: "", note: "", phrase: "", help: 0, ...review });
+const rtLine = (atMs: number, said: string, review: Partial<SaidLine> = {}): SaidLine => ({ atMs, said, reviewed: true, mistakes: [], better: "", note: "", phrase: "", meaning: "", help: 0, ...review });
 const rtLines: SaidLine[] = [
   rtLine(12_000, "Hey, how was your weekend?"),
   rtLine(64_000, "Yesterday I ⟦go⟧ to the interview and it was very very long.", {
@@ -750,6 +750,7 @@ const rtLines: SaidLine[] = [
     better: "I ⟦had⟧ the interview yesterday, and it ⟦went on forever⟧.",
     note: "“Went on forever” is how people complain about something long.",
     phrase: "went on forever",
+    meaning: "took far too long",
     help: 25,
   }),
   rtLine(71_000, "They ⟦ask⟧ me ⟦many question⟧ about my last job.", {
@@ -759,6 +760,7 @@ const rtLines: SaidLine[] = [
     ],
     better: "They ⟦asked⟧ me ⟦a lot of questions⟧ about my last job.",
     phrase: "a lot of questions",
+    meaning: "many questions",
     help: 22,
   }),
   rtLine(79_000, "I was so nervous that I forgot what I wanted to say."),
@@ -767,12 +769,14 @@ const rtLines: SaidLine[] = [
     better: "We could ⟦meet up in the afternoon⟧, if you're free.",
     note: "“Meet up” is what friends say.",
     phrase: "meet up",
+    meaning: "to see someone by arrangement",
     help: 21,
   }),
   rtLine(941_000, "I think the weather is very nice, so I want to ⟦make a travel⟧.", {
     mistakes: [{ wrong: "make a travel", right: "take a trip", why: "“Travel” isn't one journey; “a trip” is." }],
     better: "The weather's ⟦lovely⟧, so I want to ⟦take a trip⟧.",
     phrase: "take a trip",
+    meaning: "to travel somewhere and come back",
     help: 24,
   }),
   rtLine(1_280_000, "Yeah, totally."),
@@ -781,6 +785,7 @@ const rtLines: SaidLine[] = [
     better: "I should ⟦hear back⟧ in ⟦a couple of weeks⟧.",
     note: "“Hear back” is the usual way to say that an answer comes.",
     phrase: "hear back",
+    meaning: "to get an answer",
     help: 23,
   }),
 ];
@@ -1612,7 +1617,7 @@ export const sample = {
     emit("words", null);
     return { ...saved };
   },
-  words: (): SavedWord[] => savedWords.map((w) => ({ ...w })),
+  words: (): SavedWord[] => savedWords.map((w) => ({ ...w })).sort((a, b) => b.addedAt - a.addedAt),
   wordSaved: (text: string): number | null => savedWords.find((x) => x.text.toLowerCase() === text.trim().toLowerCase())?.id ?? null,
   setWordNote(id: number, note: string) {
     const w = savedWords.find((x) => x.id === id);

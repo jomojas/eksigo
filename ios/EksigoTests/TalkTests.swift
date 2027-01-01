@@ -35,11 +35,11 @@ struct TalkTests {
         let answer = #"""
         Here: {"sentences": [{"n": 1, "mistakes": [{"wrong": "go", "right": "went", "why": "w"}, {"wrong": "he DON’T", "right": "he didn't", "why": "w"},
           {"wrong": "much question", "right": "many questions"}, {"wrong": "never said", "right": "x"}, {"wrong": "the interview", "right": "The interview."}],
-          "better": "Yesterday I ⟦went⟧ to the interview, and he ⟦didn't ask many questions⟧.", "note": " n ", "phrase": "ask many questions"}]}
+          "better": "Yesterday I ⟦went⟧ to the interview, and he ⟦didn't ask many questions⟧.", "note": " n ", "phrase": "ask many questions", "meaning": " 问很多问题 "}]}
         """#
         let l = try TalkReview.takeIn(said, [0], answer)[0]
         #expect(l.said == "Yesterday I ⟦go⟧ to the interview, and ⟦he don't⟧ ask ⟦much question.⟧")
-        #expect(l.text == said[0].said && l.mistakes.count == 3 && l.note == "n" && l.phrase == "ask many questions" && l.reviewed)
+        #expect(l.text == said[0].said && l.mistakes.count == 3 && l.note == "n" && l.phrase == "ask many questions" && l.meaning == "问很多问题" && l.reviewed)
         #expect(l.better.marks.map(\.0) == ["Yesterday I ", "went", " to the interview, and he ", "didn't ask many questions", "."])
     }
 
@@ -47,11 +47,14 @@ struct TalkTests {
         let said = TalkReview.article(words("I very like it. Yeah it was totally. It was very very long.")).lines
         let lines = try TalkReview.takeIn(said, [0, 1, 2], #"""
         {"sentences": [{"n": 1, "mistakes": [{"wrong": "I", "right": "We"}, {"wrong": "very like", "right": "really like"}]},
-          {"n": 2, "better": "Yeah, it was totally!", "note": "x", "phrase": "totally"}, {"n": 3, "better": "It ⟦went on forever⟧.", "phrase": "take ages"}]}
+          {"n": 2, "better": "Yeah, it was totally!", "note": "x", "phrase": "totally"}, {"n": 3, "better": "It ⟦went on forever⟧.", "phrase": "take ages", "meaning": "花很久"}]}
         """#)
         #expect(lines[0].said == "⟦I⟧ ⟦very like⟧ it.")
         #expect(lines[1].saidWell && lines[1].note.isEmpty && lines[1].phrase.isEmpty)
-        #expect(lines[2].phrase == "went on forever" && !lines[2].saidWell)
+        #expect(lines[2].phrase == "went on forever" && lines[2].meaning == "" && !lines[2].saidWell, "a meaning of other words isn't its meaning")
+        // One kept from before the AI was asked for the meaning.
+        let old = try JSONDecoder().decode(SaidLine.self, from: Data(#"{"id": 0, "at": 1, "said": "a", "reviewed": true, "mistakes": [], "better": "b", "note": "", "phrase": "b"}"#.utf8))
+        #expect(old.meaning == nil && old.phrase == "b")
     }
 
     @Test func answersGoToTheirSentencesAndEmptyOnesAreRejected() throws {

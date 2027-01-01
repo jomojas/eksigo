@@ -5,20 +5,20 @@ import Foundation
 enum Sample {
     /// Real Talk: one reviewed, one on its way, one waiting for the limit.
     static var talks: [Talk] {
-        func line(_ id: Int, _ said: String, _ better: String = "", _ mistakes: [(String, String, String)] = [], note: String = "", phrase: String = "", help: Int? = nil, reviewed: Bool = true) -> SaidLine {
+        func line(_ id: Int, _ said: String, _ better: String = "", _ mistakes: [(String, String, String)] = [], note: String = "", phrase: String = "", meaning: String? = nil, help: Int? = nil, reviewed: Bool = true) -> SaidLine {
             SaidLine(id: id, at: Double(id) * 9, said: said, reviewed: reviewed, mistakes: mistakes.map { .init(wrong: $0.0, right: $0.1, why: $0.2) },
-                     better: better, note: note, phrase: phrase, help: help)
+                     better: better, note: note, phrase: phrase, meaning: meaning, help: help)
         }
         let lines = [
             line(0, "So how was your week? Mine was a little crazy."),
             line(1, "Yesterday I ⟦have⟧ the interview and it was very very long.", "I ⟦had⟧ the interview yesterday, and it ⟦went on forever⟧.",
-                 [("have", "had", "昨天的事，用过去时。")], note: "“went on forever” 形容一件事长得没完没了，比 very very long 更像口语。", phrase: "went on forever", help: 14),
+                 [("have", "had", "昨天的事，用过去时。")], note: "“went on forever” 形容一件事长得没完没了，比 very very long 更像口语。", phrase: "went on forever", meaning: "没完没了，拖了很久", help: 14),
             line(2, "They ⟦ask⟧ me ⟦much question⟧ about my last job.", "They ⟦asked⟧ me ⟦a lot of questions⟧ about my last job.",
-                 [("ask", "asked", "过去时。"), ("much question", "a lot of questions", "question 可数，不用 much。")], phrase: "a lot of questions", help: 11),
+                 [("ask", "asked", "过去时。"), ("much question", "a lot of questions", "question 可数，不用 much。")], phrase: "a lot of questions", meaning: "很多问题", help: 11),
             line(3, "I think I did okay, but I'm not sure."),
             line(4, "We can meet ⟦at afternoon⟧ if you have time.", "We could ⟦meet up in the afternoon⟧, if you're free.",
-                 [("at afternoon", "in the afternoon", "早上、下午、晚上用 in the。")], note: "朋友之间见面，常说 meet up。", phrase: "meet up", help: 13),
-            line(5, "I should have an answer in two weeks.", "I should ⟦hear back⟧ in ⟦a couple of weeks⟧.", note: "hear back 就是“收到回复”，面试后最常这么说。", phrase: "hear back", help: 12),
+                 [("at afternoon", "in the afternoon", "早上、下午、晚上用 in the。")], note: "朋友之间见面，常说 meet up。", phrase: "meet up", meaning: "约着见面", help: 13),
+            line(5, "I should have an answer in two weeks.", "I should ⟦hear back⟧ in ⟦a couple of weeks⟧.", note: "hear back 就是“收到回复”，面试后最常这么说。", phrase: "hear back", meaning: "收到回复", help: 12),
         ]
         let feedback = TalkFeedback(title: "Catching up after the interview", summary: "你讲得很清楚，朋友一听就懂。大部分错误都是说过去的事时用了现在时。",
                                     focus: "讲昨天的事时，动词用过去时：had、asked、went。", sinceLast: "上次的 “at afternoon” 还在，再练一练。",
