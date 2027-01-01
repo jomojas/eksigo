@@ -116,11 +116,11 @@ final class Syncer {
 
     /// One answer of the server: what it took is no longer dirty, what came is kept here, and only then does the
     /// cursor move on. When it couldn't be kept, the cursor stays and the same changes come again next time.
-    static func take(_ answer: API.SyncAnswer, for part: [SyncChange], into store: RecordStore, defaults: UserDefaults) throws {
+    static func take(_ answer: API.SyncAnswer, for part: [SyncChange], into store: RecordStore, defaults: UserDefaults, joining: Bool = false) throws {
         do {
             let came = Set(answer.changes.map { SyncRecord.id($0.kind, $0.key) })
             try store.sent(part.filter { !came.contains(SyncRecord.id($0.kind, $0.key)) })
-            try store.apply(answer.changes)
+            try store.apply(answer.changes, joining: joining)
         } catch {
             throw SaveFailed()
         }
@@ -131,8 +131,28 @@ final class Syncer {
         guard let token = account.token, let user = account.user else { return }
         state = .syncing
         do {
-            // Another account than last time: start over with it.
-            if defaults.object(forKey: "sync.account") as? Int != user.id {
+            let before = defaults.object(forKey: "sync.account") as? Int
+            if before == nil {
+                // The first account on this phone: what is here (words from Real Talk) is added to it. What the account
+                // has comes first, so a word it knows already keeps its progress. From the start each time, until all
+                // of it is here.
+                if let other = defaults.object(forKey: "sync.joining") as? Int, other != user.id {
+                    // Broken off with another account, whose words may be here already.
+                    do { try store.startOver() } catch { throw SaveFailed() }
+                }
+                defaults.set(user.id, forKey: "sync.joining")
+                var since: Int64 = 0
+                while true {
+                    let answer = try await API.shared.sync(token: token, since: since, changes: [])
+                    guard account.token == token else { return }
+                    try Self.take(answer, for: [], into: store, defaults: defaults, joining: true)
+                    since = answer.cursor
+                    if !answer.more { break }
+                }
+                defaults.set(user.id, forKey: "sync.account")
+                defaults.removeObject(forKey: "sync.joining")
+            } else if before != user.id {
+                // Another account than last time: start over with it.
                 do { try store.startOver() } catch { throw SaveFailed() }
                 defaults.removeObject(forKey: Self.cursorKey)
                 defaults.removeObject(forKey: "sync.last")

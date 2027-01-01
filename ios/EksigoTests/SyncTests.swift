@@ -152,6 +152,46 @@ struct SyncTests {
         #expect(back == change)
     }
 
+    /// Words added with + in Real Talk before signing in: they are kept, and sent; one the account has already keeps
+    /// its progress there and gets the phone's sentence.
+    @Test func theFirstSignInKeepsThisPhonesWords() throws {
+        let s = try store()
+        s.put("word", "hear back", ["text": "hear back", "level": "new", "addedAt": 900, "contexts": [Self.ctx(1, "I should hear back.")]])
+        s.put("word", "gist", ["text": "gist", "level": "new", "addedAt": 900, "contexts": [Self.ctx(2, "I got the gist.")]])
+        try s.apply([SyncChange(kind: "word", key: "gist", changedAt: 1_000,
+                            data: AnyJSON(["text": "gist", "level": "known", "addedAt": 500, "contexts": [Self.ctx(0, "One.")]]))], joining: true)
+        #expect(Set(s.records(dirtyOnly: true).map(\.key)) == ["hear back", "gist"])
+        let w = try #require(s.word("gist"))
+        #expect(w.level == "known" && w.addedAt == 500)
+        #expect(w.contexts.map(\.sentence) == ["One.", "I got the gist."])
+        #expect(s.records(dirtyOnly: true).first { $0.key == "gist" }?.changedAt == 1_001)
+    }
+
+    /// Added and removed again on this phone before signing in: the account's own copy of the word stays.
+    @Test func aRemovalBeforeTheFirstSignInStaysHere() throws {
+        let s = try store()
+        s.put("word", "gist", ["text": "gist", "level": "new", "contexts": []])
+        s.remove("word", "gist")
+        try s.apply([SyncChange(kind: "word", key: "gist", changedAt: 1_000, data: AnyJSON(["text": "gist", "level": "known", "contexts": []]))], joining: true)
+        #expect(s.word("gist")?.level == "known" && s.records(dirtyOnly: true).isEmpty)
+    }
+
+    /// A sentence added here while offline goes to the computer, though it changed the word later.
+    @Test func aSentenceAddedOfflineIsStillSent() throws {
+        let s = try store()
+        let word: [String: Any] = ["text": "gist", "level": "new", "addedAt": 500, "contexts": [Self.ctx(0, "One.")]]
+        try s.apply([SyncChange(kind: "word", key: "gist", changedAt: 1_000, data: AnyJSON(word))])
+        s.update("word", "gist") { $0["contexts"] = ($0["contexts"] as! [[String: Any]]) + [Self.ctx(4, "Two.")] }
+        let mine = s.records(dirtyOnly: true)[0].changedAt
+        try s.apply([SyncChange(kind: "word", key: "gist", changedAt: mine + 5, data: AnyJSON(word.merging(["level": "known"]) { $1 }))])
+        let r = try #require(s.records(dirtyOnly: true).first)
+        #expect(r.changedAt == mine + 6 && s.word("gist")?.level == "known" && s.word("gist")?.contexts.count == 2)
+        // Taken by the server and come back the same: that's the end of it.
+        try s.sent([SyncChange(kind: "word", key: "gist", changedAt: r.changedAt)])
+        try s.apply([SyncChange(kind: "word", key: "gist", changedAt: r.changedAt + 1, data: AnyJSON(word))])
+        #expect(s.records(dirtyOnly: true).isEmpty)
+    }
+
     static func ctx(_ idx: Int, _ sentence: String, practised: Int? = nil) -> [String: Any] {
         ["idx": idx, "sentence": sentence, "practisedAt": practised.map { $0 as Any } ?? NSNull()]
     }

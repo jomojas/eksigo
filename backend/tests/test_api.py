@@ -1,6 +1,7 @@
 """Health, offline dictionaries, cover art and the error format."""
 
 import hashlib
+import logging
 
 import pytest
 
@@ -84,3 +85,10 @@ def test_unknown_paths(client):
     # v1's endpoints are gone.
     for path in ("/v1/breakdown", "/v1/purchases/apple", "/v1/practice/score"):
         assert client.post(path, json={}).status_code == 404
+
+
+def test_the_access_log_leaves_out_queries():
+    record = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d',
+                               ("1.2.3.4:5", "GET", "/v1/auth/callback?code=secret&state=x", "1.1", 302), None)  # fmt: skip
+    assert logging.getLogger("uvicorn.access").filter(record)
+    assert record.getMessage() == '1.2.3.4:5 - "GET /v1/auth/callback HTTP/1.1" 302'

@@ -31,6 +31,8 @@ pub struct Sending {
     claims: Submitting,
     /// Nothing is sent of a conversation still going on before this: the AI refused, or couldn't be reached.
     rest: Mutex<Option<Instant>>,
+    /// With Eksigo AI, the one request of them all that may be running.
+    one: tokio::sync::Mutex<()>,
 }
 
 /// At most so many sentences go in one request…
@@ -45,11 +47,13 @@ const WAITED_MS: i64 = 60_000;
 const REST: Duration = Duration::from_secs(300);
 /// The AI picks the best from the corrections it gave the highest marks, so many at most.
 const BEST_OF: usize = 60;
+/// The look at the whole gets so many characters in all: Eksigo's server takes 120,000.
+const WHOLE_AT_MOST: usize = 115_000;
 /// So many of the sentences before go along, to understand the first ones.
 const BEFORE: usize = 4;
 /// After this many answers in a row that couldn't be read or never arrived whole, it is only asked again when the app
 /// next starts.
-const BAD_ANSWERS: i64 = 3;
+pub const BAD_ANSWERS: i64 = 3;
 
 /// The conversation as a whole.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -281,6 +285,19 @@ fn next(lines: &[Line], skip: &HashSet<usize>) -> Vec<usize> {
 
 fn numbered(lines: &[Line], which: impl IntoIterator<Item = usize>) -> String {
     which.into_iter().map(|i| format!("{}. {}", i + 1, lines[i].text())).collect::<Vec<_>>().join("\n")
+}
+
+/// What was said, numbered, in at most `most` characters: of a talk of many hours, sentences are left out evenly.
+fn numbered_within(lines: &[Line], most: usize) -> String {
+    let mut keep = lines.len();
+    loop {
+        let text = numbered(lines, (0..lines.len()).filter(|i| (i + 1) * keep / lines.len() > i * keep / lines.len()));
+        let long = text.chars().count();
+        if long <= most || keep == 0 {
+            return text;
+        }
+        keep = (keep * most / long).min(keep - 1);
+    }
 }
 
 fn question(lines: &[Line], asked: &[usize]) -> String {
@@ -590,7 +607,9 @@ where
     let none = |s: String| if s.is_empty() { "none\n".into() } else { s };
     let found = none(mistakes_in(&lines, 200));
     let best = none(best(&lines).into_iter().map(|i| format!("- {}: {}\n", i + 1, plain(&lines[i].better))).collect());
-    let text = format!("{last}This conversation:\n{}\n\nThe mistakes found:\n{found}\nThe corrections that may help the most:\n{best}", numbered(&lines, 0..lines.len()));
+    let found = format!("\n\nThe mistakes found:\n{found}\nThe corrections that may help the most:\n{best}");
+    let room = WHOLE_AT_MOST.saturating_sub(last.chars().count() + found.chars().count());
+    let text = format!("{last}This conversation:\n{}{found}", numbered_within(&lines, room));
     let answer = ask(Ask::new("real-talk-summary", lang, text)).await?;
     let feedback = parse(&answer, &utterances)?;
     put_first(&mut lines, &answer);
@@ -632,10 +651,19 @@ where
         let before = state();
         let result = mark(db, lang, id, at_once, &ask, changed).await;
         if let Err(e) = &result {
-            // Each of these may have been paid for, so they aren't asked for endlessly.
-            let bad = is_unreadable(e) || e.partly();
+            let after = state();
+            if after.is_empty() {
+                return Ok(()); // deleted meanwhile
+            }
+            // Each of these may have been paid for, so they aren't asked for endlessly. One that Stop came in between of
+            // doesn't take away the try there is after it.
+            let over = ["asking", "waiting"];
+            let bad = (is_unreadable(e) || e.partly()) && (over.contains(&before.as_str()) || !over.contains(&after.as_str()));
             let noted = db.conn().execute(
-                "UPDATE conversations SET state = 'waiting', error = ?2, bad_answers = bad_answers + ?3 WHERE id = ?1 AND state IN ('asking', 'waiting')",
+                // One still going on says nothing yet, but its broken answers count as well.
+                "UPDATE conversations SET state = CASE WHEN state = 'asking' THEN 'waiting' ELSE state END,
+                   error = CASE WHEN state IN ('asking', 'waiting') THEN ?2 ELSE error END, bad_answers = bad_answers + ?3
+                 WHERE id = ?1 AND state IN ('listening', 'processing', 'asking', 'waiting')",
                 params![id, e.to_string(), bad],
             );
             if let Err(e) = noted {
@@ -654,7 +682,16 @@ where
 pub async fn send(db: &Db, sending: &Sending, lang: &str, id: i64, changed: &(dyn Fn() + Sync)) -> Result<(), AiError> {
     // Eksigo's server lets an account ask two things at once: one of them is the learner's own.
     let at_once = if ai::status(db).using == Some("chatgpt") { 3 } else { 1 };
-    send_with(db, sending, lang, id, at_once, |a| async move { ai::ask(db, &a, &|_| {}).await }, changed).await
+    let ask = |a| async move {
+        // Also when another conversation is being sent, or the learner changed to Eksigo AI meanwhile.
+        let _alone = if ai::status(db).using == Some("chatgpt") { None } else { Some(sending.one.lock().await) };
+        // Deleted while it waited: its text isn't sent any more (`send_with` sees that it is gone).
+        if realtalk::get(&db.conn(), id).is_err() {
+            return Ok(String::new());
+        }
+        ai::ask(db, &a, &|_| {}).await
+    };
+    send_with(db, sending, lang, id, at_once, ask, changed).await
 }
 
 /// The conversations still going on that have something to send, unless the AI refused a moment ago.
@@ -662,8 +699,8 @@ pub fn live(conn: &Connection, sending: &Sending) -> anyhow::Result<Vec<i64>> {
     if sending.rest.lock().unwrap().is_some_and(|until| Instant::now() < until) {
         return Ok(Vec::new());
     }
-    let mut st = conn.prepare("SELECT id FROM conversations WHERE state IN ('listening', 'processing') AND english_ms >= ?1 ORDER BY id")?;
-    let ids = st.query_map([ENOUGH_ENGLISH_MS], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    let mut st = conn.prepare("SELECT id FROM conversations WHERE state IN ('listening', 'processing') AND english_ms >= ?1 AND bad_answers < ?2 ORDER BY id")?;
+    let ids = st.query_map([ENOUGH_ENGLISH_MS, BAD_ANSWERS], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
     Ok(ids)
 }
 
@@ -1047,6 +1084,74 @@ mod tests {
         let c = realtalk::get(&db.conn(), id).unwrap();
         assert_eq!((c.state.as_str(), c.error), ("listening", None));
         assert!(live(&db.conn(), &sending).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn answers_that_break_off_while_listening_are_not_paid_for_endlessly() {
+        let db = Db::open_in_memory().unwrap();
+        let id = realtalk::create(&db.conn(), 100).unwrap();
+        for i in 0..4 {
+            say(&db, id, i * 10_000, "We go there. It was nice. We go home.", 200_000);
+        }
+        let broke = |_: Ask<'static>| async { Err(AiError::Failed(AiError::BROKE.into())) };
+        for _ in 0..BAD_ANSWERS {
+            // Each time as after the rest.
+            assert_eq!(live(&db.conn(), &Sending::default()).unwrap(), [id]);
+            assert!(send_with(&db, &Sending::default(), "en", id, 1, broke, NO).await.is_err());
+        }
+        assert!(live(&db.conn(), &Sending::default()).unwrap().is_empty());
+        // Once it is over, it is asked about one more time, and then says why it waits.
+        let dir = crate::audio::tests::temp_dir("rt-broken");
+        db.conn().execute("UPDATE conversations SET state = 'processing' WHERE id = ?1", [id]).unwrap();
+        assert_eq!(realtalk::finish_processed(&mut db.conn(), &dir, &HashSet::new()).unwrap(), [id]);
+        assert_eq!(to_send(&db.conn(), false).unwrap(), [id]);
+        assert!(send_with(&db, &Sending::default(), "en", id, 1, broke, NO).await.is_err());
+        let c = realtalk::get(&db.conn(), id).unwrap();
+        assert_eq!((c.state.as_str(), c.error.as_deref()), ("waiting", Some(AiError::BROKE)));
+        assert!(to_send(&db.conn(), false).unwrap().is_empty());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_conversation_deleted_while_it_waits_is_dropped_quietly() {
+        let db = Db::open_in_memory().unwrap();
+        let sending = Sending::default();
+        let id = conversation(&db, 100, &[u(0, 40_000, "We go there. It was nice.")]);
+        let gone = |_: Ask<'static>| {
+            db.conn().execute("DELETE FROM conversations WHERE id = ?1", [id]).unwrap();
+            async { Ok(String::new()) }
+        };
+        assert_eq!(send_with(&db, &sending, "en", id, 1, gone, NO).await, Ok(()));
+        assert!(sending.rest.lock().unwrap().is_none(), "other conversations aren't held up");
+    }
+
+    #[tokio::test]
+    async fn a_failure_that_stop_came_in_between_of_leaves_one_more_try() {
+        let db = Db::open_in_memory().unwrap();
+        let id = realtalk::create(&db.conn(), 100).unwrap();
+        for i in 0..4 {
+            say(&db, id, i * 10_000, "We go there. It was nice. We go home.", 200_000);
+        }
+        db.conn().execute("UPDATE conversations SET bad_answers = 2 WHERE id = ?1", [id]).unwrap();
+        let stopped = |_: Ask<'static>| {
+            db.conn().execute("UPDATE conversations SET state = 'asking' WHERE id = ?1", [id]).unwrap();
+            async { Err(AiError::Failed(AiError::BROKE.into())) }
+        };
+        assert!(send_with(&db, &Sending::default(), "en", id, 1, stopped, NO).await.is_err());
+        assert_eq!(to_send(&db.conn(), false).unwrap(), [id]);
+    }
+
+    #[test]
+    fn the_whole_of_a_very_long_talk_fits_in_one_request() {
+        let lines: Vec<Line> = (0..5_000).map(|i| line(&format!("This is the sentence with the number {i}."))).collect();
+        let all = numbered(&lines, 0..lines.len());
+        assert_eq!(numbered_within(&lines, all.chars().count()), all);
+        let some = numbered_within(&lines, WHOLE_AT_MOST);
+        let n = some.chars().count();
+        assert!(n <= WHOLE_AT_MOST && n > WHOLE_AT_MOST * 9 / 10, "{n}");
+        assert!(some.ends_with("5000. This is the sentence with the number 4999."));
+        assert_eq!(numbered_within(&[], 10), "");
+        assert_eq!(numbered_within(&lines[..1], 3), "");
     }
 
     #[tokio::test]

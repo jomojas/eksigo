@@ -537,7 +537,7 @@ fn apply_word(conn: &Connection, d: &Value, changed_at: i64) -> Result<()> {
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
          ON CONFLICT (text) DO UPDATE SET text = excluded.text, headword = excluded.headword, ipa = excluded.ipa,
            meaning = excluded.meaning, note = excluded.note, explanation = excluded.explanation, card = excluded.card,
-           due_at = excluded.due_at, level = excluded.level, added_at = excluded.added_at, updated_at = excluded.updated_at",
+           due_at = excluded.due_at, level = excluded.level, added_at = MIN(saved_words.added_at, excluded.added_at), updated_at = excluded.updated_at",
         params![
             text,
             s("headword"),
@@ -563,6 +563,8 @@ fn merge_contexts(conn: &Connection, d: &Value, changed_at: i64) -> Result<()> {
     let text = d["text"].as_str().unwrap_or("");
     let added = d["addedAt"].as_i64().unwrap_or(changed_at / 1000);
     let Some(id) = saved::find(conn, text)? else { return Ok(()) };
+    // Added on two devices: the day shown is the first.
+    conn.execute("UPDATE saved_words SET added_at = ?2 WHERE id = ?1 AND added_at > ?2", params![id, added])?;
     for c in d["contexts"].as_array().into_iter().flatten() {
         let sentence = c["sentence"].as_str().unwrap_or("");
         let idx = c["idx"].as_i64().unwrap_or(0);
@@ -1123,6 +1125,26 @@ mod tests {
         // And applying it twice changes nothing.
         apply(&c, "d", &incoming, false).unwrap();
         assert_eq!(c.query_row("SELECT COUNT(*) FROM word_contexts", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+    }
+
+    #[test]
+    fn a_word_added_on_two_devices_keeps_the_first_day() {
+        let db = Db::open_in_memory().unwrap();
+        let c = db.conn();
+        seed(&c);
+        let word = |added: i64| json!({ "text": "follow through", "meaning": "m", "level": "new", "addedAt": added, "contexts": [] });
+        let added = || c.query_row("SELECT added_at FROM saved_words WHERE id = 1", [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(added(), 10);
+        let come = |w: &Value| {
+            apply(&c, "d", &[Change { kind: "word".into(), key: "follow through".into(), changed_at: 600_000, deleted: false, data: Some(w.clone()) }], false).unwrap();
+            remember(&c, "word", "follow through", Some(&hash(w))).unwrap();
+        };
+        come(&word(500));
+        assert_eq!(added(), 10);
+        // The other device hears of it.
+        assert!(changes(&c, &build(&c, "d").unwrap()).unwrap().iter().any(|(ch, _)| ch.kind == "word" && ch.data.as_ref().unwrap()["addedAt"] == 10));
+        come(&word(5));
+        assert_eq!(added(), 5);
     }
 
     /// The episode leaves the Library, then the show goes too: the word's sentence still says where it came from, so

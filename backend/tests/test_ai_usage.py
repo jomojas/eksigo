@@ -121,6 +121,25 @@ def test_two_at_once_and_lost_ones(conn):
     assert [tuple(r) for r in conn.execute("SELECT state, cost FROM ai_requests")] == [("failed", 10)] * 3
 
 
+def test_a_running_answer_doesnt_use_up_the_allowance(conn):
+    """Only 60 of the trial's 100 are spent: what a running answer may cost at most doesn't say "used up"."""
+    u = user(conn)
+    spend(conn, u, 60)
+    first = ai_usage.hold(conn, LIMITS, u, "real-talk-lines", 50, NOW)
+    a = ai_usage.allowance(conn, LIMITS, u, NOW)
+    assert (a.state, a.used) == ("ready", 60)
+    second = ai_usage.hold(conn, LIMITS, u, "explain", 50, NOW)
+    assert ai_usage.today(conn, NOW) == 160  # the limits for everyone together do count it
+    assert refused(conn, u) == "busy"
+    ai_usage.settle(conn, first, Tokens(1, 0, 1), 20, True)
+    ai_usage.settle(conn, second, Tokens(1, 0, 1), 20, True)
+    assert refused(conn, u) == "trial_used_up"
+    # One that was lost counts with all that was set aside.
+    lost = user(conn, "lost")
+    ai_usage.hold(conn, LIMITS, lost, "explain", 100, NOW)
+    assert refused(conn, lost, NOW + timedelta(minutes=11)) == "trial_used_up"
+
+
 def test_requests_at_the_same_moment_cannot_pass_the_limit(settings, conn):
     """Twenty accounts' requests at once, each setting aside a fifth of the day's limit: five get in."""
     limits = AILimits(month=1000, trial=1000, trials_month=9000, trials_day=1000, day=1000, credit=1)
