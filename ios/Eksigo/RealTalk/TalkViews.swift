@@ -458,6 +458,7 @@ struct SentenceReview: View {
                 }
                 .buttonStyle(.plain).padding(.vertical, -4)
                 .disabled(saved)
+                .sensoryFeedback(.success, trigger: saved) { $1 }
                 .accessibilityLabel(L(saved ? "%@ is in Words" : "Add %@ to Words", line.phrase))
             }
         }

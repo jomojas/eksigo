@@ -7,6 +7,8 @@ struct WordsView: View {
     @Environment(ClipPlayer.self) private var clips
     @State private var search = ""
     @State private var filter = "all"
+    /// The word swiped to remove.
+    @State private var removing: Word?
 
     var body: some View {
         let now = Int(Date.now.timeIntervalSince1970)
@@ -39,7 +41,12 @@ struct WordsView: View {
                     if shown.isEmpty {
                         Note("No words here.").padding(.top, 8)
                     }
-                    ForEach(shown) { w in WordCard(word: w, now: now) }
+                    ForEach(shown) { w in
+                        Swipeable(actions: [SwipeAction(title: "Remove", symbol: "trash", background: Theme.error) { removing = w }]) {
+                            WordCard(word: w, now: now)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    }
                 }
             }
             .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 24)
@@ -47,6 +54,10 @@ struct WordsView: View {
         .canvas()
         .navigationTitle("Words")
         .toolbarTitleDisplayMode(.inlineLarge)
+        .confirm("Remove this word?", isPresented: .init(get: { removing != nil }, set: { if !$0 { removing = nil } }), "Remove",
+                 message: "It's removed on all your devices.") { [removing] in
+            if let removing { store.remove("word", removing.key) }
+        }
         .task(id: store.words.count) { await clips.prepare(store.words.compactMap(\.episodeContext)) }
         .onDisappear { clips.stop() }
     }
@@ -239,6 +250,10 @@ struct WordView: View {
     let key: String
     @Environment(RecordStore.self) private var store
     @Environment(ClipPlayer.self) private var clips
+    @Environment(\.dismiss) private var dismiss
+    @State private var removing = false
+    /// Removed from here: the page is closing.
+    @State private var removed = false
 
     var body: some View {
         if let w = store.word(key) {
@@ -300,8 +315,20 @@ struct WordView: View {
                 }
                 }
             }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Remove", systemImage: "trash") { removing = true }
+                }
+            }
+            .confirm("Remove this word?", isPresented: $removing, "Remove", message: "It's removed on all your devices.") {
+                removed = true
+                dismiss()
+                store.remove("word", key)
+            }
             .task { await clips.prepare(w.contexts) }
             .onDisappear { clips.stop() }
+        } else if removed {
+            Color.clear.canvas()
         } else {
             Page { Note("This word is no longer in My words.") }
         }

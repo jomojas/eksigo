@@ -51,8 +51,9 @@ import SwiftData
     var changedAt: Int64
     /// Changed here and not yet taken by the server.
     var dirty: Bool
-    /// Deleted here, to be sent as a deletion; removed once the server has it.
-    var deleted = false
+    /// Removed here, to be sent as a deletion; gone once the server has it. Not called `deleted`: Core Data, underneath,
+    /// has a `deleted` of its own, and the value was lost when it was saved.
+    var removed = false
 
     init(kind: String, key: String, data: Data, changedAt: Int64, dirty: Bool) {
         id = SyncRecord.id(kind, key)

@@ -143,7 +143,7 @@ final class Syncer {
                 var since = (defaults.object(forKey: Self.cursorKey) as? NSNumber)?.int64Value ?? 0
                 let outgoing = store.records(dirtyOnly: true).compactMap { r -> SyncChange? in
                     guard Self.kinds.contains(r.kind) else { return nil }
-                    if r.deleted { return SyncChange(kind: r.kind, key: r.key, changedAt: r.changedAt, deleted: true) }
+                    if r.removed { return SyncChange(kind: r.kind, key: r.key, changedAt: r.changedAt, deleted: true) }
                     // One record the server refuses (too large) would make it refuse every sync: it waits here instead.
                     guard let json = Self.fitted(r.kind, r.json) else { return nil }
                     return SyncChange(kind: r.kind, key: r.key, changedAt: r.changedAt, data: AnyJSON(json))
