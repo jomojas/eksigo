@@ -27,6 +27,9 @@ nonisolated struct SaidLine: Codable, Equatable, Identifiable, Sendable {
     var note = ""
     /// The few words of `better` worth learning, for Words.
     var phrase = ""
+    /// How much this helps the learner, for the order on the page: the AI's 1 to 10, and above that the ones it picked
+    /// out of the whole conversation, the first of them highest. Nil in one reviewed before there was an order.
+    var help: Int?
 
     var text: String { said.unmarked }
     var saidWell: Bool { reviewed && mistakes.isEmpty && better.isEmpty }
@@ -54,7 +57,7 @@ nonisolated struct Talk: Codable, Equatable, Identifiable, Sendable {
     enum State: String, Codable, Sendable {
         /// Being recorded. Found at launch: the app was closed while it listened.
         case recording
-        /// Its sound still has to be written down.
+        /// Over, and the rest of its sound is being written down.
         case writing
         /// On its way to ChatGPT, or waiting for it (`problem` says why).
         case asking
@@ -69,7 +72,12 @@ nonisolated struct Talk: Codable, Equatable, Identifiable, Sendable {
     /// How long the learner spoke English, in seconds.
     var spoken: Double = 0
     var state: State = .recording
+    /// The sentences that won't change any more. They are reviewed while the conversation is still going on.
     var lines: [SaidLine] = []
+    /// How much of the sound is written down, in seconds, and the words after the last finished sentence. Nil in a
+    /// conversation from before it was written down while it is recorded.
+    var heardTo: Double?
+    var rest: [Transcript.Word]?
     var feedback: TalkFeedback?
     /// The language the reviews are in.
     var lang = ""
@@ -84,6 +92,13 @@ nonisolated struct Talk: Codable, Equatable, Identifiable, Sendable {
 
     var title: String { feedback.map(\.title).flatMap { $0.isEmpty ? nil : $0 } ?? L("Conversation") }
     var reviewedCount: Int { lines.count(where: \.reviewed) }
+    /// It is still being recorded or written down.
+    var live: Bool { state == .recording || state == .writing }
+    /// The sentences there is something to learn from, the most helpful first.
+    var toLearn: [SaidLine] {
+        lines.filter { !$0.better.isEmpty || !$0.mistakes.isEmpty }
+            .sorted { ($0.help ?? 0, $0.mistakes.count, $1.at) > ($1.help ?? 0, $1.mistakes.count, $0.at) }
+    }
 }
 
 extension String {
@@ -110,19 +125,27 @@ nonisolated enum TalkReview {
     private static let atOnce = 30
     private static let wordsAtOnce = 450
     private static let before = 4
+    /// While the conversation goes on, sentences are sent once there are this many, or the first has waited this long:
+    /// one at a time would use up the learner's plan on the instructions.
+    private static let few = 8
+    private static let patience = 60.0
+    /// The AI picks the best from the corrections it gave the highest marks, so many at most.
+    private static let bestOf = 60
 
     struct Unreadable: Error {}
 
     // MARK: The article
 
     /// What was said, sentence by sentence: a sentence stays whole unless it runs on for very long, and a pause to
-    /// think doesn't end one.
-    static func article(_ words: [Transcript.Word]) -> [SaidLine] {
+    /// think doesn't end one. The last one may still go on, unless it is `over` or nothing was said for a while after it:
+    /// then its words are the `rest`. Numbered on from `first`.
+    static func article(_ words: [Transcript.Word], from first: Int = 0, over: Bool = true, heardTo: Double = 0) -> (lines: [SaidLine], rest: [Transcript.Word]) {
         var groups: [[Transcript.Word]] = []
         var current: [Transcript.Word] = []
         for (i, w) in words.enumerated() {
             current.append(w)
             let next = i + 1 < words.count ? words[i + 1] : nil
+            if next == nil, !over, heardTo - w.end < 4 { break }
             let pause = next.map { $0.start - w.end >= 4 } ?? true
             // "Yeah." goes with what follows it.
             let fullStop = current.count >= 3 && endsSentence(w.text) && (next.map { startsUpper($0.text) } ?? true)
@@ -131,7 +154,18 @@ nonisolated enum TalkReview {
                 current = []
             }
         }
-        return groups.enumerated().map { i, g in SaidLine(id: i, at: g[0].start, said: g.map(\.text).joined(separator: " ")) }
+        let lines = groups.enumerated().map { i, g in
+            let said = g.map(\.text).joined(separator: " ")
+            return SaidLine(id: first + i, at: g[0].start, said: said, reviewed: onlySounds(said))
+        }
+        return (lines, current)
+    }
+
+    /// Nothing but "yeah", "okay", "um": there is nothing to learn from it, so the AI isn't asked.
+    private static func onlySounds(_ text: String) -> Bool {
+        let sounds: Set<String> = ["yeah", "yes", "yep", "yup", "no", "nope", "ok", "okay", "um", "uh", "uhm", "hmm", "mm", "mhm", "mm-hmm", "uh-huh", "oh", "ah",
+                                   "right", "so", "well", "sure", "hi", "bye"]
+        return tokens(text).allSatisfy(sounds.contains)
     }
 
     /// Seconds of speech, without the silences between phrases.
@@ -176,6 +210,15 @@ nonisolated enum TalkReview {
         return out
     }
 
+    /// Whether `asked` are worth a request while the conversation still goes on.
+    static func due(_ asked: [Int], in t: Talk) -> Bool {
+        guard let first = asked.first else { return false }
+        guard asked.count >= few || (t.heardTo ?? 0) - t.lines[first].at >= patience else { return false }
+        return enough(t.lines)
+    }
+
+    static func enough(_ lines: [SaidLine]) -> Bool { lines.reduce(0) { $0 + tokens($1.text).count } >= fewestWords }
+
     static func question(_ lines: [SaidLine], _ asked: [Int]) -> String {
         let said = lines[max(0, asked[0] - before)..<asked[0]].map(\.text)
         let context = said.isEmpty ? "" : "Said just before, not to be marked:\n\(said.joined(separator: "\n"))\n\n"
@@ -190,7 +233,10 @@ nonisolated enum TalkReview {
             text += "\n"
         }
         let found = mistakes(lines, atMost: 200)
+        let best = lines.filter { !$0.better.isEmpty }.sorted { ($0.help ?? 0, $0.mistakes.count, $1.id) > ($1.help ?? 0, $1.mistakes.count, $0.id) }
+            .prefix(bestOf).sorted { $0.id < $1.id }.map { "- \($0.id + 1): \($0.better.unmarked)\n" }.joined()
         return text + "This conversation:\n\(numbered(lines))\n\nThe mistakes found:\n\(found.isEmpty ? "none\n" : found)"
+            + "\nThe corrections that may help the most:\n\(best.isEmpty ? "none\n" : best)"
     }
 
     private static func numbered(_ lines: [SaidLine]) -> String { lines.map { "\($0.id + 1). \($0.text)" }.joined(separator: "\n") }
@@ -206,14 +252,16 @@ nonisolated enum TalkReview {
         let n: Int
         let mistakes: [SaidLine.Mistake]
         let better, note, phrase: String
+        let help: Double
 
-        enum Key: CodingKey { case n, mistakes, better, note, phrase, wrong, right, why }
+        enum Key: CodingKey { case n, mistakes, better, note, phrase, help, wrong, right, why }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Key.self)
             n = (try? c.decode(Int.self, forKey: .n)) ?? 0
             let text = { (k: Key) in (try? c.decode(String.self, forKey: k)) ?? "" }
             (better, note, phrase) = (text(.better), text(.note), text(.phrase))
+            help = (try? c.decode(Double.self, forKey: .help)) ?? 0
             var all: [SaidLine.Mistake] = []
             if var list = try? c.nestedUnkeyedContainer(forKey: .mistakes) {
                 while !list.isAtEnd {
@@ -267,6 +315,7 @@ nonisolated enum TalkReview {
         guard tokens(a.better.unmarked) != tokens(line.text), !a.better.trimmed.isEmpty else { return out }
         out.better = a.better.trimmed
         out.note = a.note.trimmed
+        out.help = Int(min(10, max(0, a.help)))
         let phrase = a.phrase.unmarked.trimmed
         let fits = place(phrase, in: out.better.unmarked.split(whereSeparator: \.isWhitespace).map(String.init)) != nil
         out.phrase = fits ? phrase : out.better.marks.first { $0.1 }?.0.trimmed ?? ""
@@ -291,6 +340,20 @@ nonisolated enum TalkReview {
         }
         return TalkFeedback(title: String((w.title ?? "").trimmed.prefix(90)), summary: summary, focus: (w.focus ?? "").trimmed,
                             sinceLast: (w.sinceLast ?? "").trimmed, habits: Array(habits.prefix(4)))
+    }
+
+    /// `lines` with the corrections the AI picked out of the whole conversation above the rest, in its order. Without
+    /// that list the marks are enough.
+    static func ranked(_ lines: [SaidLine], _ answer: String) -> [SaidLine] {
+        struct First: Decodable { let first: [Int] }
+        guard let first = try? JSONDecoder().decode(First.self, from: json(in: answer)).first else { return lines }
+        var out = lines
+        var help = 10 + first.count
+        for n in first where out.indices.contains(n - 1) && !out[n - 1].better.isEmpty && (out[n - 1].help ?? 0) <= 10 {
+            out[n - 1].help = help
+            help -= 1
+        }
+        return out
     }
 
     private static func count(_ habit: String, opening: Bool, _ lines: [SaidLine]) -> Int {

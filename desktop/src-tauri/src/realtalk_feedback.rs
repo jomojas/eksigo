@@ -1,11 +1,18 @@
 //! The AI's review of a Real Talk conversation (DESIGN.md section 2). The learner's English goes to the AI by itself
 //! once it is written down, never the audio. **Every sentence is reviewed** (changed 2027-01-01; before, the AI picked
-//! some): they go a few dozen at a time and are kept as they come, so the page fills while the rest is on its way and
-//! nothing is asked twice. Then one more request looks at the whole: the title, how it went, the habits. When the AI
-//! can't be asked (a limit, no connection), the rest waits and is sent later.
+//! some), and **while the conversation is still going on**: sentences are sent as soon as they are written down, a few
+//! at a time, so after Stop little is left to wait for. They are kept as they come, and nothing is asked twice. Once all
+//! are done, one more request looks at the whole: the title, how it went, the habits, and which corrections help most.
+//! When the AI can't be asked (a limit, no connection), the rest waits and is sent later.
 
-use std::{collections::HashMap, future::Future};
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
+use futures_util::{stream::FuturesUnordered, StreamExt};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -14,18 +21,30 @@ use crate::{
     db::Db,
     dictionary::tokens,
     realtalk::{self, Utterance, ENOUGH_ENGLISH_MS},
-    sentences,
+    sentences::{self, Word},
     speak::Submitting,
 };
 
 /// Conversations being sent: at most one send at a time for each.
 #[derive(Default)]
-pub struct Sending(pub Submitting);
+pub struct Sending {
+    claims: Submitting,
+    /// Nothing is sent of a conversation still going on before this: the AI refused, or couldn't be reached.
+    rest: Mutex<Option<Instant>>,
+}
 
 /// At most so many sentences go in one request…
 const AT_ONCE: usize = 30;
 /// …and about so many words: a longer list and the AI starts to leave some out.
 const WORDS_AT_ONCE: usize = 450;
+/// While the conversation goes on, sentences are sent once there are this many…
+const A_FEW: usize = 8;
+/// …or the first has waited this long: one at a time would use up the learner's plan on the instructions.
+const WAITED_MS: i64 = 60_000;
+/// After the AI couldn't be asked, a conversation still going on isn't tried again for this long.
+const REST: Duration = Duration::from_secs(300);
+/// The AI picks the best from the corrections it gave the highest marks, so many at most.
+const BEST_OF: usize = 60;
 /// So many of the sentences before go along, to understand the first ones.
 const BEFORE: usize = 4;
 /// After this many answers in a row that couldn't be read or never arrived whole, it is only asked again when the app
@@ -64,6 +83,9 @@ pub struct Line {
     pub note: String,
     /// The few words of `better` worth learning, for My words.
     pub phrase: String,
+    /// How much this helps the learner, for the order on the page: the AI's 1 to 10, and above that the ones it picked
+    /// out of the whole conversation, the first of them highest.
+    pub help: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -119,10 +141,22 @@ impl Line {
     }
 }
 
+fn words(utterances: &[Utterance]) -> Vec<Word> {
+    utterances.iter().flat_map(|u| u.words.iter().cloned()).collect()
+}
+
+/// Nothing but "yeah", "okay", "um": there is nothing to learn from it, so the AI isn't asked.
+fn only_sounds(text: &str) -> bool {
+    const SOUNDS: [&str; 24] = [
+        "yeah", "yes", "yep", "yup", "no", "nope", "ok", "okay", "um", "uh", "uhm", "hmm", "mm", "mhm", "mm-hmm", "uh-huh", "oh", "ah", "right", "so", "well",
+        "sure", "hi", "bye",
+    ];
+    tokens(text).iter().all(|w| SOUNDS.contains(&w.as_str()))
+}
+
 /// What the learner said as an article: sentence by sentence, not reviewed yet.
 fn article(utterances: &[Utterance]) -> Vec<Line> {
-    let words: Vec<_> = utterances.iter().flat_map(|u| u.words.iter().cloned()).collect();
-    sentences::said(&words)
+    sentences::said(&words(utterances))
         .into_iter()
         .map(|s| Line { at_ms: s[0].start_ms, said: s.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" "), ..Line::default() })
         .collect()
@@ -158,6 +192,7 @@ struct Answer {
     better: String,
     note: String,
     phrase: String,
+    help: serde_json::Value,
 }
 
 /// The review of `line` in `a`, made to fit what was really said: a mistake quoting words that aren't in the sentence
@@ -203,6 +238,7 @@ fn review(line: &Line, a: Answer) -> Line {
         better,
         note: if changed { a.note.trim().into() } else { String::new() },
         phrase,
+        help: a.help.as_f64().filter(|_| changed).unwrap_or(0.0).clamp(0.0, 10.0) as u32,
     }
 }
 
@@ -224,7 +260,7 @@ fn take_in(lines: &mut [Line], asked: &[usize], answer: &str) -> Result<usize, A
 }
 
 /// The next sentences to ask about, in order: numbers in `lines`.
-fn next(lines: &[Line], skip: &[usize]) -> Vec<usize> {
+fn next(lines: &[Line], skip: &HashSet<usize>) -> Vec<usize> {
     let mut out = Vec::new();
     let mut words = 0;
     for (i, l) in lines.iter().enumerate().filter(|(i, l)| !l.reviewed && !skip.contains(i)) {
@@ -249,6 +285,32 @@ fn question(lines: &[Line], asked: &[usize]) -> String {
 }
 
 // ---------------------------------------------------------------- the whole
+
+/// The corrections with the highest marks, in the order they were said: numbers in `lines`.
+fn best(lines: &[Line]) -> Vec<usize> {
+    let mut out: Vec<usize> = (0..lines.len()).filter(|i| !lines[*i].better.is_empty()).collect();
+    out.sort_by_key(|i| std::cmp::Reverse((lines[*i].help, lines[*i].mistakes.len())));
+    out.truncate(BEST_OF);
+    out.sort_unstable();
+    out
+}
+
+/// Puts the corrections the AI picked out of the whole conversation above the rest, in its order.
+fn put_first(lines: &mut [Line], answer: &str) {
+    #[derive(Deserialize)]
+    struct First {
+        #[serde(default)]
+        first: Vec<serde_json::Value>,
+    }
+    // Without it the marks are enough.
+    let Ok(First { first }) = ai::json_in(answer) else { return };
+    let mut help = 10 + first.len() as u32;
+    for n in first.iter().filter_map(|n| n.as_u64()) {
+        let Some(l) = (n as usize).checked_sub(1).and_then(|i| lines.get_mut(i)).filter(|l| !l.better.is_empty() && l.help <= 10) else { continue };
+        l.help = help;
+        help -= 1;
+    }
+}
 
 /// Parses and checks the AI's look at the whole: one without a summary is rejected.
 fn parse(answer: &str, utterances: &[Utterance]) -> Result<Feedback, AiError> {
@@ -390,6 +452,7 @@ pub fn reviewed(conn: &Connection, id: i64) -> anyhow::Result<(Option<Feedback>,
     }
     if let Some(so_far) = so_far.and_then(|j| serde_json::from_str::<SoFar>(&j).ok()) {
         lines = with_reviews(lines, so_far.lines);
+        lines.iter_mut().filter(|l| only_sounds(&l.said)).for_each(|l| l.reviewed = true);
     }
     Ok((feedback, lines))
 }
@@ -412,55 +475,119 @@ pub fn review_rest(conn: &Connection, lang: &str, id: i64) -> anyhow::Result<boo
 
 // ---------------------------------------------------------------- asking
 
-async fn mark<'a, A, F>(db: &Db, lang: &'a str, id: i64, ask: &A, changed: &(dyn Fn() + Sync)) -> Result<(), AiError>
+/// What `mark` works from, read anew before each request: a conversation still going on grows meanwhile.
+struct Said {
+    /// Still being listened to or written down.
+    live: bool,
+    utterances: Vec<Utterance>,
+    /// The sentences that won't change any more.
+    lines: Vec<Line>,
+    /// The English written down ends here.
+    heard_to: i64,
+}
+
+/// None: nothing of it is to be sent, or it was deleted.
+fn said(conn: &Connection, id: i64, reviews: &[Line]) -> anyhow::Result<Option<Said>> {
+    let state: Option<(String, i64, i64)> = conn
+        .query_row("SELECT state, english_ms, done_ms FROM conversations WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .optional()?;
+    let Some((state, english_ms, heard_to)) = state else { return Ok(None) };
+    let live = matches!(state.as_str(), "listening" | "processing");
+    if !live && !matches!(state.as_str(), "asking" | "waiting") || english_ms < ENOUGH_ENGLISH_MS {
+        return Ok(None);
+    }
+    let utterances = realtalk::utterances(conn, id)?;
+    let mut lines = article(&utterances);
+    if live {
+        lines.truncate(sentences::said_for_good(&words(&utterances), heard_to));
+    }
+    let mut lines = with_reviews(lines, reviews.to_vec());
+    for l in lines.iter_mut().filter(|l| !l.reviewed && only_sounds(&l.said)) {
+        l.reviewed = true;
+    }
+    Ok(Some(Said { live, utterances, lines, heard_to }))
+}
+
+/// Reviews what there is to review, `at_once` requests at the same time, and when the conversation is over and every
+/// sentence is done, the whole. Of one still going on, it stops when there is nothing worth a request yet.
+async fn mark<'a, A, F>(db: &Db, lang: &'a str, id: i64, at_once: usize, ask: &A, changed: &(dyn Fn() + Sync)) -> Result<(), AiError>
 where
     A: Fn(Ask<'a>) -> F,
     F: Future<Output = Result<String, AiError>>,
 {
-    let (utterances, last, mut lines) = {
-        let conn = db.conn();
-        let c = realtalk::get(&conn, id)?;
-        if !matches!(c.state.as_str(), "asking" | "waiting") || c.english_ms < ENOUGH_ENGLISH_MS {
-            return Ok(());
-        }
-        let utterances = realtalk::utterances(&conn, id)?;
-        let so_far: Option<String> = conn.query_row("SELECT parts FROM conversations WHERE id = ?1", [id], |r| r.get(0)).map_err(anyhow::Error::from)?;
+    let mut reviews: Vec<Line> = {
+        let so_far: Option<Option<String>> = db.conn().query_row("SELECT parts FROM conversations WHERE id = ?1", [id], |r| r.get(0)).optional().map_err(anyhow::Error::from)?;
         // Reviews in another language aren't carried on with.
-        let so_far = so_far.and_then(|j| serde_json::from_str::<SoFar>(&j).ok()).filter(|s| s.lang == lang).unwrap_or_default();
-        let lines = with_reviews(article(&utterances), so_far.lines);
-        (utterances, last_time(&conn, id)?, lines)
+        so_far.flatten().and_then(|j| serde_json::from_str::<SoFar>(&j).ok()).filter(|s| s.lang == lang).unwrap_or_default().lines
     };
-    // What the AI left out of an answer is asked once more at the end, then left.
-    for _ in 0..2 {
-        let mut left_out = Vec::new();
-        loop {
-            let asked = next(&lines, &left_out);
-            if asked.is_empty() {
+    let mut running = FuturesUnordered::new();
+    let mut asked_now: HashSet<usize> = HashSet::new();
+    // What the AI leaves out of an answer is asked once more, then left.
+    let (mut left_out, mut given_up): (HashSet<usize>, HashSet<usize>) = Default::default();
+    let mut unreadable = false;
+    let mut failed = None;
+    let now = loop {
+        let Some(now) = said(&db.conn(), id, &reviews)? else { return Ok(()) };
+        while failed.is_none() && running.len() < at_once {
+            let asked = next(&now.lines, &(&asked_now | &given_up));
+            let Some(first) = asked.first() else { break };
+            if now.live && asked.len() < A_FEW && now.heard_to - now.lines[*first].at_ms < WAITED_MS {
                 break;
             }
-            let answer = ask(Ask::new("real-talk-lines", lang, question(&lines, &asked))).await?;
-            take_in(&mut lines, &asked, &answer)?;
-            left_out.extend(asked.into_iter().filter(|i| !lines[*i].reviewed));
-            let so_far = SoFar { lang: lang.into(), lines: lines.iter().filter(|l| l.reviewed).cloned().collect() };
-            let json = serde_json::to_string(&so_far).map_err(anyhow::Error::from)?;
-            let there = db
-                .conn()
-                .execute("UPDATE conversations SET parts = ?2, bad_answers = 0 WHERE id = ?1 AND state IN ('asking', 'waiting')", params![id, json])
-                .map_err(anyhow::Error::from)?;
-            if there == 0 {
-                return Ok(()); // deleted meanwhile
+            asked_now.extend(&asked);
+            let answer = ask(Ask::new("real-talk-lines", lang, question(&now.lines, &asked)));
+            let lines = now.lines.clone();
+            running.push(async move { (asked, lines, answer.await) });
+        }
+        let Some((asked, mut lines, answer)) = running.next().await else {
+            match failed {
+                Some(e) => return Err(e),
+                None if now.live => return Ok(()),
+                None => break now,
             }
-            changed();
+        };
+        asked_now.retain(|i| !asked.contains(i));
+        match answer.and_then(|a| take_in(&mut lines, &asked, &a)) {
+            Ok(_) => {
+                unreadable = false;
+                for i in asked {
+                    if lines[i].reviewed {
+                        reviews.push(lines[i].clone());
+                    } else if !left_out.insert(i) {
+                        given_up.insert(i);
+                    }
+                }
+                let json = serde_json::to_string(&SoFar { lang: lang.into(), lines: reviews.clone() }).map_err(anyhow::Error::from)?;
+                let there = db
+                    .conn()
+                    .execute(
+                        "UPDATE conversations SET parts = ?2, bad_answers = 0 WHERE id = ?1 AND state IN ('listening', 'processing', 'asking', 'waiting')",
+                        params![id, json],
+                    )
+                    .map_err(anyhow::Error::from)?;
+                if there == 0 {
+                    return Ok(()); // deleted meanwhile
+                }
+                changed();
+            }
+            // Only what was left out before, and again nothing of it.
+            Err(e) if is_unreadable(&e) && asked.iter().all(|i| left_out.contains(i)) => given_up.extend(asked),
+            // One broken answer among dozens is asked for again at once.
+            Err(e) if is_unreadable(&e) && !unreadable => unreadable = true,
+            // The other answers on their way are still taken: they have been paid for.
+            Err(e) => failed = failed.or(Some(e)),
         }
-        if left_out.is_empty() {
-            break;
-        }
-    }
-    let found = mistakes_in(&lines, 200);
-    let found = if found.is_empty() { "none\n".into() } else { found };
-    let last = last.map(|l| format!("{l}\n")).unwrap_or_default();
-    let text = format!("{last}This conversation:\n{}\n\nThe mistakes found:\n{found}", numbered(&lines, 0..lines.len()));
-    let feedback = parse(&ask(Ask::new("real-talk-summary", lang, text)).await?, &utterances)?;
+    };
+
+    let Said { utterances, mut lines, .. } = now;
+    let last = last_time(&db.conn(), id)?.map(|l| format!("{l}\n")).unwrap_or_default();
+    let none = |s: String| if s.is_empty() { "none\n".into() } else { s };
+    let found = none(mistakes_in(&lines, 200));
+    let best = none(best(&lines).into_iter().map(|i| format!("- {}: {}\n", i + 1, plain(&lines[i].better))).collect());
+    let text = format!("{last}This conversation:\n{}\n\nThe mistakes found:\n{found}\nThe corrections that may help the most:\n{best}", numbered(&lines, 0..lines.len()));
+    let answer = ask(Ask::new("real-talk-summary", lang, text)).await?;
+    let feedback = parse(&answer, &utterances)?;
+    put_first(&mut lines, &answer);
     let title = feedback.title.clone();
     let json = serde_json::to_string(&Kept { feedback, lines }).map_err(anyhow::Error::from)?;
     db.conn()
@@ -473,30 +600,71 @@ where
     Ok(())
 }
 
-/// Sends one conversation that is ready to be marked, with `ask` as the AI. Does nothing for one that isn't, or
-/// that is being sent already. When the AI can't answer, it waits, with the reason. `changed` is told each time more
-/// of it is reviewed.
-pub(crate) async fn send_with<'a, A, F>(db: &Db, sending: &Sending, lang: &'a str, id: i64, ask: A, changed: &(dyn Fn() + Sync)) -> Result<(), AiError>
+fn is_unreadable(e: &AiError) -> bool {
+    matches!(e, AiError::Failed(m) if m.starts_with("The AI's answer"))
+}
+
+/// Sends one conversation, with `ask` as the AI, `at_once` requests at the same time. Does nothing for one with nothing
+/// to review, or that is being sent already. When the AI can't answer, it waits, with the reason; one still going on is
+/// tried again after a while. `changed` is told each time more of it is reviewed.
+pub(crate) async fn send_with<'a, A, F>(
+    db: &Db,
+    sending: &Sending,
+    lang: &'a str,
+    id: i64,
+    at_once: usize,
+    ask: A,
+    changed: &(dyn Fn() + Sync),
+) -> Result<(), AiError>
 where
     A: Fn(Ask<'a>) -> F,
     F: Future<Output = Result<String, AiError>>,
 {
-    let Ok(_claim) = sending.0.claim(id) else { return Ok(()) };
-    mark(db, lang, id, &ask, changed).await.inspect_err(|e| {
-        // Each of these may have been paid for, so they aren't asked for endlessly.
-        let bad = matches!(e, AiError::Failed(m) if m.starts_with("The AI's answer")) || e.partly();
-        let noted = db.conn().execute(
-            "UPDATE conversations SET state = 'waiting', error = ?2, bad_answers = bad_answers + ?3 WHERE id = ?1 AND state IN ('asking', 'waiting')",
-            params![id, e.to_string(), bad],
-        );
-        if let Err(e) = noted {
-            eprintln!("real talk: noting why it waits: {e}");
+    let state = || realtalk::get(&db.conn(), id).map(|c| c.state).unwrap_or_default();
+    loop {
+        let Ok(claim) = sending.claims.claim(id) else { return Ok(()) };
+        let before = state();
+        let result = mark(db, lang, id, at_once, &ask, changed).await;
+        if let Err(e) = &result {
+            // Each of these may have been paid for, so they aren't asked for endlessly.
+            let bad = is_unreadable(e) || e.partly();
+            let noted = db.conn().execute(
+                "UPDATE conversations SET state = 'waiting', error = ?2, bad_answers = bad_answers + ?3 WHERE id = ?1 AND state IN ('asking', 'waiting')",
+                params![id, e.to_string(), bad],
+            );
+            if let Err(e) = noted {
+                eprintln!("real talk: noting why it waits: {e}");
+            }
+            *sending.rest.lock().unwrap() = Some(Instant::now() + REST);
         }
-    })
+        drop(claim);
+        // It ended just as the last was read: whoever came to send the rest was turned away.
+        if result.is_err() || state() != "asking" || before == "asking" {
+            return result;
+        }
+    }
 }
 
 pub async fn send(db: &Db, sending: &Sending, lang: &str, id: i64, changed: &(dyn Fn() + Sync)) -> Result<(), AiError> {
-    send_with(db, sending, lang, id, |a| async move { ai::ask(db, &a, &|_| {}).await }, changed).await
+    // Eksigo's server lets an account ask two things at once: one of them is the learner's own.
+    let at_once = if ai::status(db).using == Some("chatgpt") { 3 } else { 1 };
+    send_with(db, sending, lang, id, at_once, |a| async move { ai::ask(db, &a, &|_| {}).await }, changed).await
+}
+
+/// The conversations still going on that have something to send, unless the AI refused a moment ago.
+pub fn live(conn: &Connection, sending: &Sending) -> anyhow::Result<Vec<i64>> {
+    if sending.rest.lock().unwrap().is_some_and(|until| Instant::now() < until) {
+        return Ok(Vec::new());
+    }
+    let mut st = conn.prepare("SELECT id FROM conversations WHERE state IN ('listening', 'processing') AND english_ms >= ?1 ORDER BY id")?;
+    let ids = st.query_map([ENOUGH_ENGLISH_MS], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(ids)
+}
+
+/// How many sentences of a conversation still going on have been reviewed.
+pub fn reviewed_so_far(conn: &Connection, id: i64) -> usize {
+    let so_far: Option<String> = conn.query_row("SELECT parts FROM conversations WHERE id = ?1", [id], |r| r.get(0)).unwrap_or_default();
+    so_far.and_then(|j| serde_json::from_str::<SoFar>(&j).ok()).map_or(0, |s| s.lines.len())
 }
 
 /// The conversations whose text is waiting to be sent, oldest first, so each "since last time" has its last time.
@@ -532,6 +700,7 @@ mod tests {
     fn a_review_fits_what_was_said() {
         let said = line("Yesterday I go to the interview, and he don't ask much question.");
         let a = Answer {
+            help: 7.into(),
             n: 1,
             mistakes: vec![mistake("go", "went"), mistake("he DON’T", "he didn't"), mistake("much question", "many questions"), mistake("never said", "x"), mistake("the interview", "The interview.")],
             better: "Yesterday I ⟦went⟧ to the interview, and he ⟦didn't ask many questions⟧.".into(),
@@ -566,16 +735,16 @@ mod tests {
         assert_eq!(take_in(&mut lines, &[1, 2], answer).unwrap(), 1);
         assert_eq!(lines.iter().map(|l| l.reviewed).collect::<Vec<_>>(), [false, true, false]);
         assert_eq!(lines[1].mistakes.len(), 1);
-        assert_eq!(next(&lines, &[2]), [0]);
+        assert_eq!(next(&lines, &HashSet::from([2])), [0]);
     }
 
     #[test]
     fn a_few_dozen_sentences_go_at_once() {
         let lines: Vec<Line> = (0..70).map(|_| line("so we talk")).collect();
-        assert_eq!(next(&lines, &[]).len(), AT_ONCE);
+        assert_eq!(next(&lines, &HashSet::new()).len(), AT_ONCE);
         let long = vec!["word"; 200].join(" ");
-        assert_eq!(next(&[line(&long), line(&long), line(&long)], &[]), [0, 1]);
-        assert_eq!(next(&[line(&vec!["word"; 900].join(" ")), line("x")], &[]), [0], "never none");
+        assert_eq!(next(&[line(&long), line(&long), line(&long)], &HashSet::new()), [0, 1]);
+        assert_eq!(next(&[line(&vec!["word"; 900].join(" ")), line("x")], &HashSet::new()), [0], "never none");
         let q = question(&lines, &[30, 31]);
         assert!(q.starts_with("Said just before, not to be marked:\nso we talk\n") && q.ends_with("The sentences to mark:\n31. so we talk\n32. so we talk"), "{q}");
         assert!(question(&lines, &[0]).starts_with("The sentences to mark:\n1. "));
@@ -647,12 +816,12 @@ mod tests {
         assert!(f.is_none() && lines.len() == 3 && lines.iter().all(|l| !l.reviewed));
 
         // While it is being sent, a second send does nothing.
-        let held = sending.0.claim(first).unwrap();
-        send_with(&db, &sending, "zh", first, &ask, NO).await.unwrap();
+        let held = sending.claims.claim(first).unwrap();
+        send_with(&db, &sending, "zh", first, 1, &ask, NO).await.unwrap();
         assert!(asked.lock().unwrap().is_empty());
         drop(held);
 
-        send_with(&db, &sending, "zh", first, &ask, NO).await.unwrap();
+        send_with(&db, &sending, "zh", first, 1, &ask, NO).await.unwrap();
         let c = realtalk::get(&db.conn(), first).unwrap();
         assert_eq!((c.state.as_str(), c.title.as_str()), ("done", "Weekend plans"));
         let (f, lines) = reviewed(&db.conn(), first).unwrap();
@@ -665,15 +834,15 @@ mod tests {
             assert!(a[1].turns[0].text.contains("2. We go there yesterday.") && a[1].turns[0].text.contains("- 2: go → went") && !a[1].turns[0].text.contains("last conversation"));
         }
         // It is asked once.
-        send_with(&db, &sending, "zh", first, &ask, NO).await.unwrap();
+        send_with(&db, &sending, "zh", first, 1, &ask, NO).await.unwrap();
         assert!(!review_rest(&db.conn(), "zh", first).unwrap());
         assert_eq!(asked.lock().unwrap().len(), 2);
 
         let next = conversation(&db, 200, &[u(0, 40_000, "it was fine")]);
-        send_with(&db, &sending, "zh", next, &ask, NO).await.unwrap();
+        send_with(&db, &sending, "zh", next, 1, &ask, NO).await.unwrap();
         let second = asked.lock().unwrap()[3].turns[0].text.clone();
         assert!(second.contains("To work on: Articles.") && second.contains("go → went") && second.contains("\"very\" 3 times"), "{second}");
-        assert!(sending.0.claim(next).is_ok(), "released");
+        assert!(sending.claims.claim(next).is_ok(), "released");
     }
 
     #[tokio::test]
@@ -696,7 +865,7 @@ mod tests {
                 async move { r }
             }
         };
-        assert_eq!(send_with(&db, &sending, "en", id, limit_after(1), &changed).await, Err(AiError::Limit));
+        assert_eq!(send_with(&db, &sending, "en", id, 1, limit_after(1), &changed).await, Err(AiError::Limit));
         let c = realtalk::get(&db.conn(), id).unwrap();
         assert_eq!((c.state.as_str(), c.error.as_deref()), ("waiting", Some("ChatGPT's limit is used up for now.")));
         assert_eq!(to_send(&db.conn(), false).unwrap(), [id]);
@@ -707,7 +876,7 @@ mod tests {
         assert_eq!(times.load(std::sync::atomic::Ordering::Relaxed), 1);
 
         asked.lock().unwrap().clear();
-        send_with(&db, &sending, "en", id, limit_after(99), &changed).await.unwrap();
+        send_with(&db, &sending, "en", id, 1, limit_after(99), &changed).await.unwrap();
         let a = asked.lock().unwrap();
         assert_eq!(a.len(), 3, "31 to 60, 61 to 70, the whole; the first 30 were kept");
         assert!(a[0].turns[0].text.contains("mark:\n31. ") && a[1].turns[0].text.contains("mark:\n61. "));
@@ -729,7 +898,7 @@ mod tests {
                 async move { if r == r#"{"sentences": []}"# { Ok(r#"{"sentences": [{"n": 1}]}"#.into()) } else { Ok(r) } }
             }
         };
-        send_with(&db, &sending, "en", id, ask(false), NO).await.unwrap();
+        send_with(&db, &sending, "en", id, 1, ask(false), NO).await.unwrap();
         assert_eq!(*asked.lock().unwrap(), 3);
         assert!(reviewed(&db.conn(), id).unwrap().1.iter().all(|l| l.reviewed));
     }
@@ -751,7 +920,7 @@ mod tests {
 
         assert!(review_rest(&db.conn(), "en", id).unwrap());
         assert!(reviewed(&db.conn(), id).unwrap().0.is_some(), "the old feedback stays until the new one is there");
-        send_with(&db, &Sending::default(), "en", id, |a| { let r = answer(&a, "New", None); async { Ok(r) } }, NO).await.unwrap();
+        send_with(&db, &Sending::default(), "en", id, 1, |a| { let r = answer(&a, "New", None); async { Ok(r) } }, NO).await.unwrap();
         let (_, lines) = reviewed(&db.conn(), id).unwrap();
         assert!(lines.iter().all(|l| l.reviewed) && lines[2].better.is_empty());
         assert_eq!(realtalk::get(&db.conn(), id).unwrap().title, "New");
@@ -763,7 +932,7 @@ mod tests {
         let sending = Sending::default();
         let id = conversation(&db, 100, &[u(0, 40_000, "hello there")]);
         for _ in 0..BAD_ANSWERS {
-            assert!(send_with(&db, &sending, "en", id, |_| async { Ok("{}".to_string()) }, NO).await.is_err());
+            assert!(send_with(&db, &sending, "en", id, 1, |_| async { Ok("{}".to_string()) }, NO).await.is_err());
         }
         let c = db.conn();
         assert_eq!(realtalk::get(&c, id).unwrap().state, "waiting");
@@ -778,7 +947,151 @@ mod tests {
     async fn too_little_english_is_never_sent() {
         let db = Db::open_in_memory().unwrap();
         let id = conversation(&db, 100, &[u(0, 5_000, "hi")]);
-        send_with(&db, &Sending::default(), "en", id, |_| async { panic!("asked") as Result<String, AiError> }, NO).await.unwrap();
+        send_with(&db, &Sending::default(), "en", id, 1, |_| async { panic!("asked") as Result<String, AiError> }, NO).await.unwrap();
         assert_eq!(realtalk::get(&db.conn(), id).unwrap().state, "asking");
+    }
+
+    /// Says `text` in a conversation that is still listened to, and writes it down.
+    fn say(db: &Db, id: i64, at: i64, text: &str, heard_to: i64) {
+        let x = u(at, 9_000, text);
+        let words: Vec<(i64, i64, &str)> = x.words.iter().map(|w| (w.start_ms, w.end_ms, w.text.as_str())).collect();
+        let c = db.conn();
+        c.execute(
+            "INSERT INTO utterances (conversation_id, piece_ms, start_ms, end_ms, text, words) VALUES (?1, 0, ?2, ?3, ?4, ?5)",
+            params![id, x.start_ms, x.end_ms, x.text, serde_json::to_string(&words).unwrap()],
+        )
+        .unwrap();
+        c.execute("UPDATE conversations SET english_ms = english_ms + 9000, done_ms = ?2 WHERE id = ?1", params![id, heard_to]).unwrap();
+    }
+
+    #[tokio::test]
+    async fn sentences_are_sent_while_the_conversation_goes_on() {
+        let db = Db::open_in_memory().unwrap();
+        let sending = Sending::default();
+        let id = realtalk::create(&db.conn(), 100).unwrap();
+        let asked = Mutex::new(Vec::new());
+        let ask = |a: Ask<'static>| {
+            let r = answer(&a, "T", None);
+            asked.lock().unwrap().push(a);
+            async { Ok(r) }
+        };
+        let send = || send_with(&db, &sending, "en", id, 3, &ask, NO);
+        // Under half a minute of English, nothing is sent.
+        say(&db, id, 0, "We go there. It was nice.", 10_000);
+        assert!(live(&db.conn(), &sending).unwrap().is_empty());
+        send().await.unwrap();
+        for i in 1..3 {
+            say(&db, id, i * 10_000, "We go there. It was nice.", i * 10_000 + 10_000);
+        }
+        say(&db, id, 30_000, "We go there. And then", 39_500);
+        // Seven, and one that isn't over: not worth a request yet.
+        assert_eq!(live(&db.conn(), &sending).unwrap(), [id]);
+        send().await.unwrap();
+        assert!(asked.lock().unwrap().is_empty());
+        say(&db, id, 39_500, "we go home. Yeah. Then we", 49_000);
+        send().await.unwrap();
+        let first = asked.lock().unwrap()[0].turns[0].text.clone();
+        assert!(first.ends_with("7. We go there.\n8. And then we go home.") && !first.contains("Then we"), "{first}");
+        assert_eq!(reviewed_so_far(&db.conn(), id), 8);
+        assert_eq!(realtalk::get(&db.conn(), id).unwrap().state, "listening");
+
+        // The other person talks: what waited long enough goes, though it is only one.
+        db.conn().execute("UPDATE conversations SET done_ms = 130000 WHERE id = ?1", [id]).unwrap();
+        send().await.unwrap();
+        assert_eq!(asked.lock().unwrap().len(), 2);
+        send().await.unwrap();
+        assert_eq!(asked.lock().unwrap().len(), 2, "nothing twice");
+
+        // After Stop only the whole is left.
+        db.conn().execute("UPDATE conversations SET state = 'asking' WHERE id = ?1", [id]).unwrap();
+        send().await.unwrap();
+        assert_eq!(asked.lock().unwrap().iter().map(|a| a.feature).collect::<Vec<_>>(), ["real-talk-lines", "real-talk-lines", "real-talk-summary"]);
+        assert_eq!(realtalk::get(&db.conn(), id).unwrap().state, "done");
+    }
+
+    #[tokio::test]
+    async fn stopping_while_the_last_answer_is_on_its_way_loses_nothing() {
+        let db = Db::open_in_memory().unwrap();
+        let sending = Sending::default();
+        let id = realtalk::create(&db.conn(), 100).unwrap();
+        for i in 0..4 {
+            say(&db, id, i * 10_000, "We go there. It was nice. We go home.", 200_000);
+        }
+        let asked = Mutex::new(0);
+        send_with(&db, &sending, "en", id, 1, |a| {
+            *asked.lock().unwrap() += 1;
+            // Stop is pressed, and whoever comes to send the rest is turned away.
+            db.conn().execute("UPDATE conversations SET state = 'asking' WHERE id = ?1", [id]).unwrap();
+            let r = answer(&a, "T", None);
+            async { Ok(r) }
+        }, NO).await.unwrap();
+        assert_eq!((*asked.lock().unwrap(), realtalk::get(&db.conn(), id).unwrap().state.as_str()), (2, "done"));
+    }
+
+    #[tokio::test]
+    async fn a_refusal_while_listening_rests_and_says_nothing() {
+        let db = Db::open_in_memory().unwrap();
+        let sending = Sending::default();
+        let id = realtalk::create(&db.conn(), 100).unwrap();
+        for i in 0..4 {
+            say(&db, id, i * 10_000, "We go there. It was nice. We go home.", 200_000);
+        }
+        assert!(send_with(&db, &sending, "en", id, 3, |_| async { Err(AiError::Limit) }, NO).await.is_err());
+        let c = realtalk::get(&db.conn(), id).unwrap();
+        assert_eq!((c.state.as_str(), c.error), ("listening", None));
+        assert!(live(&db.conn(), &sending).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn several_go_at_once_and_a_broken_answer_is_asked_again() {
+        let db = Db::open_in_memory().unwrap();
+        let sending = Sending::default();
+        let long: Vec<_> = (0..130).map(|i| u(i * 20_000, 3_000, "So we go.")).collect();
+        let id = conversation(&db, 100, &long);
+        let (running, most, n) = (Mutex::new(0), Mutex::new(0), Mutex::new(0));
+        let ask = |a: Ask<'static>| {
+            let r = {
+                let mut n = n.lock().unwrap();
+                *n += 1;
+                if *n == 2 { r#"{"sentences": [{"n": 31, "why": "“a" b"}]}"#.into() } else { answer(&a, "T", None) }
+            };
+            let (running, most) = (&running, &most);
+            async move {
+                *running.lock().unwrap() += 1;
+                let now = *running.lock().unwrap();
+                let mut m = most.lock().unwrap();
+                *m = now.max(*m);
+                drop(m);
+                tokio::task::yield_now().await;
+                *running.lock().unwrap() -= 1;
+                Ok(r)
+            }
+        };
+        send_with(&db, &sending, "en", id, 3, ask, NO).await.unwrap();
+        assert_eq!((*most.lock().unwrap(), *n.lock().unwrap()), (3, 7), "five, one of them twice, and the whole");
+        let (f, lines) = reviewed(&db.conn(), id).unwrap();
+        assert!(f.is_some() && lines.len() == 130 && lines.iter().all(|l| l.reviewed && l.mistakes.len() == 1));
+    }
+
+    #[test]
+    fn what_helps_most_comes_first() {
+        let fixed = |help: u32| Line { better: "b".into(), help, ..line("So we go.") };
+        let mut lines = vec![fixed(3), fixed(9), line("Fine."), fixed(5), fixed(0)];
+        assert_eq!(best(&lines), [0, 1, 3, 4]);
+        put_first(&mut lines, r#"{"summary": "s", "first": [4, 3, 99, "x", 1, 4]}"#);
+        let mut order: Vec<usize> = (0..5).collect();
+        order.sort_by_key(|i| std::cmp::Reverse(lines[*i].help));
+        assert_eq!(order[..3], [3, 0, 1]);
+        assert!(lines[2].help == 0 && lines[0].help > 10);
+        let taken = |a: &str| { let mut l = vec![line("He go.")]; take_in(&mut l, &[0], a).map(|_| l[0].help) };
+        assert_eq!(taken(r#"{"sentences": [{"n": 1, "better": "He ⟦goes⟧.", "help": 8}]}"#), Ok(8));
+        assert_eq!(taken(r#"{"sentences": [{"n": 1, "better": "He ⟦goes⟧.", "help": "much"}]}"#), Ok(0));
+        assert_eq!(taken(r#"{"sentences": [{"n": 1, "better": "", "help": 8}]}"#), Ok(0));
+    }
+
+    #[test]
+    fn yeah_okay_is_not_sent() {
+        assert!(["Yeah.", "Okay, okay, yeah.", "Um, so…", "Mm-hmm."].iter().all(|t| only_sounds(t)));
+        assert!(!only_sounds("Yeah, I know."));
     }
 }

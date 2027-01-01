@@ -401,7 +401,8 @@ export type Conversation = {
   error: string | null;
 };
 /** The one being listened to now. `englishMs` runs a piece behind. */
-export type RealTalkNow = { conversationId: number; ms: number; englishMs: number; paused: boolean; silent: boolean };
+/** `reviewed`: the sentences the AI has been through while listening goes on. */
+export type RealTalkNow = { conversationId: number; ms: number; englishMs: number; reviewed: number; paused: boolean; silent: boolean };
 export type RealTalkPage = {
   conversations: Conversation[];
   listening: RealTalkNow | null;
@@ -430,6 +431,8 @@ export type SaidLine = {
   better: string;
   note: string;
   phrase: string;
+  /** How much its correction helps: higher is better (realtalk_feedback.rs). */
+  help: number;
 };
 export type ConversationDetail = Conversation & {
   feedback: RealTalkFeedback | null;

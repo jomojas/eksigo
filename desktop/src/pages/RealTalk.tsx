@@ -23,7 +23,7 @@ import {
 } from "../lib/backend";
 import { clock, whenDay } from "../lib/format";
 import { locale, t } from "../lib/i18n";
-import { conversationPath, length, saveSaid, setProblem, SHORTCUT, useProblem, worthLearning } from "../lib/realtalk";
+import { conversationPath, length, mostHelpfulFirst, saveSaid, setProblem, SHORTCUT, useProblem, worthLearning } from "../lib/realtalk";
 import { useMeaningLanguage } from "../lib/words";
 import { AddAll, AddWord, Marked } from "./Speak";
 
@@ -214,6 +214,7 @@ function ListeningBar({ now, busy, onPause, onStop }: { now: RealTalkNow; busy: 
         <b>{t(now.paused ? "Real Talk · paused" : "Real Talk · listening")}</b>
         <span className="muted" style={{ fontSize: 12 }}>
           {t("English so far: {n}", { n: length(now.englishMs) })} · {t("Stops by itself at 3 hours")}
+          {now.reviewed > 0 && ` · ${t("Sentences reviewed: {n}", { n: now.reviewed })}`}
         </span>
         {now.silent && !now.paused && <span style={{ fontSize: 12, color: "var(--semantic-error)" }}>{t("Check that the microphone is allowed for Eksigo and not muted.")}</span>}
       </div>
@@ -257,7 +258,7 @@ function FirstTime({ busy, taken, onAllow }: { busy: boolean; taken: boolean; on
       </>,
     ],
     ["Talk as you normally would", t("Only your microphone is heard, never the call's sound. Only your English is kept, and the audio is deleted.")],
-    ["Read the feedback", t("The text goes to the AI by itself when you stop. The feedback is here a few minutes later.")],
+    ["Read the feedback", t("The text goes to the AI by itself while you talk. The feedback is here soon after you stop.")],
   ];
   return (
     <div className="panel rt-intro">
@@ -435,8 +436,13 @@ function AudioLine({ c }: { c: ConversationDetail }) {
 
 const saidWell = (l: SaidLine) => l.reviewed && !l.better && l.mistakes.length === 0;
 
-/** One sentence of the article, and under it what the AI says about it. `next`: its review is the next to come. */
-function Sentence({ l, next, save }: { l: SaidLine; next: boolean; save: () => Promise<unknown> }) {
+/** So many go to My words with one click: a long conversation has hundreds. */
+const BEST = 15;
+/** So many corrections are shown at first, so what comes after them is in reach. */
+const SHOWN = 20;
+
+/** One sentence to learn from, and under it what the AI says about it. */
+function Correction({ l, save }: { l: SaidLine; save: () => Promise<unknown> }) {
   return (
     <div className="rt-sentence">
       <span className="mono muted rt-at" title={t("When you said it")}>
@@ -446,16 +452,6 @@ function Sentence({ l, next, save }: { l: SaidLine; next: boolean; save: () => P
         <p className="rt-words selectable">
           <Marked text={l.said} kind="wrong" />
         </p>
-        {next && (
-          <p className="rt-why" role="status">
-            <span className="spin spin-xs" aria-hidden="true" /> {t("Reviewing…")}
-          </p>
-        )}
-        {saidWell(l) && (
-          <p className="rt-why rt-well">
-            <Icon name="check" size={12} stroke={2} /> {t("Said well")}
-          </p>
-        )}
         {l.better && (
           <div className="rt-better">
             <p className="sp-fix selectable">
@@ -479,12 +475,40 @@ function Sentence({ l, next, save }: { l: SaidLine; next: boolean; save: () => P
   );
 }
 
+/** Everything said, in the order it was said, folded up: to read it again, or look up what was said when. */
+function Everything({ c }: { c: ConversationDetail }) {
+  return (
+    <details className="rt-all" open={c.state === "short"}>
+      <summary>
+        {t("Everything you said")} <span className="tag">{c.lines.length}</span>
+      </summary>
+      <div className="rt-article">
+        {c.lines.map((l) => (
+          <div key={l.atMs} className="rt-sentence">
+            <span className="mono muted rt-at">{clock(l.atMs / 1000)}</span>
+            <p className="rt-words selectable">
+              <Marked text={l.said} kind="wrong" />
+              {saidWell(l) && (
+                <span className="rt-well" title={t("Said well")}>
+                  {" "}
+                  <Icon name="check" size={12} stroke={2} />
+                </span>
+              )}
+            </p>
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+
 function ConversationPage() {
   const id = Number(useParams().id);
   const navigate = useNavigate();
   const [lang] = useMeaningLanguage();
   const [c, setC] = useState<ConversationDetail | null>(null);
   const [confirm, setConfirm] = useState(false);
+  const [all, setAll] = useState(false);
   const { status: ai } = useAi();
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(() => {
@@ -500,9 +524,10 @@ function ConversationPage() {
 
   const f = c.feedback;
   const reviewed = c.lines.filter((l) => l.reviewed).length;
-  const better = c.lines.filter((l) => l.better);
-  const addAll = async () => {
-    for (const l of better) await saveSaid(lang, c.id, l);
+  const toLearn = mostHelpfulFirst(c.lines);
+  const best = toLearn.filter((l) => l.better).slice(0, BEST);
+  const addBest = async () => {
+    for (const l of best) await saveSaid(lang, c.id, l);
   };
   const remove = async () => {
     try {
@@ -579,16 +604,23 @@ function ConversationPage() {
             </div>
           )}
 
-          {c.lines.length > 0 && (
-            <section className="sp-fb" aria-label={t("What you said")}>
+          {toLearn.length > 0 && (
+            <section className="sp-fb" aria-label={t("What to say better")}>
               <div className="sp-fbh">
-                <h2 className="h2">{t("What you said")}</h2>
+                <h2 className="h2">{t("What to say better")}</h2>
+                <span className="tag">{toLearn.length}</span>
+                <span className="muted rt-order">{t("Most helpful first")}</span>
               </div>
               <div className="rt-article">
-                {c.lines.map((l, i) => (
-                  <Sentence key={l.atMs} l={l} next={c.state === "asking" && i === c.lines.findIndex((x) => !x.reviewed)} save={() => saveSaid(lang, c.id, l)} />
+                {(all ? toLearn : toLearn.slice(0, SHOWN)).map((l) => (
+                  <Correction key={l.atMs} l={l} save={() => saveSaid(lang, c.id, l)} />
                 ))}
               </div>
+              {!all && toLearn.length > SHOWN && (
+                <button type="button" className="btn btn-sm rt-more" onClick={() => setAll(true)}>
+                  {t("Show all {n}", { n: toLearn.length })}
+                </button>
+              )}
             </section>
           )}
 
@@ -616,6 +648,8 @@ function ConversationPage() {
               </div>
             </section>
           )}
+
+          {c.lines.length > 0 && <Everything c={c} />}
         </section>
         <aside className="insp" aria-label={t("This conversation")}>
           {reviewed > 0 && (
@@ -631,7 +665,7 @@ function ConversationPage() {
               </Prop>
             </div>
           )}
-          {f && better.length > 0 && <AddAll label={t("Add all {n} to My words", { n: better.length })} save={addAll} />}
+          {f && best.length > 0 && <AddAll label={t(best.length < BEST ? "Add all {n} to My words" : "Add the best {n} to My words", { n: best.length })} save={addBest} />}
           {f && last !== null && reviewed === c.lines.length && (
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <div className="eyebrow">{t("Since your last conversation")}</div>

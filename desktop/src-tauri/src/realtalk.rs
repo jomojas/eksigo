@@ -43,9 +43,10 @@ pub const ENOUGH_ENGLISH_MS: i64 = 30_000;
 pub const SLIP_MS: i64 = 2_000;
 
 /// A piece is ended at the first pause after this long…
-const PIECE: usize = 2 * 60 * WHISPER_RATE as usize;
+/// (Short, so what was said is soon written down and on its way to the AI.)
+const PIECE: usize = 30 * WHISPER_RATE as usize;
 /// …and without one by this long.
-const PIECE_AT_MOST: usize = 3 * 60 * WHISPER_RATE as usize;
+const PIECE_AT_MOST: usize = 90 * WHISPER_RATE as usize;
 
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
@@ -855,13 +856,13 @@ mod tests {
         for path in &done {
             assert_eq!(piece_ms(path).unwrap(), at, "each starts where the last ended");
             let len = ms_of(audio::load_for_whisper(path).unwrap().len());
-            assert!(len <= 182_000, "three minutes, give or take the block it was in: {len}");
+            assert!(len <= 92_000, "a minute and a half, give or take the block it was in: {len}");
             at += len;
         }
         assert_eq!(at, 600_000);
-        // The first ended in a pause, soon after two minutes.
+        // The first ended in a pause, soon after half a minute.
         let first = piece_ms(&done[1]).unwrap();
-        assert!((118_000..140_000).contains(&first) && first % 20_000 != 0, "{first}");
+        assert!((30_000..52_000).contains(&first) && first % 20_000 != 0, "{first}");
         std::fs::remove_dir_all(dir).ok();
     }
 
