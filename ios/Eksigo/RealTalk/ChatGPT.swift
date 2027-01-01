@@ -312,6 +312,7 @@ final class ChatGPT {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            try Task.checkCancellation()  // deleted meanwhile
             guard let (bytes, response) = try? await URLSession.shared.bytes(for: request) else { throw Self.offline }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard 200..<300 ~= status else {
@@ -349,21 +350,29 @@ final class ChatGPT {
             switch e["type"] as? String {
             case "response.output_text.delta": text += e["delta"] as? String ?? ""
             case "response.completed": done = true
-            case "error": throw ChatGPT.problem(200, ChatGPT.errorCode(e))
-            case "response.failed": throw ChatGPT.problem(200, ChatGPT.errorCode(e["response"] as? [String: Any] ?? [:]))
+            case "error": throw ChatGPT.partway(ChatGPT.errorCode(e))
+            case "response.failed": throw ChatGPT.partway(ChatGPT.errorCode(e["response"] as? [String: Any] ?? [:]))
             case "response.incomplete": throw ChatGPT.broke
             default: break
             }
         }
     }
 
+    /// It failed after the answer had begun: unless it says why, the same as one that broke off.
+    private static func partway(_ code: String) -> Problem {
+        let p = problem(200, code)
+        return p == busy ? broke : p
+    }
+
+    private static let busy = Problem.failed("ChatGPT is busy. Try again in a moment.")
+
     static func problem(_ status: Int, _ code: String) -> Problem {
         var c = Substring(code)
         for p in ["subscription_sharing_v2_", "subscription_sharing_"] where c.hasPrefix(p) { c = c.dropFirst(p.count) }
         if c == "usage_limit_exceeded" { return .limit }
         if c == "user_not_eligible" { return .failed(noPlan) }
-        if ended.contains(code) || code == "invalid_token" || code == "invalid_api_key" { return .notConnected }
-        return .failed("ChatGPT is busy. Try again in a moment.")
+        if ended.contains(code) || code == "invalid_token" || code == "invalid_api_key" || status == 401 { return .notConnected }
+        return busy
     }
 
     /// A small model of the plan's, which answers sooner and uses less of the limit.

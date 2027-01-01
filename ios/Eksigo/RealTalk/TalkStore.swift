@@ -13,6 +13,8 @@ final class TalkStore {
     private(set) var writing: String?
     /// What ChatGPT is being asked now: the sentences, by conversation; none of them when it is asked about the whole.
     private var asking: [String: [[Int]]] = [:]
+    /// The same requests, to stop them when the conversation is deleted.
+    @ObservationIgnored private var requests: [String: [Task<Void, Never>]] = [:]
 
     let recorder = TalkRecorder()
     let chatGPT: ChatGPT
@@ -104,6 +106,7 @@ final class TalkStore {
     func delete(_ id: String) {
         talks.removeAll { $0.id == id }
         if writing == id { writer?.cancel() }
+        requests.removeValue(forKey: id)?.forEach { $0.cancel() }
         try? FileManager.default.removeItem(at: audio(id))
         try? FileManager.default.removeItem(at: text(id))
     }
@@ -210,12 +213,12 @@ final class TalkStore {
     private func review() {
         while chatGPT.connected, asking.values.reduce(0, { $0 + $1.count }) < Self.atOnce, let (t, asked) = nextToAsk() {
             asking[t.id, default: []].append(asked)
-            Task {
+            requests[t.id, default: []].append(Task {
                 if asked.isEmpty { await askAboutTheWhole(t) } else { await ask(asked, of: t) }
                 if let i = asking[t.id]?.firstIndex(of: asked) { asking[t.id]?.remove(at: i) }
-                if asking[t.id]?.isEmpty == true { asking[t.id] = nil }
+                if asking[t.id]?.isEmpty == true { (asking[t.id], requests[t.id]) = (nil, nil) }
                 go()
-            }
+            })
         }
     }
 

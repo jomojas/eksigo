@@ -136,6 +136,11 @@ final class Syncer {
                 // The first account on this phone: what is here (words from Real Talk) is added to it. What the account
                 // has comes first, so a word it knows already keeps its progress. From the start each time, until all
                 // of it is here.
+                if let other = defaults.object(forKey: "sync.joining") as? Int, other != user.id {
+                    // Broken off with another account, whose words may be here already.
+                    do { try store.startOver() } catch { throw SaveFailed() }
+                }
+                defaults.set(user.id, forKey: "sync.joining")
                 var since: Int64 = 0
                 while true {
                     let answer = try await API.shared.sync(token: token, since: since, changes: [])
@@ -145,6 +150,7 @@ final class Syncer {
                     if !answer.more { break }
                 }
                 defaults.set(user.id, forKey: "sync.account")
+                defaults.removeObject(forKey: "sync.joining")
             } else if before != user.id {
                 // Another account than last time: start over with it.
                 do { try store.startOver() } catch { throw SaveFailed() }

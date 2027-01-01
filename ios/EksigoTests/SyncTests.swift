@@ -167,6 +167,15 @@ struct SyncTests {
         #expect(s.records(dirtyOnly: true).first { $0.key == "gist" }?.changedAt == 1_001)
     }
 
+    /// Added and removed again on this phone before signing in: the account's own copy of the word stays.
+    @Test func aRemovalBeforeTheFirstSignInStaysHere() throws {
+        let s = try store()
+        s.put("word", "gist", ["text": "gist", "level": "new", "contexts": []])
+        s.remove("word", "gist")
+        try s.apply([SyncChange(kind: "word", key: "gist", changedAt: 1_000, data: AnyJSON(["text": "gist", "level": "known", "contexts": []]))], joining: true)
+        #expect(s.word("gist")?.level == "known" && s.records(dirtyOnly: true).isEmpty)
+    }
+
     /// A sentence added here while offline goes to the computer, though it changed the word later.
     @Test func aSentenceAddedOfflineIsStillSent() throws {
         let s = try store()

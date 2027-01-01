@@ -47,8 +47,8 @@ const WAITED_MS: i64 = 60_000;
 const REST: Duration = Duration::from_secs(300);
 /// The AI picks the best from the corrections it gave the highest marks, so many at most.
 const BEST_OF: usize = 60;
-/// The look at the whole gets so many characters of what was said: Eksigo's server takes 120,000 in all.
-const WHOLE_AT_MOST: usize = 90_000;
+/// The look at the whole gets so many characters in all: Eksigo's server takes 120,000.
+const WHOLE_AT_MOST: usize = 115_000;
 /// So many of the sentences before go along, to understand the first ones.
 const BEFORE: usize = 4;
 /// After this many answers in a row that couldn't be read or never arrived whole, it is only asked again when the app
@@ -607,7 +607,9 @@ where
     let none = |s: String| if s.is_empty() { "none\n".into() } else { s };
     let found = none(mistakes_in(&lines, 200));
     let best = none(best(&lines).into_iter().map(|i| format!("- {}: {}\n", i + 1, plain(&lines[i].better))).collect());
-    let text = format!("{last}This conversation:\n{}\n\nThe mistakes found:\n{found}\nThe corrections that may help the most:\n{best}", numbered_within(&lines, WHOLE_AT_MOST));
+    let found = format!("\n\nThe mistakes found:\n{found}\nThe corrections that may help the most:\n{best}");
+    let room = WHOLE_AT_MOST.saturating_sub(last.chars().count() + found.chars().count());
+    let text = format!("{last}This conversation:\n{}{found}", numbered_within(&lines, room));
     let answer = ask(Ask::new("real-talk-summary", lang, text)).await?;
     let feedback = parse(&answer, &utterances)?;
     put_first(&mut lines, &answer);
@@ -649,8 +651,14 @@ where
         let before = state();
         let result = mark(db, lang, id, at_once, &ask, changed).await;
         if let Err(e) = &result {
-            // Each of these may have been paid for, so they aren't asked for endlessly.
-            let bad = is_unreadable(e) || e.partly();
+            let after = state();
+            if after.is_empty() {
+                return Ok(()); // deleted meanwhile
+            }
+            // Each of these may have been paid for, so they aren't asked for endlessly. One that Stop came in between of
+            // doesn't take away the try there is after it.
+            let over = ["asking", "waiting"];
+            let bad = (is_unreadable(e) || e.partly()) && (over.contains(&before.as_str()) || !over.contains(&after.as_str()));
             let noted = db.conn().execute(
                 // One still going on says nothing yet, but its broken answers count as well.
                 "UPDATE conversations SET state = CASE WHEN state = 'asking' THEN 'waiting' ELSE state END,
@@ -677,6 +685,10 @@ pub async fn send(db: &Db, sending: &Sending, lang: &str, id: i64, changed: &(dy
     let ask = |a| async move {
         // Also when another conversation is being sent, or the learner changed to Eksigo AI meanwhile.
         let _alone = if ai::status(db).using == Some("chatgpt") { None } else { Some(sending.one.lock().await) };
+        // Deleted while it waited: its text isn't sent any more (`send_with` sees that it is gone).
+        if realtalk::get(&db.conn(), id).is_err() {
+            return Ok(String::new());
+        }
         ai::ask(db, &a, &|_| {}).await
     };
     send_with(db, sending, lang, id, at_once, ask, changed).await
@@ -1098,6 +1110,35 @@ mod tests {
         assert_eq!((c.state.as_str(), c.error.as_deref()), ("waiting", Some(AiError::BROKE)));
         assert!(to_send(&db.conn(), false).unwrap().is_empty());
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_conversation_deleted_while_it_waits_is_dropped_quietly() {
+        let db = Db::open_in_memory().unwrap();
+        let sending = Sending::default();
+        let id = conversation(&db, 100, &[u(0, 40_000, "We go there. It was nice.")]);
+        let gone = |_: Ask<'static>| {
+            db.conn().execute("DELETE FROM conversations WHERE id = ?1", [id]).unwrap();
+            async { Ok(String::new()) }
+        };
+        assert_eq!(send_with(&db, &sending, "en", id, 1, gone, NO).await, Ok(()));
+        assert!(sending.rest.lock().unwrap().is_none(), "other conversations aren't held up");
+    }
+
+    #[tokio::test]
+    async fn a_failure_that_stop_came_in_between_of_leaves_one_more_try() {
+        let db = Db::open_in_memory().unwrap();
+        let id = realtalk::create(&db.conn(), 100).unwrap();
+        for i in 0..4 {
+            say(&db, id, i * 10_000, "We go there. It was nice. We go home.", 200_000);
+        }
+        db.conn().execute("UPDATE conversations SET bad_answers = 2 WHERE id = ?1", [id]).unwrap();
+        let stopped = |_: Ask<'static>| {
+            db.conn().execute("UPDATE conversations SET state = 'asking' WHERE id = ?1", [id]).unwrap();
+            async { Err(AiError::Failed(AiError::BROKE.into())) }
+        };
+        assert!(send_with(&db, &Sending::default(), "en", id, 1, stopped, NO).await.is_err());
+        assert_eq!(to_send(&db.conn(), false).unwrap(), [id]);
     }
 
     #[test]

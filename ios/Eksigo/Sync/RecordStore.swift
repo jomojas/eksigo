@@ -193,7 +193,14 @@ final class RecordStore {
     /// `joining`: this phone signs in for the first time. Of a word both have, the account's copy wins, whenever this
     /// phone's was added: it has the learner's progress, and keeps the sentences from here.
     func apply(_ incoming: [SyncChange], joining: Bool = false) throws {
-        guard !incoming.isEmpty else { return }
+        // A word added and removed here before signing in doesn't take it from the account.
+        if joining {
+            for (id, r) in byId where r.removed {
+                context.delete(r)
+                byId[id] = nil
+            }
+        }
+        guard !incoming.isEmpty else { return joining ? try save() : () }
         for c in incoming {
             let id = SyncRecord.id(c.kind, c.key)
             let here = byId[id]

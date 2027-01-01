@@ -264,6 +264,14 @@ struct ChatGPTTests {
         #expect(ChatGPT.problem(401, "token_expired") == .notConnected)
     }
 
+    @Test func errorsAreToldApart() {
+        #expect(ChatGPT.problem(401, "api_error") == .notConnected)
+        #expect(ChatGPT.problem(500, "api_error") != .notConnected && ChatGPT.problem(500, "api_error") != ChatGPT.broke)
+        var e = ChatGPT.Events()
+        #expect(throws: ChatGPT.broke) { try e.take(#"data: {"type": "response.failed", "response": {"error": {"code": "server_error"}}}"#) }
+        #expect(throws: ChatGPT.Problem.limit) { try e.take(#"data: {"type": "error", "error": {"code": "usage_limit_exceeded"}}"#) }
+    }
+
     @Test func aSmallModelIsPicked() {
         let models = { (m: [(String, String)]) in ["models": m.map { ["slug": $0.0, "visibility": $0.1] }] as [String: Any] }
         #expect(ChatGPT.pick(models([("big", "list"), ("x-mini-old", "hide"), ("x-mini", "list")])) == "x-mini")
