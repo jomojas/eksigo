@@ -67,12 +67,8 @@ struct UpNextView: View {
         .navigationTitle(asPage ? L("Up Next") : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { if asPage { ToolbarItem(placement: .topBarTrailing) { clearButton } } }
-        .alert("Clear Up Next?", isPresented: $confirmClear) {
-            Button("Cancel", role: .cancel) {}
-            Button("Clear", role: .destructive) { center.clearQueue() }
-        } message: {
-            Text(L("This removes %@ from Up Next.", plural(center.queue.count, "episode")))
-        }
+        .confirm("Clear Up Next?", isPresented: $confirmClear, "Clear",
+                 message: L("This removes %@ from Up Next.", plural(center.queue.count, "episode"))) { center.clearQueue() }
     }
 
     private var clearButton: some View {

@@ -8,6 +8,8 @@ struct RealTalkView: View {
     @State private var starting = false
     @State private var problem: String?
     @State private var noMicrophone = false
+    /// The conversation swiped to delete.
+    @State private var deleting: String?
     #if DEBUG
     @State private var sampleOpen = UserDefaults.standard.string(forKey: "openTalk")
     #endif
@@ -34,7 +36,7 @@ struct RealTalkView: View {
                     Block("Your conversations") {
                         RowGroup {
                             ForEach(talks.talks.filter { $0.state != .recording }) { t in
-                                Swipeable(actions: [SwipeAction(title: "Delete", symbol: "trash", background: Theme.error) { talks.delete(t.id) }]) {
+                                Swipeable(actions: [SwipeAction(title: "Delete", symbol: "trash", background: Theme.error) { deleting = t.id }]) {
                                     TalkRow(talk: t)
                                 }
                             }
@@ -50,11 +52,15 @@ struct RealTalkView: View {
         #endif
         .navigationTitle("Real Talk")
         .toolbarTitleDisplayMode(.inlineLarge)
-        .alert("Eksigo can't use the microphone", isPresented: $noMicrophone) {
-            Button("Open Settings") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
+        .confirm("Delete this conversation?", isPresented: .init(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), "Delete",
+                 message: "Words you added are kept.") { [deleting] in
+            if let deleting { talks.delete(deleting) }
+        }
+        .alert("The microphone is off", isPresented: $noMicrophone) {
             Button("Cancel", role: .cancel) {}
+            Button("Settings") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
         } message: {
-            Text("Allow the microphone for Eksigo in Settings, then come back.")
+            Text("Allow it for Eksigo in Settings.")
         }
     }
 
@@ -225,11 +231,7 @@ struct RecordingView: View {
         .padding(.horizontal, 24).padding(.bottom, 16)
         .canvas()
         .onChange(of: r.seconds) { levels = levels.dropFirst() + [r.level] }
-        .confirmationDialog("Discard this recording?", isPresented: $discarding, titleVisibility: .visible) {
-            Button("Discard", role: .destructive) { talks.discard() }
-        } message: {
-            Text("It is deleted and not reviewed.")
-        }
+        .confirm("Discard this recording?", isPresented: $discarding, "Discard", message: "It is deleted and not reviewed.") { talks.discard() }
     }
 }
 
@@ -272,13 +274,9 @@ struct TalkView: View {
                     Button("Delete", systemImage: "trash") { deleting = true }
                 }
             }
-            .confirmationDialog("Delete this conversation?", isPresented: $deleting, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) {
-                    dismiss()
-                    talks.delete(id)
-                }
-            } message: {
-                Text("Its text and review are removed. Words you added stay in Words.")
+            .confirm("Delete this conversation?", isPresented: $deleting, "Delete", message: "Words you added are kept.") {
+                dismiss()
+                talks.delete(id)
             }
         } else {
             Color.clear.canvas()
