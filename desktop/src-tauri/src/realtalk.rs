@@ -18,7 +18,7 @@ use std::{
     sync::Arc,
 };
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use whisper_rs::WhisperState;
@@ -299,13 +299,23 @@ fn remove_audio(path: &Path) -> bool {
     }
 }
 
+/// The text of a piece couldn't be kept (a full disk): nothing is wrong with its audio, which stays until it can be.
+#[derive(Debug)]
+struct NotKept;
+
+impl std::fmt::Display for NotKept {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "the text couldn't be kept")
+    }
+}
+
 /// Works through one piece: writes down its English, keeps it, and **deletes the audio**. False when the text is kept
 /// but the audio couldn't be deleted. An audio file that can't be read is deleted too, as it never could be; if the
 /// models fail (an error), it stays to be tried again.
 pub fn process_piece(db: &Db, id: i64, path: &Path, ear: &mut dyn Ear) -> Result<bool> {
     let start = piece_ms(path).ok_or_else(|| anyhow!("not a piece of a conversation"))?;
     let exists: bool =
-        db.conn().query_row("SELECT EXISTS (SELECT 1 FROM conversations WHERE id = ?1 AND state != 'deleted')", [id], |r| r.get(0))?;
+        db.conn().query_row("SELECT EXISTS (SELECT 1 FROM conversations WHERE id = ?1 AND state != 'deleted')", [id], |r| r.get(0)).context(NotKept)?;
     let samples = match audio::load_for_whisper(path) {
         Ok(s) if exists => s,
         Ok(_) => Vec::new(),
@@ -317,7 +327,7 @@ pub fn process_piece(db: &Db, id: i64, path: &Path, ear: &mut dyn Ear) -> Result
     if !samples.is_empty() {
         // Without holding the database: this takes a while.
         let heard = hear(&samples, start, ear)?;
-        save_piece(&mut db.conn(), id, start, start + ms_of(samples.len()), &heard)?;
+        save_piece(&mut db.conn(), id, start, start + ms_of(samples.len()), &heard).context(NotKept)?;
     }
     Ok(remove_audio(path))
 }
@@ -373,6 +383,7 @@ pub fn work_through<E: Ear>(
 ) -> Result<Vec<i64>> {
     backlog.held.retain(|p| !remove_audio(p));
     let incomplete = complete_pieces(&db.conn(), data_dir)?;
+    let mut unkept = None;
     loop {
         // Its own statement, so the database is free again while the piece is worked through.
         let next = next_piece(&db.conn(), data_dir, &backlog.held)?;
@@ -395,6 +406,11 @@ pub fn work_through<E: Ear>(
             Ok(deleted) => deleted,
             Err(e) => {
                 eprintln!("real talk: writing a piece down: {e:#}");
+                // Tried again at every pass, however often: dropping the audio would lose what was said.
+                if e.is::<NotKept>() {
+                    unkept = Some(id);
+                    break;
+                }
                 *ear = None;
                 let times = match &backlog.failed {
                     Some((p, n)) if *p == path => n + 1,
@@ -415,8 +431,11 @@ pub fn work_through<E: Ear>(
         }
         changed();
     }
-    for id in incomplete {
-        note(&db.conn(), id, CANT_SAVE)?;
+    for id in incomplete.into_iter().chain(unkept) {
+        // On a full disk this can't be kept either.
+        if let Err(e) = note(&db.conn(), id, CANT_SAVE) {
+            eprintln!("real talk: noting why it waits: {e:#}");
+        }
         changed();
     }
     let closed = finish_processed(&mut db.conn(), data_dir, &backlog.held)?;
@@ -648,8 +667,10 @@ pub fn finish_processed(conn: &mut Connection, data_dir: &Path, held: &HashSet<P
         let day = chrono::DateTime::from_timestamp(started_at, 0).map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string());
         let tx = conn.transaction()?;
         tx.execute(
-            "UPDATE conversations SET state = CASE WHEN english_ms < ?2 THEN 'short' ELSE 'asking' END, done_ms = ms, error = NULL WHERE id = ?1",
-            params![id, ENOUGH_ENGLISH_MS],
+            // However many answers were broken while it was going on, it is asked about once more now.
+            "UPDATE conversations SET state = CASE WHEN english_ms < ?2 THEN 'short' ELSE 'asking' END, done_ms = ms, error = NULL,
+               bad_answers = MIN(bad_answers, ?3) WHERE id = ?1",
+            params![id, ENOUGH_ENGLISH_MS, realtalk_feedback::BAD_ANSWERS - 1],
         )?;
         activity::add(&tx, &day.unwrap_or_else(activity::today), "speaking", english_ms / 1000)?;
         tx.commit()?;
@@ -1043,6 +1064,26 @@ mod tests {
         }
         assert_eq!(work_through(&db, &data, &mut backlog, &mut ear, &load, &|| {}).unwrap(), [id]);
         assert!(!piece.exists());
+        std::fs::remove_dir_all(data).ok();
+    }
+
+    #[test]
+    fn audio_whose_text_cant_be_kept_waits_as_long_as_it_takes() {
+        let (db, data, id) = setup("rt-full");
+        let piece = write_piece(&audio_dir(&data, id), 0, &two_languages());
+        stopped(&db.conn(), id, 10_000).unwrap();
+        db.conn().execute_batch("CREATE TRIGGER full BEFORE INSERT ON utterances BEGIN SELECT RAISE(ABORT, 'disk full'); END").unwrap();
+        let (mut backlog, mut ear) = (Backlog::default(), None);
+        let load = || Ok(FakeEar::default());
+        for _ in 0..5 {
+            assert!(work_through(&db, &data, &mut backlog, &mut ear, &load, &|| {}).unwrap().is_empty());
+            assert!(piece.exists());
+            assert_eq!(get(&db.conn(), id).unwrap().error.as_deref(), Some(CANT_SAVE));
+        }
+        db.conn().execute_batch("DROP TRIGGER full").unwrap();
+        assert_eq!(work_through(&db, &data, &mut backlog, &mut ear, &load, &|| {}).unwrap(), [id]);
+        assert!(!piece.exists());
+        assert_eq!(utterances(&db.conn(), id).unwrap().len(), 2);
         std::fs::remove_dir_all(data).ok();
     }
 

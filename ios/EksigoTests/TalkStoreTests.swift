@@ -25,9 +25,9 @@ struct TalkStoreTests {
         said.split(separator: " ").enumerated().map { .init(text: String($1), start: from + Double($0) * 0.3, end: from + Double($0) * 0.3 + 0.2) }
     }
 
-    private func store(_ fake: Fake, said: String = Array(repeating: "We talked a lot.", count: 40).joined(separator: " "), connected: Bool = true,
+    private func store(_ fake: Fake, said: String = Array(repeating: "We talked a lot.", count: 40).joined(separator: " "), connected: Bool = true, waits: [Double] = [0],
                        write: TalkStore.Write? = nil) -> TalkStore {
-        TalkStore(chatGPT: ChatGPT(connectedForTests: connected), dir: dir, waits: [0], ask: { f, q, _ in try fake.answer(f, q) }, write: write ?? { _, _, _, heard in
+        TalkStore(chatGPT: ChatGPT(connectedForTests: connected), dir: dir, waits: waits, ask: { f, q, _ in try fake.answer(f, q) }, write: write ?? { _, _, _, heard in
             let w = words(said)
             // Quiet after the last word, as when someone reaches for the phone.
             heard(w, (w.last?.end ?? 0) + 5)
@@ -87,6 +87,31 @@ struct TalkStoreTests {
         s.go()
         await settled(s)
         #expect(s.talk("a")?.state == .done && fake.asked.count == 4)
+    }
+
+    @Test func aDeletedConversationIsNotSentAgain() async throws {
+        try recording()
+        let fake = Fake()
+        fake.fails = [ChatGPT.Problem.failed("x")]
+        let s = store(fake, waits: [0.1, 0.1])
+        s.go()
+        await until { fake.asked.count == 1 }
+        // The first request failed, or the second one is waiting behind it: after this, nothing more goes out.
+        s.delete("a")
+        let asked = fake.asked.count
+        await settled(s)
+        #expect(s.idle && fake.asked.count == asked)
+    }
+
+    /// It may have counted towards the plan each time.
+    @Test func anAnswerThatBreaksOffIsAskedForOnlyOnceMore() async throws {
+        try recording()
+        let fake = Fake()
+        fake.fails = Array(repeating: ChatGPT.broke, count: 99)
+        let s = store(fake, said: Array(repeating: "We talked a lot.", count: 25).joined(separator: " "), waits: [0, 0, 0])
+        s.go()
+        await settled(s)
+        #expect(s.talk("a")?.problem == ChatGPT.broke.message && fake.asked.count <= 4)
     }
 
     @Test func oneLeftOutTwiceIsGivenUp() async throws {

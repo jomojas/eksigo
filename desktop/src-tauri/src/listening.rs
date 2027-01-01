@@ -648,6 +648,13 @@ async fn send_live(app: &AppHandle) {
     }
 }
 
+/// Asks for the sentences of a finished conversation that weren't reviewed (realtalk_feedback.rs). The language comes
+/// first: reading it takes the database too, and taking it twice at once would wait forever.
+pub fn review_rest(db: &Db, id: i64) -> anyhow::Result<bool> {
+    let lang = learner_language(db);
+    realtalk_feedback::review_rest(&db.conn(), &lang, id)
+}
+
 /// Sends what is waiting for the AI. `starting`: also what was given up on until now.
 pub async fn send_waiting(app: &AppHandle, starting: bool) {
     let db = app.state::<Db>();
@@ -670,6 +677,20 @@ pub async fn send_waiting(app: &AppHandle, starting: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With the database itself, as the page's button does it: it once took it twice and hung the whole app.
+    #[test]
+    fn a_review_of_every_sentence_can_be_asked_for() {
+        let db = Db::open_in_memory().unwrap();
+        db.conn()
+            .execute_batch(
+                r#"INSERT INTO conversations (id, started_at, state, english_ms) VALUES (1, 100, 'done', 40000);
+                   INSERT INTO utterances (conversation_id, piece_ms, start_ms, end_ms, text, words) VALUES (1, 0, 0, 900, 'We go home.', '[[0,300,"We"],[300,600,"go"],[600,900,"home."]]');"#,
+            )
+            .unwrap();
+        assert!(review_rest(&db, 1).unwrap());
+        assert!(!review_rest(&db, 1).unwrap(), "already waiting for the AI");
+    }
 
     #[test]
     fn lengths_are_written_as_the_notification_says_them() {

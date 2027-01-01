@@ -73,7 +73,7 @@ struct Swipeable<Content: View>: View {
                 settled = open ? -total : 0
             }))
         .accessibilityActions {
-            ForEach(actions) { a in Button(a.title, action: a.run) }
+            ForEach(actions) { a in Button(L(a.title), action: a.run) }
         }
     }
 

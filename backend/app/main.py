@@ -23,6 +23,19 @@ from app.errors import APIError, install_error_handlers
 log = logging.getLogger("api")
 
 
+class NoQueries(logging.Filter):
+    """The access log without what stands behind the "?" of an address: signing in puts one-time codes there."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple) and len(record.args) == 5:  # uvicorn: address, method, path, version, status
+            client, method, path, *rest = record.args
+            record.args = (client, method, str(path).split("?", 1)[0], *rest)
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(NoQueries())
+
+
 class AppleSignIn(BaseModel):
     identity_token: str = Field(min_length=20, max_length=8000)
     # The raw nonce the app put (hashed) into the Apple request; guards against replayed tokens.

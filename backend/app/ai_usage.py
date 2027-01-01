@@ -1,7 +1,10 @@
 """What Eksigo AI costs and who may still use it (DESIGN.md section 6).
 
 Each request first sets aside the most it can cost, in the same transaction that checks the limits, so requests at the
-same moment can't slip past them. Afterwards the real cost replaces it. Amounts are whole millionths of a dollar, which
+same moment can't slip past the limits for everyone together. Afterwards the real cost replaces it. An account's own
+allowance counts only what was really spent: what a running answer may cost at most is far more than it mostly does, and
+would say "used up" too soon (Real Talk asks while the learner asks something else). So an account can go over by its
+last requests, `AT_ONCE` at most. Amounts are whole millionths of a dollar, which
 is also what one token costs at a price of one dollar per million.
 """
 
@@ -128,14 +131,16 @@ def lapsed(conn: sqlite3.Connection, user_id: int, now: datetime) -> bool:
 
 
 def allowance(conn: sqlite3.Connection, limits: AILimits, user: sqlite3.Row, now: datetime) -> Allowance:
-    spent = "SELECT COALESCE(SUM(cost), 0) FROM ai_requests WHERE user_id = ? AND paid_by = ? AND at >= ?"
+    spent = ("SELECT COALESCE(SUM(cost), 0) FROM ai_requests WHERE user_id = ? AND paid_by = ? AND at >= ? "
+             "AND (state != 'open' OR at <= ?)")  # fmt: skip
+    lost = iso(now - LOST_AFTER)
     if user["plan"] == "premium" and not lapsed(conn, user["id"], now):
         row = conn.execute("SELECT paid_since FROM ai_accounts WHERE user_id = ?", (user["id"],)).fetchone()
         start, end = month_of(parse((row and row["paid_since"]) or user["created_at"]), now)
-        used = conn.execute(spent, (user["id"], "plan", iso(start))).fetchone()[0]
+        used = conn.execute(spent, (user["id"], "plan", iso(start), lost)).fetchone()[0]
         paid_by, limit, paused = "plan", limits.month, False
     else:
-        used, end = conn.execute(spent, (user["id"], "trial", "")).fetchone()[0], None
+        used, end = conn.execute(spent, (user["id"], "trial", "", lost)).fetchone()[0], None
         paid_by, limit, paused = "trial", limits.trial, trials_paused(conn, limits, now)
     paused = paused or today(conn, now) >= limits.day
     return Allowance(paid_by, "used_up" if used >= limit else "paused" if paused else "ready", used, limit, end)

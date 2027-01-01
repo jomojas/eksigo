@@ -805,7 +805,7 @@ fn realtalk_retry(app: AppHandle) {
 /// Every sentence of a conversation from before all of them were reviewed, or those the AI left out.
 #[tauri::command]
 fn realtalk_review(app: AppHandle, db: State<Db>, id: i64) -> CmdResult<()> {
-    if realtalk_feedback::review_rest(&db.conn(), &listening::learner_language(&db), id).map_err(err)? {
+    if listening::review_rest(&db, id).map_err(err)? {
         let _ = app.emit("conversations", ());
         tauri::async_runtime::spawn(async move { listening::send_waiting(&app, false).await });
     }

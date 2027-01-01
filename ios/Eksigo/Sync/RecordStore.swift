@@ -189,7 +189,10 @@ final class RecordStore {
 
     /// The other devices' changes. One changed here since, and later, stays as it is and is sent. Throws when they
     /// couldn't be written to disk: then the sync doesn't move on past them, and they come again next time.
-    func apply(_ incoming: [SyncChange]) throws {
+    ///
+    /// `joining`: this phone signs in for the first time. Of a word both have, the account's copy wins, whenever this
+    /// phone's was added: it has the learner's progress, and keeps the sentences from here.
+    func apply(_ incoming: [SyncChange], joining: Bool = false) throws {
         guard !incoming.isEmpty else { return }
         for c in incoming {
             let id = SyncRecord.id(c.kind, c.key)
@@ -199,16 +202,16 @@ final class RecordStore {
             // what this phone has of them stays.
             if let here, !here.removed, !c.deleted, c.kind == "word", let theirs = c.data?.value as? [String: Any] {
                 let mine = here.json
-                if here.dirty && here.changedAt > c.changedAt {
+                if here.dirty && here.changedAt > c.changedAt && !joining {
                     let merged = Self.mergingSentences(mine, from: theirs)
                     here.data = (try? JSONSerialization.data(withJSONObject: merged, options: [.sortedKeys])) ?? here.data
                 } else {
                     let merged = Self.mergingWord(theirs, keeping: mine)
                     here.data = (try? JSONSerialization.data(withJSONObject: merged, options: [.sortedKeys])) ?? here.data
-                    // Sent back, as the newest copy, only when a sentence was practised here since and the copy that
-                    // came doesn't know: sentences and texts it only left out to fit stay here and aren't sent again
+                    // Sent back, as the newest copy, only when a sentence was practised or added here since and the
+                    // copy that came doesn't know: sentences and texts it only left out to fit stay here and aren't sent again
                     // (the computer keeps its own), so the two never send each other the same word over and over.
-                    let newer = here.dirty && Self.practisedLater(mine, than: theirs)
+                    let newer = here.dirty && (Self.practisedLater(mine, than: theirs) || Self.hasMore(mine, than: theirs))
                     here.changedAt = newer ? c.changedAt + 1 : c.changedAt
                     here.dirty = newer
                 }
@@ -245,15 +248,26 @@ final class RecordStore {
     /// the sentences only here, and a meaning, note or explanation that the copy has only the start of.
     static func mergingWord(_ theirs: [String: Any], keeping mine: [String: Any]) -> [String: Any] {
         var out = mergingSentences(theirs, from: mine)
-        // Only a copy near the limit may have been shortened.
-        let size = (try? JSONSerialization.data(withJSONObject: theirs))?.count ?? 0
-        guard size + 512 >= maxRecord else { return out }
+        guard maybeCut(theirs) else { return out }
         for field in ["meaning", "note", "explanation"] {
             guard let full = mine[field] as? String else { continue }
             let came = theirs[field] as? String ?? ""
             if full.count > came.count && full.hasPrefix(came) { out[field] = full }
         }
         return out
+    }
+
+    /// Only a copy near the limit may have been shortened.
+    private static func maybeCut(_ word: [String: Any]) -> Bool {
+        ((try? JSONSerialization.data(withJSONObject: word))?.count ?? 0) + 512 >= maxRecord
+    }
+
+    /// `mine` has a sentence that `theirs` lacks, and not because it was left out to fit.
+    static func hasMore(_ mine: [String: Any], than theirs: [String: Any]) -> Bool {
+        func ids(_ w: [String: Any]) -> Set<String> {
+            Set((w["contexts"] as? [[String: Any]] ?? []).map { "\(($0["idx"] as? NSNumber)?.intValue ?? 0)|\($0["sentence"] as? String ?? "")" })
+        }
+        return !maybeCut(theirs) && !ids(mine).isSubset(of: ids(theirs))
     }
 
     /// A sentence both copies have was practised later in `mine`.
@@ -285,6 +299,8 @@ final class RecordStore {
             }
         }
         out["contexts"] = contexts
+        // Added on two devices: the day shown is the first.
+        if let a = (word["addedAt"] as? NSNumber)?.int64Value, let b = (other["addedAt"] as? NSNumber)?.int64Value, b > 0, b < a { out["addedAt"] = b }
         return out
     }
 

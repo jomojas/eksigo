@@ -221,7 +221,8 @@ final class TalkStore {
 
     /// The next sentences of a conversation, or none of them: the whole, once all are done and it is over.
     private func nextToAsk() -> (Talk, [Int])? {
-        for t in talks where (t.live || t.state == .asking) && t.problem == nil && !resting(t) {
+        // After three bad answers, one still going on waits until it is over.
+        for t in talks where (t.live && t.badAnswers < 3 || t.state == .asking) && t.problem == nil && !resting(t) {
             let now = asking[t.id]
             let asked = TalkReview.next(t.lines, skipping: t.givenUp.union((now ?? []).joined()))
             if asked.isEmpty ? t.state == .asking && now == nil : !t.live || TalkReview.due(asked, in: t) { return (t, asked) }
@@ -238,7 +239,7 @@ final class TalkStore {
     private func ask(_ asked: [Int], of t: Talk) async {
         let lang = language(t)
         await minding(t.id) {
-            let answer = try await patiently { try await self.ask("real-talk-lines", TalkReview.question(t.lines, asked), lang) }
+            let answer = try await patiently(t.id) { try await self.ask("real-talk-lines", TalkReview.question(t.lines, asked), lang) }
             // More may have been said and reviewed meanwhile.
             guard let now = talk(t.id) else { return }
             // None of them in the answer, and all asked about before: that's all there will be.
@@ -260,7 +261,7 @@ final class TalkStore {
         let lang = language(t)
         await minding(t.id) {
             let last = talks.first { $0.id != t.id && $0.startedAt < t.startedAt && $0.feedback != nil }
-            let answer = try await patiently { try await self.ask("real-talk-summary", TalkReview.wholeQuestion(t.lines, last: last), lang) }
+            let answer = try await patiently(t.id) { try await self.ask("real-talk-summary", TalkReview.wholeQuestion(t.lines, last: last), lang) }
             let feedback = try TalkReview.whole(answer, t.lines)
             change(t.id) { ($0.feedback, $0.lines, $0.state, $0.badAnswers) = (feedback, TalkReview.ranked($0.lines, answer), .done, 0) }
         }
@@ -273,20 +274,27 @@ final class TalkStore {
             change(id) { $0.badAnswers += 1 }
             if let t = talk(id), t.badAnswers >= 3 { fail(id, "ChatGPT's answer couldn't be read. Try again.", rest: 300) }
         } catch let p as ChatGPT.Problem {
+            if p == ChatGPT.broke { change(id) { $0.badAnswers += 1 } }
             fail(id, p.message, rest: 300)
         } catch {
             fail(id, "The connection to ChatGPT broke. Try again.", rest: 60)
         }
     }
 
-    /// A few more tries when the connection or ChatGPT stumbles; not for a limit.
-    private func patiently(_ ask: () async throws -> String) async throws -> String {
-        for wait in waits {
-            do { return try await ask() } catch ChatGPT.Problem.failed {
-                try? await Task.sleep(for: .seconds(wait))
+    /// A few more tries when the connection or ChatGPT stumbles; not for a limit. An answer that broke off may have
+    /// counted towards the learner's plan, so it is asked for only once more.
+    private func patiently(_ id: String, _ ask: () async throws -> String) async throws -> String {
+        var (tries, broke) = (0, false)
+        while true {
+            // Discarded or deleted meanwhile: its text isn't sent any more.
+            guard talk(id) != nil else { throw CancellationError() }
+            do { return try await ask() } catch let p as ChatGPT.Problem {
+                guard case .failed = p, tries < waits.count, !(broke && p == ChatGPT.broke) else { throw p }
+                broke = broke || p == ChatGPT.broke
+                try? await Task.sleep(for: .seconds(waits[tries]))
+                tries += 1
             }
         }
-        return try await ask()
     }
 
     // MARK: On disk
