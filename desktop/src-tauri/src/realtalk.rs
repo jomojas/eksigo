@@ -27,7 +27,7 @@ use crate::{
     activity, audio,
     audio::WHISPER_RATE,
     db::Db,
-    realtalk_feedback::Feedback,
+    realtalk_feedback::{self, Feedback, Line},
     recorder::{self, WavWriter},
     sentences::Word,
     speak::LEARNER_PROMPT,
@@ -476,7 +476,8 @@ pub struct Detail {
     #[serde(flatten)]
     pub conversation: Conversation,
     pub feedback: Option<Feedback>,
-    pub utterances: Vec<Utterance>,
+    /// What they said, sentence by sentence, each with its review.
+    pub lines: Vec<Line>,
     /// Some of its audio is still on this computer.
     pub audio_left: bool,
 }
@@ -540,14 +541,10 @@ pub fn utterances(conn: &Connection, id: i64) -> Result<Vec<Utterance>> {
     Ok(rows)
 }
 
-pub fn feedback(conn: &Connection, id: i64) -> Result<Option<Feedback>> {
-    let json: Option<String> = conn.query_row("SELECT feedback FROM conversations WHERE id = ?1", [id], |r| r.get(0)).optional()?.flatten();
-    Ok(json.and_then(|j| serde_json::from_str(&j).ok()))
-}
-
 pub fn detail(conn: &Connection, data_dir: &Path, id: i64) -> Result<Detail> {
-    let (conversation, feedback, utterances) = (get(conn, id)?, feedback(conn, id)?, utterances(conn, id)?);
-    Ok(Detail { conversation, feedback, utterances, audio_left: has_audio(&audio_dir(data_dir, id)) })
+    let conversation = get(conn, id)?;
+    let (feedback, lines) = realtalk_feedback::reviewed(conn, id)?;
+    Ok(Detail { conversation, feedback, lines, audio_left: has_audio(&audio_dir(data_dir, id)) })
 }
 
 /// Whether a folder of audio has anything in it. One that can't be looked into counts: it can't be said to be empty.
@@ -1073,7 +1070,7 @@ mod tests {
         lock(&dir, false);
         assert_eq!(pass(&db, &data, &mut backlog), [id]);
         let d = detail(&db.conn(), &data, id).unwrap();
-        assert_eq!((d.utterances.len(), d.audio_left, d.conversation.error), (2, false, None));
+        assert_eq!((utterances(&db.conn(), id).unwrap().len(), d.audio_left, d.conversation.error), (2, false, None));
         std::fs::remove_dir_all(data).ok();
     }
 }

@@ -417,22 +417,23 @@ export type RealTalkPage = {
   /** Audio that should be gone couldn't be deleted yet. */
   audioStuck: boolean;
 };
-/** `said` and `fix` mark the words that differ with ⟦ ⟧. `sentence` is the learner's sentence with the fix in it. */
-export type RealTalkFix = { said: string; fix: string; why: string; phrase: string; atMs: number | null; sentence: string };
 export type RealTalkHabit = { word: string; opener: boolean; count: number; alternatives: string[]; note: string };
-export type RealTalkFeedback = {
-  title: string;
-  summary: string;
-  focus: string;
-  sinceLast: string;
-  grammar: RealTalkFix[];
-  natural: RealTalkFix[];
-  habits: RealTalkHabit[];
-  better: { said: string; better: string }[];
+/** The conversation as a whole. */
+export type RealTalkFeedback = { title: string; summary: string; focus: string; sinceLast: string; habits: RealTalkHabit[] };
+/** One sentence the learner said, with its review: `said` marks the wrong words with ⟦ ⟧, `better` what changed.
+ * Reviewed without mistakes and `better`, it was said well. */
+export type SaidLine = {
+  atMs: number;
+  said: string;
+  reviewed: boolean;
+  mistakes: { wrong: string; right: string; why: string }[];
+  better: string;
+  note: string;
+  phrase: string;
 };
 export type ConversationDetail = Conversation & {
   feedback: RealTalkFeedback | null;
-  utterances: { startMs: number; endMs: number; text: string }[];
+  lines: SaidLine[];
   /** Some of its audio is still on this computer. */
   audioLeft: boolean;
 };
@@ -762,6 +763,7 @@ export const backend = {
   prepareRealTalk: () => call<void>("realtalk_prepare", {}, () => sample.prepareRealTalk()),
   conversation: (id: number) => call<ConversationDetail>("realtalk_conversation", { id }, () => sample.conversation(id)),
   retryRealTalk: () => call<void>("realtalk_retry", {}, () => sample.retryRealTalk()),
+  reviewConversation: (id: number) => call<void>("realtalk_review", { id }, () => sample.reviewConversation(id)),
   deleteConversation: (id: number) => call<void>("realtalk_delete", { id }, () => sample.deleteConversation(id)),
   realTalkLabels: (labels: Record<string, string>) => call<void>("realtalk_labels", { labels }, () => undefined),
 

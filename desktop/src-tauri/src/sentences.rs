@@ -29,6 +29,9 @@ const MAX_MS: i64 = 14_000;
 const MIN_WORDS: usize = 3;
 /// A silence this long ends a sentence even without a full stop.
 const PAUSE_MS: i64 = 1_500;
+/// In a conversation (`said`), a silence this long ends a sentence: the other person was talking.
+const SAID_PAUSE_MS: i64 = 4_000;
+const SAID_MAX_WORDS: usize = 60;
 /// Air added before and after, never overlapping the neighbours.
 const LEAD_MS: i64 = 150;
 const TAIL_MS: i64 = 250;
@@ -104,12 +107,34 @@ pub fn split(words: &[Word]) -> Vec<Sentence> {
     out
 }
 
-/// Splits a too-long sentence at the clause end nearest its middle, or else its longest pause, repeatedly.
+/// What someone said in a conversation, a sentence at a time, for reading (Real Talk): unlike for dictation, sentences
+/// stay whole unless they run on for very long, and a pause to think doesn't end one.
+pub fn said(words: &[Word]) -> Vec<Vec<Word>> {
+    let mut out: Vec<Vec<Word>> = Vec::new();
+    let mut current: Vec<Word> = Vec::new();
+    for (i, w) in words.iter().enumerate() {
+        current.push(w.clone());
+        let next = words.get(i + 1);
+        let pause = next.is_none_or(|n| n.start_ms - w.end_ms >= SAID_PAUSE_MS);
+        // "Yeah." goes with what follows it.
+        let full_stop = current.len() >= MIN_WORDS && ends_sentence(&w.text) && next.is_none_or(|n| starts_upper(&n.text));
+        if pause || full_stop {
+            out.extend(break_over(std::mem::take(&mut current), SAID_MAX_WORDS, i64::MAX));
+        }
+    }
+    out
+}
+
 fn break_long(words: Vec<Word>) -> Vec<Vec<Word>> {
+    break_over(words, MAX_WORDS, MAX_MS)
+}
+
+/// Splits a too-long sentence at the clause end nearest its middle, or else its longest pause, repeatedly.
+fn break_over(words: Vec<Word>, max_words: usize, max_ms: i64) -> Vec<Vec<Word>> {
     let dur = words.last().map(|l| l.end_ms - words[0].start_ms).unwrap_or(0);
     // Each part keeps at least MIN_WORDS, so there must be room for a cut between them: six slow words over
     // 14 seconds have none and stay whole.
-    if words.len() <= MAX_WORDS && dur <= MAX_MS || words.len() <= 2 * MIN_WORDS {
+    if words.len() <= max_words && dur <= max_ms || words.len() <= 2 * MIN_WORDS {
         return vec![words];
     }
     let mid = words.len() as f64 / 2.0;
@@ -124,8 +149,8 @@ fn break_long(words: Vec<Word>) -> Vec<Vec<Word>> {
     };
     let mut words = words;
     let rest = words.split_off(at);
-    let mut out = break_long(words);
-    out.extend(break_long(rest));
+    let mut out = break_over(words, max_words, max_ms);
+    out.extend(break_over(rest, max_words, max_ms));
     out
 }
 
@@ -204,6 +229,17 @@ mod tests {
     fn a_long_pause_ends_a_sentence() {
         let s = split(&words("so that was the first part | and now the second part begins"));
         assert_eq!(texts(&s), ["so that was the first part", "and now the second part begins"]);
+    }
+
+    #[test]
+    fn what_was_said_stays_in_whole_sentences() {
+        let texts = |t: &str| said(&words(t)).iter().map(|g| g.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>();
+        assert_eq!(texts("Yeah. So I go there | yesterday evening. Really? Yes, it was nice."), ["Yeah. So I go there yesterday evening.", "Really? Yes, it was nice."]);
+        assert_eq!(texts("so I think | | we should"), ["so I think", "we should"], "the other person talked");
+        let long = vec!["word"; 50].join(" ");
+        assert_eq!(texts(&long).len(), 1);
+        assert_eq!(texts(&format!("{long}, {long}")).len(), 2);
+        assert!(said(&[]).is_empty());
     }
 
     #[test]

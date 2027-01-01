@@ -146,7 +146,7 @@ Signed in. The app sends the learner's text; the server writes the instructions.
 ```json
 {"lang": "zh", "turns": [{"role": "user", "text": "Sentence: I got held up at work.\nSelected: held up"}]}
 ```
-- **`feature`:** `explain`, `look-up`, `sentence`, `why`, `review`, `speak-parts`, `speak-expressions`, `speak-feedback`, `real-talk` or `real-talk-merge`.
+- **`feature`:** `explain`, `look-up`, `sentence`, `why`, `review`, `speak-parts`, `speak-expressions`, `speak-feedback`, `real-talk-lines` or `real-talk-summary`; `real-talk` and `real-talk-merge` are for Eksigo up to 0.3.8.
 - **`lang`:** the learner's language: `zh`, `ja`, `ko`, `es`, `fr` or `en`.
 - **`turns`:** the learner first and last, the AI in between. Only `explain`, `look-up` and `sentence` are conversations (at most 24 turns); the others take one message.
 - **`part`, `parts`:** for `real-talk`, when a long conversation is sent in parts.

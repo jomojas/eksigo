@@ -17,15 +17,13 @@ import {
   type Conversation,
   type ConversationDetail,
   type ModelProgress,
-  type RealTalkFeedback,
-  type RealTalkFix,
   type RealTalkNow,
   type RealTalkPage,
+  type SaidLine,
 } from "../lib/backend";
 import { clock, whenDay } from "../lib/format";
 import { locale, t } from "../lib/i18n";
-import { conversationPath, length, saveSaid, setProblem, SHORTCUT, useProblem } from "../lib/realtalk";
-import { unmarked } from "../lib/speak";
+import { conversationPath, length, saveSaid, setProblem, SHORTCUT, useProblem, worthLearning } from "../lib/realtalk";
 import { useMeaningLanguage } from "../lib/words";
 import { AddAll, AddWord, Marked } from "./Speak";
 
@@ -399,9 +397,12 @@ export function ConversationScreen() {
   return <ConversationPage key={useParams().id} />;
 }
 
-/** The feedback of the last reviewed conversation before this one, to set the numbers side by side. */
-function useLastFeedback(c: ConversationDetail | null): RealTalkFeedback | null {
-  const [last, setLast] = useState<RealTalkFeedback | null>(null);
+/** How many of the sentences had a mistake, in percent. */
+const withMistakes = (lines: SaidLine[]) => Math.round((100 * lines.filter((l) => l.mistakes.length > 0).length) / lines.length);
+
+/** The same of the last reviewed conversation before this one, to set side by side. Null when not all of it was. */
+function useLastTime(c: ConversationDetail | null): number | null {
+  const [last, setLast] = useState<number | null>(null);
   const [id, startedAt] = [c?.id, c?.startedAt];
   useEffect(() => {
     if (id === undefined || startedAt === undefined) return;
@@ -409,7 +410,8 @@ function useLastFeedback(c: ConversationDetail | null): RealTalkFeedback | null 
       .realTalk()
       .then(async (page) => {
         const before = page.conversations.find((x) => x.id !== id && x.state === "done" && x.startedAt < startedAt);
-        setLast(before ? (await backend.conversation(before.id)).feedback : null);
+        const lines = before ? (await backend.conversation(before.id)).lines : [];
+        setLast(lines.length > 0 && lines.every((l) => l.reviewed) ? withMistakes(lines) : null);
       })
       .catch(() => setLast(null));
   }, [id, startedAt]);
@@ -431,6 +433,52 @@ function AudioLine({ c }: { c: ConversationDetail }) {
   );
 }
 
+const saidWell = (l: SaidLine) => l.reviewed && !l.better && l.mistakes.length === 0;
+
+/** One sentence of the article, and under it what the AI says about it. `next`: its review is the next to come. */
+function Sentence({ l, next, save }: { l: SaidLine; next: boolean; save: () => Promise<unknown> }) {
+  return (
+    <div className="rt-sentence">
+      <span className="mono muted rt-at" title={t("When you said it")}>
+        {clock(l.atMs / 1000)}
+      </span>
+      <div>
+        <p className="rt-words selectable">
+          <Marked text={l.said} kind="wrong" />
+        </p>
+        {next && (
+          <p className="rt-why" role="status">
+            <span className="spin spin-xs" aria-hidden="true" /> {t("Reviewing…")}
+          </p>
+        )}
+        {saidWell(l) && (
+          <p className="rt-why rt-well">
+            <Icon name="check" size={12} stroke={2} /> {t("Said well")}
+          </p>
+        )}
+        {l.better && (
+          <div className="rt-better">
+            <p className="sp-fix selectable">
+              <Marked text={l.better} kind="fix" />
+            </p>
+            <AddWord label={worthLearning(l)} save={save} />
+          </div>
+        )}
+        {l.mistakes.map((m, i) => (
+          <p key={i} className="rt-why selectable">
+            <s>{m.wrong}</s>
+            <span className="sp-arrow" aria-hidden="true">
+              →
+            </span>
+            {m.right && <b>{m.right}</b>} {m.why}
+          </p>
+        ))}
+        {l.note && <p className="rt-why selectable">{l.note}</p>}
+      </div>
+    </div>
+  );
+}
+
 function ConversationPage() {
   const id = Number(useParams().id);
   const navigate = useNavigate();
@@ -446,14 +494,15 @@ function ConversationPage() {
     load();
     return on("conversations", load);
   }, [load]);
-  const last = useLastFeedback(c);
+  const last = useLastTime(c);
   const crumbs = [{ label: "Real Talk", to: "/real-talk" }, c ? named(c) : "…"];
   if (!c) return <Page crumbs={crumbs}>{null}</Page>;
 
   const f = c.feedback;
-  const all = f ? [...f.grammar, ...f.natural] : [];
-  const addAll = (list: RealTalkFix[]) => async () => {
-    for (const g of list) await saveSaid(lang, c.id, g);
+  const reviewed = c.lines.filter((l) => l.reviewed).length;
+  const better = c.lines.filter((l) => l.better);
+  const addAll = async () => {
+    for (const l of better) await saveSaid(lang, c.id, l);
   };
   const remove = async () => {
     try {
@@ -463,35 +512,6 @@ function ConversationPage() {
       setError(String(e));
     }
   };
-  const fixes = (list: RealTalkFix[]) => (
-    <div className="panel">
-      {list.map((g, i) => (
-        <div key={i} className="sp-fbi">
-          <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-            <div className="sp-said selectable">
-              <Marked text={g.said} kind="said" />
-            </div>
-            <div className="sp-fix selectable">
-              <span className="sp-arrow" aria-hidden="true">
-                →
-              </span>
-              <Marked text={g.fix} kind="fix" />
-            </div>
-          </div>
-          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            {g.atMs !== null && (
-              <span className="mono muted" style={{ fontSize: 12 }} title={t("When you said it")}>
-                {clock(g.atMs / 1000)}
-              </span>
-            )}
-            <AddWord label={g.phrase || unmarked(g.fix)} save={() => saveSaid(lang, c.id, g)} />
-          </div>
-          {g.why && <div className="sp-why selectable">{g.why}</div>}
-        </div>
-      ))}
-    </div>
-  );
-
   return (
     <Page crumbs={crumbs}>
       <div style={{ display: "flex", minHeight: "100%" }}>
@@ -504,7 +524,7 @@ function ConversationPage() {
             <h1 className="h1">{named(c)}</h1>
           </div>
 
-          {!f && c.state === "processing" && c.error && (
+          {c.state === "processing" && c.error && (
             <div className="notice notice-error" role="alert">
               <Icon name="alert" size={14} />
               <span style={{ flexGrow: 1 }}>{t(c.error)}</span>
@@ -514,7 +534,7 @@ function ConversationPage() {
             </div>
           )}
 
-          {!f && (
+          {c.state !== "done" && (
             <div className="notice" role="status">
               <State c={c} />
               <span>
@@ -522,147 +542,105 @@ function ConversationPage() {
                   ? t("Under 30 seconds of English, so nothing was sent.")
                   : c.state === "waiting"
                     ? `${c.error ? `${t(c.error)} ` : ""}${t("The text is kept and sent when it can be.")}`
-                    : t("The feedback appears here by itself.")}
+                    : reviewed > 0
+                      ? t("Reviewed so far: {n} of {all} sentences", { n: reviewed, all: c.lines.length })
+                      : t("The feedback appears here by itself.")}
               </span>
               {c.state === "waiting" && chatGptCanFillIn(ai) && <UseChatGpt />}
             </div>
           )}
 
           {f && (
-            <>
-              <div className="panel rt-summary">
-                <p className="selectable" style={{ fontSize: 15, color: "var(--ink)" }}>
-                  {f.summary}
-                </p>
-                {f.focus && (
-                  <div>
-                    <div className="eyebrow">{t("The one thing to work on")}</div>
-                    <p className="selectable">{f.focus}</p>
-                  </div>
-                )}
-                {f.sinceLast && (
-                  <div>
-                    <div className="eyebrow">{t("Since last time")}</div>
-                    <p className="selectable">{f.sinceLast}</p>
-                  </div>
-                )}
-              </div>
-
-              <section className="sp-fb" aria-label={t("Grammar")}>
-                <div className="sp-fbh">
-                  <h2 className="h2">{t("Grammar")}</h2>
-                  <span className="tag">{f.grammar.length}</span>
+            <div className="panel rt-summary">
+              <p className="selectable" style={{ fontSize: 15, color: "var(--ink)" }}>
+                {f.summary}
+              </p>
+              {f.focus && (
+                <div>
+                  <div className="eyebrow">{t("The one thing to work on")}</div>
+                  <p className="selectable">{f.focus}</p>
                 </div>
-                {f.grammar.length > 0 ? fixes(f.grammar) : <p style={{ fontSize: 13 }}>{t("No grammar mistakes found.")}</p>}
-              </section>
-
-              <section className="sp-fb" aria-label={t("More natural")}>
-                <div className="sp-fbh">
-                  <h2 className="h2">{t("More natural")}</h2>
-                  <span className="tag">{f.natural.length}</span>
-                  <span style={{ flexGrow: 1 }} />
-                  {f.natural.length > 1 && <AddAll label={t("Add these {n} to My words", { n: f.natural.length })} save={addAll(f.natural)} />}
+              )}
+              {f.sinceLast && (
+                <div>
+                  <div className="eyebrow">{t("Since last time")}</div>
+                  <p className="selectable">{f.sinceLast}</p>
                 </div>
-                {f.natural.length > 0 ? fixes(f.natural) : <p style={{ fontSize: 13 }}>{t("Nothing sounded unnatural.")}</p>}
-              </section>
-
-              {f.habits.length > 0 && (
-                <section className="sp-fb" aria-label={t("Your habits")}>
-                  <div className="sp-fbh">
-                    <h2 className="h2">{t("Your habits")}</h2>
-                    <span className="tag">{f.habits.length}</span>
-                  </div>
-                  <div className="panel">
-                    {f.habits.map((h) => (
-                      <div key={h.word} className="rt-habit">
-                        <b className="selectable">“{h.word}”</b>
-                        <span className="muted">{t(h.opener ? "to start a sentence, {n} times" : "{n} times", { n: h.count })}</span>
-                        <span className="rt-chips">
-                          {h.alternatives.map((a) => (
-                            <span key={a} className="tag selectable">
-                              {a}
-                            </span>
-                          ))}
-                        </span>
-                        {h.note && <p className="selectable">{h.note}</p>}
-                      </div>
-                    ))}
-                  </div>
-                </section>
               )}
-
-              {f.better.length > 0 && (
-                <section className="sp-fb" aria-label={t("Said better")}>
-                  <div className="sp-fbh">
-                    <h2 className="h2">{t("Said better")}</h2>
-                    <span className="tag">{f.better.length}</span>
-                  </div>
-                  <div className="panel">
-                    {f.better.map((b, i) => (
-                      <div key={i} className="sp-fbi">
-                        <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-                          <div className="sp-said selectable">{b.said}</div>
-                          <div className="sp-fix selectable">
-                            <span className="sp-arrow" aria-hidden="true">
-                              →
-                            </span>
-                            {b.better}
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              )}
-            </>
+            </div>
           )}
 
-          {c.utterances.length > 0 && (
-            <details className="sp-said-all">
-              <summary>{t("What you said: the whole text")}</summary>
-              {c.utterances.map((u) => (
-                <div key={u.startMs} className="rt-line">
-                  <span className="mono muted">{clock(u.startMs / 1000)}</span>
-                  <span className="selectable">{u.text}</span>
-                </div>
-              ))}
-            </details>
+          {c.state === "done" && reviewed < c.lines.length && (
+            <div className="notice">
+              <span style={{ flexGrow: 1 }}>{t("Not every sentence has been reviewed yet.")}</span>
+              <button type="button" className="btn btn-sm" onClick={() => backend.reviewConversation(c.id).catch((e) => setError(String(e)))}>
+                {t("Review every sentence")}
+              </button>
+            </div>
+          )}
+
+          {c.lines.length > 0 && (
+            <section className="sp-fb" aria-label={t("What you said")}>
+              <div className="sp-fbh">
+                <h2 className="h2">{t("What you said")}</h2>
+              </div>
+              <div className="rt-article">
+                {c.lines.map((l, i) => (
+                  <Sentence key={l.atMs} l={l} next={c.state === "asking" && i === c.lines.findIndex((x) => !x.reviewed)} save={() => saveSaid(lang, c.id, l)} />
+                ))}
+              </div>
+            </section>
+          )}
+
+          {f && f.habits.length > 0 && (
+            <section className="sp-fb" aria-label={t("Your habits")}>
+              <div className="sp-fbh">
+                <h2 className="h2">{t("Your habits")}</h2>
+                <span className="tag">{f.habits.length}</span>
+              </div>
+              <div className="panel">
+                {f.habits.map((h) => (
+                  <div key={h.word} className="rt-habit">
+                    <b className="selectable">“{h.word}”</b>
+                    <span className="muted">{t(h.opener ? "to start a sentence, {n} times" : "{n} times", { n: h.count })}</span>
+                    <span className="rt-chips">
+                      {h.alternatives.map((a) => (
+                        <span key={a} className="tag selectable">
+                          {a}
+                        </span>
+                      ))}
+                    </span>
+                    {h.note && <p className="selectable">{h.note}</p>}
+                  </div>
+                ))}
+              </div>
+            </section>
           )}
         </section>
         <aside className="insp" aria-label={t("This conversation")}>
-          {f && (
-            <>
-              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <Prop name="Grammar">
-                  <span className="mono">{f.grammar.length}</span>
-                </Prop>
-                <Prop name="More natural">
-                  <span className="mono">{f.natural.length}</span>
-                </Prop>
-                <Prop name="Your habits">
-                  <span className="mono">{f.habits.length}</span>
-                </Prop>
-                <Prop name="Said better">
-                  <span className="mono">{f.better.length}</span>
-                </Prop>
-              </div>
-              {all.length > 0 && <AddAll label={t("Add all {n} to My words", { n: all.length })} save={addAll(all)} />}
-              {last && (
-                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                  <div className="eyebrow">{t("Since your last conversation")}</div>
-                  <Prop name="Grammar">
-                    <span className="mono">
-                      {last.grammar.length} → {f.grammar.length}
-                    </span>
-                  </Prop>
-                  <Prop name="More natural">
-                    <span className="mono">
-                      {last.natural.length} → {f.natural.length}
-                    </span>
-                  </Prop>
-                </div>
-              )}
-            </>
+          {reviewed > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <Prop name="Sentences">
+                <span className="mono">{c.lines.length}</span>
+              </Prop>
+              <Prop name="Said well">
+                <span className="mono">{c.lines.filter(saidWell).length}</span>
+              </Prop>
+              <Prop name="With mistakes">
+                <span className="mono">{c.lines.filter((l) => l.mistakes.length > 0).length}</span>
+              </Prop>
+            </div>
+          )}
+          {f && better.length > 0 && <AddAll label={t("Add all {n} to My words", { n: better.length })} save={addAll} />}
+          {f && last !== null && reviewed === c.lines.length && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <div className="eyebrow">{t("Since your last conversation")}</div>
+              <Prop name="With mistakes">
+                <span className="mono">
+                  {last}% → {withMistakes(c.lines)}%
+                </span>
+              </Prop>
+            </div>
           )}
           <div style={{ flexGrow: 1 }} />
           <AudioLine c={c} />

@@ -238,11 +238,7 @@ pub(crate) async fn ask(db: &Db, a: &Ask<'_>, on_text: OnText<'_>) -> Result<Str
 
 async fn ask_as(db: &Db, token: &str, account: i64, a: &Ask<'_>, on_text: OnText<'_>) -> Result<String, AiError> {
     let turns: Vec<Value> = recent(&a.turns, most_text(a.feature)).iter().map(|t| json!({ "role": t.role, "text": t.text })).collect();
-    let mut body = json!({ "lang": a.lang, "turns": turns });
-    if let Some((part, parts)) = a.part {
-        body["part"] = json!(part);
-        body["parts"] = json!(parts);
-    }
+    let body = json!({ "lang": a.lang, "turns": turns });
     let r = crate::podcasts::HTTP
         .post(format!("{}/v1/ai/{}", *API, a.feature))
         .bearer_auth(token)
@@ -377,12 +373,7 @@ mod tests {
     fn e2e_eksigo_ai() {
         let token = std::env::var("E2E_TOKEN").expect("E2E_TOKEN not set");
         let db = Db::open_in_memory().unwrap();
-        let marked = |title: &str, n: i64| {
-            json!({ "title": title, "summary": "Went well.", "focus": "Past tense.", "sinceLast": "",
-                    "grammar": [{ "said": "yesterday I ⟦go⟧ to the office", "fix": "yesterday I ⟦went⟧ to the office", "why": "past", "phrase": "went to the office" }],
-                    "natural": [], "habits": [{ "word": "very", "opener": false, "count": n, "alternatives": ["really"], "note": "" }], "better": [] })
-        };
-        let lines = "[0:03] Yesterday I go to the office and I was very tired.\n[0:20] My boss say me the project is very important.\n[0:41] We was talking two hour about it.";
+        let lines = "1. Yesterday I go to the office and I was very tired.\n2. Yeah, totally.\n3. We was talking two hour about it.";
         let asks = [
             Ask::new("explain", "zh", "Sentence: I got held up at work.\nSelected: held up"),
             Ask::new("look-up", "zh", "Typed: held up"),
@@ -393,8 +384,8 @@ mod tests {
             Ask::new("speak-parts", "en", "Episode: Work\n1 [0:00] Today we talk about being late.\n2 [0:10] I got held up at work."),
             Ask::new("speak-expressions", "fr", "Part: Being late\n\n1 Today we talk about being late.\n2 I got held up at work."),
             Ask::new("speak-feedback", "zh", "Episode: Work\nPart: Being late\n\nThe part's transcript:\n1 I got held up at work.\n\nThis retelling (try 1), word for word:\nUm he was late because he have many work in the office yesterday"),
-            Ask { part: Some((1, 2)), ..Ask::new("real-talk", "zh", lines) },
-            Ask::new("real-talk-merge", "zh", format!("The parts:\n{}", json!([marked("工作", 4), marked("周末", 5)]))),
+            Ask::new("real-talk-lines", "zh", format!("The sentences to mark:\n{lines}")),
+            Ask::new("real-talk-summary", "zh", format!("This conversation:\n{lines}\n\nThe mistakes found:\n- 1: go → went")),
         ];
         let rt = tokio::runtime::Runtime::new().unwrap();
         for a in &asks {

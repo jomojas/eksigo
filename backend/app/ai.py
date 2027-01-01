@@ -56,6 +56,7 @@ class Feature:
     most_text: int  # characters, all turns together
     most_output: int  # tokens, thinking included
     conversation: bool = False  # the learner can ask more; the others are one message
+    thinks: bool = True  # without thinking an answer costs a quarter and comes sooner, where that is good enough
 
 
 FEATURES = {
@@ -67,6 +68,9 @@ FEATURES = {
     "speak-parts": Feature(200_000, 8_000),
     "speak-expressions": Feature(60_000, 6_000),
     "speak-feedback": Feature(80_000, 12_000),
+    "real-talk-lines": Feature(24_000, 8_000, thinks=False),
+    "real-talk-summary": Feature(120_000, 6_000),
+    # The next two are asked by Eksigo up to 0.3.8.
     "real-talk": Feature(60_000, 12_000),
     "real-talk-merge": Feature(80_000, 12_000),
 }
@@ -278,12 +282,12 @@ class EksigoAI:
         body = {
             "model": self.ai.model,
             "messages": [{"role": "system", "content": system}] + [{"role": t.role, "content": t.text} for t in ask.turns],
-            "reasoning_effort": self.ai.effort,
             "max_tokens": feature.most_output,
             "stream": True,
             "stream_options": {"include_usage": True},
             "user_id": held.ref,
         }
+        body |= {"reasoning_effort": self.ai.effort} if feature.thinks else {"thinking": {"type": "disabled"}}
         if not feature.conversation:  # these answer in JSON; without this, a quote inside a text can break it
             body["response_format"] = {"type": "json_object"}
         try:

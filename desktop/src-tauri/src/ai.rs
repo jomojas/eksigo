@@ -965,13 +965,11 @@ pub(crate) struct Ask<'a> {
     pub feature: prompts::Feature,
     pub lang: &'a str,
     pub turns: Vec<Turn>,
-    /// A long Real Talk conversation is marked in parts: this one, of how many.
-    pub part: Option<(usize, usize)>,
 }
 
 impl<'a> Ask<'a> {
     pub fn new(feature: prompts::Feature, lang: &'a str, text: impl Into<String>) -> Self {
-        Ask { feature, lang, turns: vec![user(text)], part: None }
+        Ask { feature, lang, turns: vec![user(text)] }
     }
 }
 
@@ -979,7 +977,7 @@ impl<'a> Ask<'a> {
 pub(crate) async fn ask(db: &Db, a: &Ask<'_>, on_text: OnText<'_>) -> Result<String, AiError> {
     match status(db).using {
         Some("eksigo") => eksigo_ai::ask(db, a, on_text).await,
-        Some(_) => chatgpt_ask(db, &prompts::instructions(a.feature, a.lang, a.part), &a.turns, on_text).await,
+        Some(_) => chatgpt_ask(db, &prompts::instructions(a.feature, a.lang), &a.turns, on_text).await,
         None if load(db).chatgpt.is_some() => Err(AiError::Reconnect),
         None => Err(AiError::NotSetUp),
     }
@@ -1008,7 +1006,7 @@ pub async fn explain(db: &Db, w: &Words<'_>, question: Option<&str>, on_text: On
     } else {
         ("explain", format!("Sentence: {}\nSelected: {}", w.sentence, w.text))
     };
-    let answer = ask(db, &Ask { feature, lang: w.lang, turns: conversation(about, &said, question), part: None }, on_text).await?;
+    let answer = ask(db, &Ask { feature, lang: w.lang, turns: conversation(about, &said, question) }, on_text).await?;
     let answer = answer.trim();
     // The list can't be cleared between looking and keeping: both have the database to themselves.
     let conn = db.conn();
@@ -1230,7 +1228,7 @@ pub async fn ask_sentence(
         }
         turns.push(user(question));
         turns[0].text = format!("{context}\n{}", turns[0].text);
-        let answer = ask(db, &Ask { feature: "sentence", lang, turns, part: None }, on_text).await?;
+        let answer = ask(db, &Ask { feature: "sentence", lang, turns }, on_text).await?;
         (question.to_string(), None, answer.trim().to_string())
     };
     let (question, why, answer) = message;

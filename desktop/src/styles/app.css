@@ -2869,15 +2869,66 @@ body.watch-full .statusbar {
   font-size: 13px;
   color: var(--ink-subtle);
 }
-.rt-line {
-  display: grid;
-  grid-template-columns: 56px minmax(0, 1fr);
-  gap: 10px;
-  margin-top: 8px;
-  font-size: 14px;
-  line-height: 1.55;
-  color: var(--ink-muted);
+/* What was said, as an article: under each sentence, its review. */
+.rt-article {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
 }
-.rt-line .mono {
+.rt-sentence {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 10px;
+}
+/* A three-hour conversation has over a thousand of these. The first ones are on the screen anyway. */
+.rt-sentence:nth-child(n + 9) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 90px;
+}
+.rt-at {
   font-size: 12px;
+  line-height: 26px;
+}
+.rt-words {
+  font-size: 16px;
+  line-height: 26px;
+  color: var(--ink);
+}
+.rt-wrong {
+  text-decoration: underline wavy var(--semantic-error) 1px;
+  text-underline-offset: 4px;
+}
+.rt-better {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 6px 6px 6px 12px;
+  border-left: 2px solid var(--semantic-success);
+}
+.rt-better .sp-fix {
+  flex: 1;
+  min-width: 0;
+  padding-top: 3px;
+  font-size: 15px;
+}
+.rt-why {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-subtle);
+}
+.rt-better ~ .rt-why {
+  padding-left: 14px;
+}
+.rt-why s {
+  color: var(--semantic-error);
+}
+.rt-why b {
+  margin-right: 4px;
+  font-weight: 500;
+  color: var(--semantic-success);
+}
+.rt-well {
+  color: var(--semantic-success);
 }
